@@ -1,0 +1,296 @@
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, PROGRESS_MARK, resolveClaudeBin } from './claude.js';
+
+const DEFAULT_RUN_MS = { first: 30 * 60_000, revision: 15 * 60_000 };
+const MIN_EXPECTED_MS = 60_000;
+const PROGRESS_TICK_MS = 5_000;
+const CAPCUT_POLL_MS = 30_000;
+const CAPCUT_RETRY_REQUEST = 'Lượt vừa rồi chưa xuất project CapCut. Không cần sửa video demo, hãy xuất project CapCut theo đúng quy tắc bên dưới.';
+
+// Slows down as it nears the cap, so a run that takes longer than usual keeps moving and never claims to be finished.
+export function estimateProgress(elapsedMs, expectedMs) {
+  return Math.min(95, Math.round(95 * (1 - Math.exp(-1.5 * elapsedMs / expectedMs))));
+}
+
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+export const orderDir = (config, id) => path.join(config.dataDir, 'orders', String(id));
+
+function childEnv() {
+  // A server started from inside a Claude session must not hand that session's state to the child.
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CLAUDE')));
+}
+
+function killTree(child) {
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+  } else {
+    child.kill('SIGTERM');
+  }
+}
+
+function describeEvent(event) {
+  if (event.type === 'assistant') {
+    return (event.message?.content ?? []).map((block) => {
+      if (block.type === 'text') return block.text.replace(PROGRESS_MARK, '').trim();
+      if (block.type === 'tool_use') {
+        const input = block.input?.command ?? block.input?.file_path ?? block.input?.skill ?? '';
+        return `[${block.name}] ${String(input).slice(0, 300)}`;
+      }
+      return null;
+    }).filter(Boolean).join('\n');
+  }
+  if (event.type === 'system' && event.subtype === 'init') return '[Claude đã khởi động]';
+  return null;
+}
+
+export function createWorker(db, config) {
+  let current = null;
+  let stopped = false;
+
+  const nextQueued = db.prepare(`SELECT * FROM orders WHERE status = 'queued' ORDER BY approved_at, id LIMIT 1`);
+  const markRunning = db.prepare(`UPDATE orders SET status = 'running', started_at = datetime('now'), error = NULL, result_text = ?, denials = '[]', pending_revision = NULL, progress = 5, progress_label = NULL WHERE id = ? AND status = 'queued'`);
+  const saveProgress = db.prepare('UPDATE orders SET progress = ?, progress_label = ? WHERE id = ? AND progress < ?');
+  const completeProgress = db.prepare(`UPDATE orders SET progress = 100, progress_label = NULL WHERE id = ?`);
+  const raiseProgress = db.prepare('UPDATE orders SET progress = ? WHERE id = ? AND progress < ?');
+  const pastRuns = db.prepare(`
+    SELECT (julianday(run.finished_at) - julianday(run.started_at)) * 86400000 AS ms, o.style
+    FROM order_runs run JOIN orders o ON o.id = run.order_id
+    WHERE run.status = 'done' AND run.kind = ? AND run.finished_at IS NOT NULL
+    ORDER BY run.id DESC LIMIT 50
+  `);
+
+  // Same style first because skills differ a lot in speed; any finished run of this kind beats a fixed guess.
+  function expectedRunMs(kind, style) {
+    if (config.expectedRunMs) return config.expectedRunMs;
+    const runs = pastRuns.all(kind);
+    const sameStyle = runs.filter((run) => run.style === style);
+    const sample = (sameStyle.length ? sameStyle : runs).slice(0, 10).map((run) => run.ms);
+    return sample.length ? Math.max(median(sample), MIN_EXPECTED_MS) : DEFAULT_RUN_MS[kind];
+  }
+  const finish = db.prepare(`UPDATE orders SET status = ?, result_text = ?, error = ?, denials = ?, finished_at = datetime('now') WHERE id = ?`);
+  const filesOf = db.prepare('SELECT * FROM order_files WHERE order_id = ?');
+  const saveSession = db.prepare('UPDATE orders SET session_id = ? WHERE id = ?');
+  const addRun = db.prepare('INSERT INTO order_runs (order_id, kind, request, session_id) VALUES (?, ?, ?, ?)');
+  const describeRun = db.prepare('UPDATE order_runs SET session_id = COALESCE(?, session_id), model = COALESCE(?, model) WHERE id = ?');
+  const finishRun = db.prepare(`UPDATE order_runs SET status = ?, tokens = ?, cost_usd = ?, finished_at = datetime('now') WHERE id = ?`);
+  const addReply = db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'claude', ?)`);
+
+  const saveCapcut = db.prepare('UPDATE orders SET capcut_status = ?, capcut_name = ?, capcut_stage_hash = ?, capcut_installed_hash = ? WHERE id = ?');
+  const retryForCapcut = db.prepare(`UPDATE orders SET status = 'queued', pending_revision = ?, capcut_retried = 1, approved_at = datetime('now'), finished_at = NULL WHERE id = ?`);
+  const waitingCapcut = db.prepare(`SELECT * FROM orders WHERE capcut_status = 'waiting' AND status NOT IN ('queued', 'running')`);
+  const getOrder = db.prepare('SELECT * FROM orders WHERE id = ?');
+  const stageOf = (id) => path.join(orderDir(config, id), 'capcut');
+
+  // Runs on a timer as well as after each order, because nothing tells the server when CapCut closes.
+  function installWaitingCapcut() {
+    if (stopped || !config.capcutDrafts) return;
+    const waiting = waitingCapcut.all();
+    if (!waiting.length || (config.capcutRunning ?? capcutRunning)()) return;
+    for (const order of waiting) {
+      const name = order.capcut_name ?? projectName(order);
+      const installed = installedDraftFile(config.capcutDrafts, name);
+      // CapCut re-saves on open, so any change here may be the user's own work: never replace it unasked.
+      if (fs.existsSync(installed) && sha256File(installed) !== order.capcut_installed_hash) {
+        saveCapcut.run('conflict', name, order.capcut_stage_hash, order.capcut_installed_hash, order.id);
+        continue;
+      }
+      try {
+        const hash = installStage(stageOf(order.id), config.capcutDrafts, name, path.join(stageOf(order.id), 'backups'));
+        saveCapcut.run('installed', name, order.capcut_stage_hash, hash, order.id);
+      } catch (err) {
+        console.error(`Không cài được project CapCut của order ${order.id}:`, err);
+      }
+    }
+  }
+
+  // Returns true when the order went back in the queue to produce the project it still owes.
+  function settleCapcut(orderId) {
+    if (!config.capcutDrafts) return false;
+    const order = getOrder.get(orderId);
+    const staged = stagedDraftFile(stageOf(orderId));
+    if (!fs.existsSync(staged)) {
+      if (!order.capcut_retried) {
+        retryForCapcut.run(CAPCUT_RETRY_REQUEST, orderId);
+        return true;
+      }
+      saveCapcut.run('missing', order.capcut_name, order.capcut_stage_hash, order.capcut_installed_hash, orderId);
+      return false;
+    }
+    const hash = sha256File(staged);
+    if (hash !== order.capcut_stage_hash) saveCapcut.run('waiting', order.capcut_name, hash, order.capcut_installed_hash, orderId);
+    installWaitingCapcut();
+    return false;
+  }
+
+  const capcutTimer = setInterval(installWaitingCapcut, config.capcutPollMs ?? CAPCUT_POLL_MS);
+  capcutTimer.unref();
+
+  // Nothing survives a restart, so a row still marked running has lost its process.
+  db.prepare(`UPDATE orders SET status = 'failed', error = 'Server khởi động lại khi order đang chạy.', finished_at = datetime('now') WHERE status = 'running'`).run();
+  db.prepare(`UPDATE order_runs SET status = 'failed', finished_at = datetime('now') WHERE status = 'running'`).run();
+
+  function run(order) {
+    const revision = order.pending_revision;
+    const isRevision = revision !== null;
+    // The first report stays on the order; replies to revisions live in the chat.
+    markRunning.run(isRevision ? order.result_text : null, order.id);
+    const kind = isRevision ? 'revision' : 'first';
+    const runId = addRun.run(order.id, kind, revision ?? '', order.session_id).lastInsertRowid;
+    const startedAt = Date.now();
+    const expectedMs = expectedRunMs(kind, order.style);
+    const progressTicker = setInterval(() => {
+      if (stopped) return;
+      const value = estimateProgress(Date.now() - startedAt, expectedMs);
+      raiseProgress.run(value, order.id, value);
+    }, config.progressTickMs ?? PROGRESS_TICK_MS);
+    const dir = orderDir(config, order.id);
+    const outputDir = path.join(dir, 'output');
+    fs.mkdirSync(outputDir, { recursive: true });
+    fs.mkdirSync(path.join(dir, 'capcut'), { recursive: true });
+    const log = fs.createWriteStream(path.join(dir, 'run.log'), { flags: isRevision ? 'a' : 'w' });
+    const files = filesOf.all(order.id);
+
+    const state = { id: order.id, cancelled: false, timedOut: false, sessionId: order.session_id, tokens: null, costUsd: null, resultText: null, resultError: null, denials: [] };
+    current = state;
+
+    const bin = resolveClaudeBin(config.claudeBin);
+    const args = buildArgs(order, files, config, dir, isRevision);
+    const isScript = bin.endsWith('.js');
+    const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : args, {
+      cwd: dir,
+      env: { ...childEnv(), CAPCUT_DRAFTS: path.join(dir, 'capcut') },
+      windowsHide: true,
+    });
+    state.child = child;
+
+    const timer = setTimeout(() => {
+      state.timedOut = true;
+      killTree(child);
+    }, config.orderTimeoutMs);
+
+    let finished = false;
+    const done = (spawnError, code) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      clearInterval(progressTicker);
+      let status = 'done';
+      let error = null;
+      if (state.cancelled) {
+        status = 'cancelled';
+      } else if (state.timedOut) {
+        status = 'failed';
+        error = 'Quá thời gian chạy cho phép.';
+      } else if (spawnError) {
+        status = 'failed';
+        error = `Không chạy được Claude (${bin}): ${spawnError.message}`;
+      } else if (state.resultError || code !== 0) {
+        status = 'failed';
+        error = state.resultError || `Claude kết thúc với mã lỗi ${code}.`;
+      }
+      // After stop() the database is closed; the next start marks this row as interrupted.
+      if (!stopped) {
+        if (state.sessionLost) saveSession.run(null, order.id);
+        if (status === 'done') completeProgress.run(order.id);
+        finishRun.run(status, state.tokens, state.costUsd, runId);
+        finish.run(status, isRevision ? order.result_text : state.resultText, error, JSON.stringify(state.denials), order.id);
+        if (isRevision && status === 'done' && state.resultText) addReply.run(order.id, state.resultText);
+        if (status === 'done') settleCapcut(order.id);
+      }
+      log.end();
+      current = null;
+      tick();
+    };
+
+    child.on('error', (err) => done(err));
+    child.on('close', (code) => done(null, code));
+    child.stdin.on('error', () => {});
+    child.stdin.end(isRevision ? buildRevisionPrompt(order, files, outputDir, revision) : buildPrompt(order, files, outputDir));
+
+    readline.createInterface({ input: child.stdout }).on('line', (line) => {
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        log.write(`${line}\n`);
+        return;
+      }
+      // Saved as soon as it is known, so a run that is cancelled or crashes can still be continued.
+      if (event.session_id && event.session_id !== state.sessionId && !stopped) {
+        state.sessionId = event.session_id;
+        saveSession.run(event.session_id, order.id);
+      }
+      if (!stopped && (event.session_id || event.model)) describeRun.run(event.session_id ?? null, event.model ?? null, runId);
+      if (event.type === 'assistant' && !stopped) {
+        for (const block of event.message?.content ?? []) {
+          if (block.type !== 'text') continue;
+          for (const [, percent, label] of block.text.matchAll(PROGRESS_MARK)) {
+            // Claude's own estimate tops out below 100: only a finished run may show complete.
+            const value = Math.min(Number(percent), 99);
+            saveProgress.run(value, label?.trim().slice(0, 60) || null, order.id, value);
+          }
+        }
+      }
+      if (event.type === 'result') {
+        state.resultText = event.result?.replace(PROGRESS_MARK, '').trim() ?? null;
+        const usage = event.usage ?? {};
+        state.tokens = (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
+          + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+        state.costUsd = event.total_cost_usd ?? null;
+        if (event.is_error) state.resultError = event.result || event.errors?.join('\n') || event.subtype || 'Claude báo lỗi.';
+        // Claude Code prunes old sessions; without this every later message would fail the same way.
+        if (event.errors?.some((message) => message.includes('No conversation found'))) {
+          state.sessionLost = true;
+          state.resultError = 'Phiên làm việc cũ của Claude không còn. Hãy gửi lại yêu cầu, Claude sẽ làm tiếp từ các bản đã có.';
+        }
+        state.denials = (event.permission_denials ?? []).map((d) => ({
+          tool: d.tool_name,
+          input: String(d.tool_input?.command ?? d.tool_input?.file_path ?? '').slice(0, 300),
+        }));
+        return;
+      }
+      const text = describeEvent(event);
+      if (text) log.write(`${text}\n`);
+    });
+    child.stderr.on('data', (chunk) => log.write(chunk));
+  }
+
+  function tick() {
+    if (stopped || current) return;
+    const order = nextQueued.get();
+    if (order) run(order);
+  }
+
+  return {
+    tick,
+
+    cancelRunning(id) {
+      if (current?.id !== id) return false;
+      current.cancelled = true;
+      killTree(current.child);
+      return true;
+    },
+
+    // The user chose to replace what is in CapCut; the folder is still backed up during the install.
+    overwriteCapcut(id) {
+      const order = getOrder.get(id);
+      const installed = installedDraftFile(config.capcutDrafts, order.capcut_name);
+      saveCapcut.run('waiting', order.capcut_name, order.capcut_stage_hash, fs.existsSync(installed) ? sha256File(installed) : null, id);
+      installWaitingCapcut();
+    },
+
+    stop() {
+      stopped = true;
+      clearInterval(capcutTimer);
+      if (current) {
+        current.cancelled = true;
+        killTree(current.child);
+      }
+    },
+  };
+}

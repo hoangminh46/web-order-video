@@ -1,0 +1,693 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import multer from 'multer';
+import { createAuth } from './auth.js';
+import { CLIENT_STYLES, resolveClaudeBin, STYLES } from './claude.js';
+import { openDb } from './db.js';
+import { createWorker, orderDir } from './worker.js';
+
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const TASK_STATUSES = ['todo', 'doing', 'done'];
+const PRIORITIES = ['low', 'normal', 'high'];
+const LOG_TAIL_BYTES = 64 * 1024;
+const VIDEO_EXT = new Set(['.mp4', '.webm', '.mov', '.m4v']);
+const CLIENT_MAX_RUNNING = 3;
+const CLIENT_MAX_PENDING = 3;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const CLIENT_BRIEF_MAX = 5000;
+
+function text(value, field, { required = false, max = 20_000 } = {}) {
+  const result = String(value ?? '').trim();
+  if (required && !result) throw new HttpError(400, `Thiếu ${field}.`);
+  if (result.length > max) throw new HttpError(400, `${field} quá dài.`);
+  return result;
+}
+
+function oneOf(value, allowed, field) {
+  if (!allowed.includes(value)) throw new HttpError(400, `${field} không hợp lệ.`);
+  return value;
+}
+
+function dueDate(value) {
+  if (!value) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError(400, 'Hạn không hợp lệ.');
+  return value;
+}
+
+function parseSourcePaths(value) {
+  if (!Array.isArray(value)) throw new HttpError(400, 'Danh sách đường dẫn không hợp lệ.');
+  const paths = [...new Set(value.map((p) => String(p).trim().replace(/^"(.*)"$/, '$1')).filter(Boolean))];
+  checkSourcePaths(paths);
+  return paths;
+}
+
+function checkSourcePaths(paths) {
+  for (const p of paths) {
+    if (!path.isAbsolute(p)) throw new HttpError(400, `Cần đường dẫn đầy đủ: ${p}`);
+    if (!fs.existsSync(p)) throw new HttpError(400, `Không tìm thấy trên máy: ${p}`);
+  }
+}
+
+function safeFileName(name) {
+  const base = path.basename(name.replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_').slice(-120);
+  return `${crypto.randomBytes(4).toString('hex')}-${base || 'file'}`;
+}
+
+function listFiles(root, dir = root) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return listFiles(root, full);
+    if (!entry.isFile()) return [];
+    const stat = fs.statSync(full);
+    return [{
+      path: path.relative(root, full).split(path.sep).join('/'),
+      size: stat.size,
+      modified: stat.mtimeMs,
+      isVideo: VIDEO_EXT.has(path.extname(entry.name).toLowerCase()),
+    }];
+  });
+}
+
+// Claude Code keeps each session under a folder named after the directory it ran in.
+function sessionFile(dir, sessionId) {
+  return path.join(os.homedir(), '.claude', 'projects', path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+}
+
+function resumeCommand(dir, sessionId, bin) {
+  if (process.platform === 'win32') return `Set-Location -LiteralPath "${dir}"; & "${bin}" --resume ${sessionId}`;
+  return `cd "${dir}" && "${bin}" --resume ${sessionId}`;
+}
+
+function lastActivity(log) {
+  return log.split('\n').map((line) => line.trim()).filter(Boolean).at(-1)?.slice(0, 300) ?? '';
+}
+
+function readLogTail(file) {
+  if (!fs.existsSync(file)) return '';
+  const { size } = fs.statSync(file);
+  const length = Math.min(size, LOG_TAIL_BYTES);
+  const buffer = Buffer.alloc(length);
+  const fd = fs.openSync(file, 'r');
+  try {
+    fs.readSync(fd, buffer, 0, length, size - length);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return buffer.toString('utf8');
+}
+
+function formatTimecode(seconds) {
+  const tenths = Math.floor(seconds * 10);
+  const minutes = Math.floor(tenths / 600);
+  return `${minutes}:${((tenths - minutes * 600) / 10).toFixed(1).padStart(4, '0')}`;
+}
+
+function markTime(value, field) {
+  const seconds = Number(value);
+  if (value === null || value === '' || !Number.isFinite(seconds) || seconds < 0) throw new HttpError(400, `${field} không hợp lệ.`);
+  return seconds;
+}
+
+export function createApp(config) {
+  const db = openDb(config.dataDir);
+  const auth = createAuth(db, config.password);
+  const worker = createWorker(db, config);
+  const app = express();
+
+  // A tunnel on this machine terminates HTTPS; trusting loopback lets the session cookie be Secure.
+  app.set('trust proxy', 'loopback');
+  app.disable('x-powered-by');
+
+  app.use((req, res, next) => {
+    res.set({
+      'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    });
+    next();
+  });
+  app.use(express.static(PUBLIC_DIR));
+
+  const api = express.Router();
+  const clientApi = express.Router();
+
+  // Browsers cannot attach this header cross-site without a preflight this server never approves.
+  for (const router of [clientApi, api]) {
+    router.use(express.json({ limit: '1mb' }));
+    router.use((req, res, next) => {
+      if (req.method !== 'GET' && req.get('x-app-request') !== '1') {
+        return res.status(403).json({ error: 'Yêu cầu không hợp lệ.' });
+      }
+      next();
+    });
+  }
+
+  api.post('/login', (req, res) => auth.login(req, res));
+  api.get('/me', (req, res) => {
+    if (auth.isAuthenticated(req)) return res.json({ authenticated: true, role: 'admin', name: 'Admin' });
+    const client = auth.client(req);
+    res.json(client ? { authenticated: true, role: 'client', name: client.name || client.username } : { authenticated: false });
+  });
+
+  api.use((req, res, next) => {
+    if (!auth.isAuthenticated(req)) return res.status(401).json({ error: 'Cần đăng nhập.' });
+    next();
+  });
+
+  api.post('/logout', (req, res) => auth.logout(req, res));
+  api.get('/styles', (req, res) => res.json(STYLES));
+  api.get('/contact', (req, res) => res.json({ zalo: config.zaloUrl ?? null }));
+
+  // Tasks
+
+  const getTask = db.prepare('SELECT * FROM tasks WHERE id = ?');
+
+  api.get('/tasks', (req, res) => {
+    res.json(db.prepare(`
+      SELECT * FROM tasks
+      ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
+               due_date IS NULL, due_date, id DESC
+    `).all());
+  });
+
+  api.post('/tasks', (req, res) => {
+    const { lastInsertRowid } = db.prepare(
+      'INSERT INTO tasks (title, notes, priority, due_date) VALUES (?, ?, ?, ?)',
+    ).run(
+      text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
+      text(req.body?.notes, 'ghi chú'),
+      oneOf(req.body?.priority ?? 'normal', PRIORITIES, 'Mức ưu tiên'),
+      dueDate(req.body?.due_date),
+    );
+    res.status(201).json(getTask.get(lastInsertRowid));
+  });
+
+  api.patch('/tasks/:id', (req, res) => {
+    const task = getTask.get(req.params.id);
+    if (!task) throw new HttpError(404, 'Không tìm thấy công việc.');
+    const body = req.body ?? {};
+    db.prepare(`
+      UPDATE tasks SET title = ?, notes = ?, status = ?, priority = ?, due_date = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(
+      text(body.title ?? task.title, 'tiêu đề', { required: true, max: 300 }),
+      text(body.notes ?? task.notes, 'ghi chú'),
+      oneOf(body.status ?? task.status, TASK_STATUSES, 'Trạng thái'),
+      oneOf(body.priority ?? task.priority, PRIORITIES, 'Mức ưu tiên'),
+      dueDate('due_date' in body ? body.due_date : task.due_date),
+      task.id,
+    );
+    res.json(getTask.get(task.id));
+  });
+
+  api.delete('/tasks/:id', (req, res) => {
+    const { changes } = db.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id);
+    if (!changes) throw new HttpError(404, 'Không tìm thấy công việc.');
+    res.json({ ok: true });
+  });
+
+  // Orders
+
+  const getOrder = db.prepare('SELECT * FROM orders WHERE id = ?');
+  const filesOf = db.prepare('SELECT id, original_name, size, stored_path, roll FROM order_files WHERE order_id = ? ORDER BY id');
+
+  const messagesOf = db.prepare('SELECT id, role, text, created_at FROM order_messages WHERE order_id = ? ORDER BY id');
+
+  const marksOf = db.prepare('SELECT id, path, start_seconds, end_seconds, text FROM order_marks WHERE order_id = ? ORDER BY start_seconds, id');
+
+  const requireOrder = (id) => {
+    const order = getOrder.get(id);
+    if (!order) throw new HttpError(404, 'Không tìm thấy order.');
+    return order;
+  };
+
+  const clientRecord = db.prepare('SELECT name, username FROM clients WHERE id = ?');
+
+  const clientName = (clientId) => {
+    if (!clientId) return null;
+    const client = clientRecord.get(clientId);
+    return client ? client.name || client.username : `Client #${clientId}`;
+  };
+
+  const presentOrder = (order) => ({
+    ...order,
+    client_name: clientName(order.client_id),
+    source_paths: JSON.parse(order.source_paths),
+    broll_paths: JSON.parse(order.broll_paths),
+    denials: JSON.parse(order.denials),
+    files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
+  });
+
+  // The WHERE clause makes each transition safe against a second click or a racing worker.
+  const transition = (id, from, to, extra = '', extraValues = []) => {
+    const placeholders = from.map(() => '?').join(', ');
+    const { changes } = db.prepare(
+      `UPDATE orders SET status = ?${extra} WHERE id = ? AND status IN (${placeholders})`,
+    ).run(to, ...extraValues, id, ...from);
+    if (!changes) throw new HttpError(409, 'Trạng thái order đã thay đổi, hãy tải lại.');
+  };
+
+  const runsOf = db.prepare('SELECT id, kind, request, session_id, model, status, tokens, cost_usd, started_at, finished_at FROM order_runs WHERE order_id = ? ORDER BY id DESC');
+
+  api.get('/sessions', (req, res) => {
+    const orders = db.prepare(`SELECT * FROM orders WHERE status IN ('queued', 'running') OR started_at IS NOT NULL ORDER BY COALESCE(approved_at, created_at) DESC, id DESC`).all();
+    const queue = orders.filter((order) => order.status === 'queued').sort((a, b) => a.approved_at.localeCompare(b.approved_at) || a.id - b.id);
+    res.json(orders.map((order) => {
+      const dir = orderDir(config, order.id);
+      const active = ['queued', 'running'].includes(order.status);
+      const runs = runsOf.all(order.id);
+      const resumable = !active && order.session_id && fs.existsSync(sessionFile(dir, order.session_id));
+      return {
+        id: order.id,
+        title: order.title,
+        client_name: clientName(order.client_id),
+        style: order.style,
+        status: order.status,
+        progress: order.progress,
+        progress_label: order.progress_label,
+        capcut_status: order.capcut_status,
+        capcut_name: order.capcut_name,
+        session_id: order.session_id,
+        started_at: order.started_at,
+        finished_at: order.finished_at,
+        queue_position: order.status === 'queued' ? queue.findIndex((item) => item.id === order.id) + 1 : null,
+        activity: order.status === 'running' ? lastActivity(readLogTail(path.join(dir, 'run.log'))) : '',
+        runs,
+        resume_command: resumable ? resumeCommand(path.resolve(dir), order.session_id, resolveClaudeBin(config.claudeBin)) : null,
+      };
+    }));
+  });
+
+  api.get('/orders', (req, res) => {
+    res.json(db.prepare('SELECT * FROM orders ORDER BY id DESC').all().map((order) => ({
+      ...presentOrder(order),
+      demo: listFiles(path.join(orderDir(config, order.id), 'output'))
+        .filter((file) => file.isVideo)
+        .sort((a, b) => b.modified - a.modified)[0] ?? null,
+    })));
+  });
+
+  api.post('/orders', (req, res) => {
+    const paths = parseSourcePaths(req.body?.source_paths ?? []);
+    const bRoll = parseSourcePaths(req.body?.broll_paths ?? []);
+    const { lastInsertRowid } = db.prepare(
+      'INSERT INTO orders (title, style, brief, source_paths, broll_paths) VALUES (?, ?, ?, ?, ?)',
+    ).run(
+      text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
+      oneOf(req.body?.style ?? 'auto', Object.keys(STYLES), 'Style'),
+      text(req.body?.brief, 'yêu cầu'),
+      JSON.stringify(paths),
+      JSON.stringify(bRoll),
+    );
+    fs.mkdirSync(path.join(orderDir(config, lastInsertRowid), 'input'), { recursive: true });
+    res.status(201).json(presentOrder(getOrder.get(lastInsertRowid)));
+  });
+
+  api.get('/orders/:id', (req, res) => {
+    const order = requireOrder(req.params.id);
+    const dir = orderDir(config, order.id);
+    res.json({
+      ...presentOrder(order),
+      log: readLogTail(path.join(dir, 'run.log')),
+      outputs: listFiles(path.join(dir, 'output')).sort((a, b) => b.modified - a.modified),
+      messages: messagesOf.all(order.id),
+      marks: marksOf.all(order.id),
+    });
+  });
+
+  api.patch('/orders/:id', (req, res) => {
+    const order = requireOrder(req.params.id);
+    if (order.status !== 'pending') throw new HttpError(409, 'Chỉ sửa được order đang chờ duyệt.');
+    const body = req.body ?? {};
+    db.prepare('UPDATE orders SET title = ?, style = ?, brief = ?, source_paths = ?, broll_paths = ? WHERE id = ?').run(
+      text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
+      oneOf(body.style ?? order.style, Object.keys(STYLES), 'Style'),
+      text(body.brief ?? order.brief, 'yêu cầu'),
+      JSON.stringify(body.source_paths ? parseSourcePaths(body.source_paths) : JSON.parse(order.source_paths)),
+      JSON.stringify(body.broll_paths ? parseSourcePaths(body.broll_paths) : JSON.parse(order.broll_paths)),
+      order.id,
+    );
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
+  const saveUploads = (req) => {
+    const roll = req.query.roll === 'b' ? 'b' : 'a';
+    const insert = db.prepare('INSERT INTO order_files (order_id, original_name, stored_path, size, roll) VALUES (?, ?, ?, ?, ?)');
+    for (const file of req.files ?? []) {
+      insert.run(req.params.id, file.originalname, file.path, file.size, roll);
+    }
+  };
+
+  const removeUpload = (order, fileId) => {
+    if (order.status !== 'pending') throw new HttpError(409, 'Chỉ xoá file khi order đang chờ duyệt.');
+    const file = db.prepare('SELECT * FROM order_files WHERE id = ? AND order_id = ?').get(fileId, order.id);
+    if (!file) throw new HttpError(404, 'Không tìm thấy file.');
+    fs.rmSync(file.stored_path, { force: true });
+    db.prepare('DELETE FROM order_files WHERE id = ?').run(file.id);
+  };
+
+  const upload = multer({
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        const dir = path.join(orderDir(config, req.params.id), 'input');
+        fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
+      },
+      filename: (req, file, cb) => {
+        // Multer hands over UTF-8 file names decoded as latin1.
+        file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
+        cb(null, safeFileName(file.originalname));
+      },
+    }),
+    limits: { fileSize: config.maxUploadBytes, files: 50 },
+  });
+
+  api.post('/orders/:id/files', (req, res, next) => {
+    const order = requireOrder(req.params.id);
+    if (order.status !== 'pending') throw new HttpError(409, 'Chỉ thêm file khi order đang chờ duyệt.');
+    next();
+  }, upload.array('files'), (req, res) => {
+    saveUploads(req);
+    res.status(201).json(presentOrder(getOrder.get(req.params.id)));
+  });
+
+  api.delete('/orders/:id/files/:fileId', (req, res) => {
+    const order = requireOrder(req.params.id);
+    removeUpload(order, req.params.fileId);
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
+  api.post('/orders/:id/approve', (req, res) => {
+    const order = requireOrder(req.params.id);
+    const paths = JSON.parse(order.source_paths);
+    if (!paths.length && !filesOf.all(order.id).some((file) => file.roll === 'a')) {
+      throw new HttpError(400, 'Order cần ít nhất một nguồn A-roll.');
+    }
+    checkSourcePaths([...paths, ...JSON.parse(order.broll_paths)]);
+    transition(order.id, ['pending'], 'queued', ", approved_at = datetime('now')");
+    worker.tick();
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
+  const cancelOrder = (order) => {
+    if (order.status === 'running') {
+      worker.cancelRunning(order.id);
+    } else {
+      transition(order.id, ['pending', 'queued'], 'cancelled', ", pending_revision = NULL, finished_at = datetime('now')");
+    }
+  };
+
+  api.post('/orders/:id/cancel', (req, res) => {
+    const order = requireOrder(req.params.id);
+    cancelOrder(order);
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
+  api.post('/orders/:id/reopen', (req, res) => {
+    const order = requireOrder(req.params.id);
+    transition(order.id, ['done', 'failed', 'cancelled'], 'pending', ', session_id = NULL, progress = 0, progress_label = NULL, capcut_retried = 0, approved_at = NULL, started_at = NULL, finished_at = NULL');
+    db.prepare('DELETE FROM order_messages WHERE order_id = ?').run(order.id);
+    db.prepare('DELETE FROM order_marks WHERE order_id = ?').run(order.id);
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
+  // Sending is the owner's go-ahead for this revision, so it queues without a separate approval.
+  const sendRevision = (order, message) => {
+    if (!order.started_at) throw new HttpError(409, 'Order chưa chạy nên chưa có gì để sửa.');
+    transition(order.id, ['done', 'failed', 'cancelled'], 'queued', ", approved_at = datetime('now'), finished_at = NULL, progress = 0, progress_label = NULL, pending_revision = ?", [message]);
+    db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'user', ?)`).run(order.id, message);
+  };
+
+  api.post('/orders/:id/messages', (req, res) => {
+    const order = requireOrder(req.params.id);
+    sendRevision(order, text(req.body?.text, 'nội dung', { required: true }));
+    worker.tick();
+    res.status(201).json(presentOrder(getOrder.get(order.id)));
+  });
+
+  const sendMarks = (order, file) => {
+    const marks = marksOf.all(order.id).filter((mark) => mark.path === file);
+    if (!marks.length) throw new HttpError(400, 'Chưa có mark nào để gửi.');
+    const lines = marks.map((mark) => {
+      const time = mark.end_seconds === null
+        ? formatTimecode(mark.start_seconds)
+        : `${formatTimecode(mark.start_seconds)} đến ${formatTimecode(mark.end_seconds)}`;
+      return `- ${time}: ${mark.text}`;
+    });
+    sendRevision(order, `Feedback theo mốc thời gian trên file ${file}:\n${lines.join('\n')}`);
+    db.prepare('DELETE FROM order_marks WHERE order_id = ? AND path = ?').run(order.id, file);
+    worker.tick();
+  };
+
+  const mountMarks = (router, findOrder, beforeRun) => {
+  router.post('/orders/:id/marks', (req, res) => {
+    const order = findOrder(req);
+    const file = String(req.body?.path ?? '');
+    if (!listFiles(path.join(orderDir(config, order.id), 'output')).some((output) => output.path === file && output.isVideo)) {
+      throw new HttpError(400, 'Không tìm thấy video này.');
+    }
+    const start = markTime(req.body?.start, 'Điểm đầu');
+    const end = req.body?.end === undefined || req.body?.end === null ? null : markTime(req.body.end, 'Điểm cuối');
+    if (end !== null && end <= start) throw new HttpError(400, 'Điểm cuối phải sau điểm đầu.');
+    const { lastInsertRowid } = db.prepare(
+      'INSERT INTO order_marks (order_id, path, start_seconds, end_seconds, text) VALUES (?, ?, ?, ?, ?)',
+    ).run(order.id, file, start, end, text(req.body?.text, 'nội dung', { required: true }));
+    res.status(201).json({ id: Number(lastInsertRowid) });
+  });
+
+  router.patch('/orders/:id/marks/:markId', (req, res) => {
+    const order = findOrder(req);
+    const mark = marksOf.all(order.id).find((item) => item.id === Number(req.params.markId));
+    if (!mark) throw new HttpError(404, 'Không tìm thấy mark.');
+    const body = req.body ?? {};
+    const start = 'start' in body ? markTime(body.start, 'Điểm đầu') : mark.start_seconds;
+    const end = 'end' in body
+      ? (body.end === null ? null : markTime(body.end, 'Điểm cuối'))
+      : mark.end_seconds;
+    if (end !== null && end <= start) throw new HttpError(400, 'Điểm cuối phải sau điểm đầu.');
+    db.prepare('UPDATE order_marks SET start_seconds = ?, end_seconds = ?, text = ? WHERE id = ?').run(
+      start,
+      end,
+      text(body.text ?? mark.text, 'nội dung', { required: true }),
+      mark.id,
+    );
+    res.json({ ok: true });
+  });
+
+  router.delete('/orders/:id/marks/:markId', (req, res) => {
+    const order = findOrder(req);
+    const { changes } = db.prepare('DELETE FROM order_marks WHERE id = ? AND order_id = ?').run(req.params.markId, order.id);
+    if (!changes) throw new HttpError(404, 'Không tìm thấy mark.');
+    res.json({ ok: true });
+  });
+
+    // The marks become one feedback message; the timecodes only hold for the file they were made on, so it is named.
+    router.post('/orders/:id/marks/send', (req, res) => {
+      const order = findOrder(req);
+      beforeRun?.(req);
+      sendMarks(order, String(req.body?.path ?? ''));
+      res.status(201).json({ ok: true });
+    });
+  };
+
+  mountMarks(api, (req) => requireOrder(req.params.id));
+
+  api.post('/orders/:id/capcut/overwrite', (req, res) => {
+    const order = requireOrder(req.params.id);
+    if (order.capcut_status !== 'conflict') throw new HttpError(409, 'Project CapCut không còn ở trạng thái này, hãy tải lại.');
+    worker.overwriteCapcut(order.id);
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
+  // Removes only the app's own copy under the data folder, never the source paths on the machine.
+  api.delete('/orders/:id', (req, res) => {
+    const order = requireOrder(req.params.id);
+    if (order.status === 'running') throw new HttpError(409, 'Hãy huỷ order trước khi xoá.');
+    db.prepare('DELETE FROM orders WHERE id = ?').run(order.id);
+    fs.rmSync(orderDir(config, order.id), { recursive: true, force: true });
+    res.json({ ok: true });
+  });
+
+  const sendOutput = (order, req, res, videosOnly = false) => {
+    const root = path.resolve(orderDir(config, order.id), 'output');
+    const full = path.resolve(root, String(req.query.path ?? ''));
+    const isVideo = VIDEO_EXT.has(path.extname(full).toLowerCase());
+    if (!full.startsWith(root + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile() || (videosOnly && !isVideo)) {
+      throw new HttpError(404, 'Không tìm thấy file.');
+    }
+    // Only videos play inline; everything else downloads so its content never runs on this origin.
+    if (req.query.inline === '1' && isVideo) {
+      return res.sendFile(full, { dotfiles: 'allow' });
+    }
+    res.download(full, path.basename(full), { dotfiles: 'allow' });
+  };
+
+  api.get('/orders/:id/output', (req, res) => sendOutput(requireOrder(req.params.id), req, res));
+
+  // Client API: every order lookup is scoped to the signed-in client, and only presentForClient's fields leave.
+
+  clientApi.use((req, res, next) => {
+    req.client = auth.client(req);
+    if (!req.client) return res.status(401).json({ error: 'Cần đăng nhập.' });
+    next();
+  });
+
+  clientApi.post('/logout', (req, res) => auth.logout(req, res));
+  clientApi.get('/styles', (req, res) => res.json(CLIENT_STYLES));
+  clientApi.get('/contact', (req, res) => res.json({ zalo: config.zaloUrl ?? null }));
+
+  const findClientOrder = (req) => {
+    const order = getOrder.get(req.params.id);
+    if (!order || order.client_id !== req.client.id) throw new HttpError(404, 'Không tìm thấy order.');
+    return order;
+  };
+
+  const videoOutputs = (order) => listFiles(path.join(orderDir(config, order.id), 'output'))
+    .filter((file) => file.isVideo)
+    .sort((a, b) => b.modified - a.modified);
+
+  // Claude's replies, errors and logs carry machine paths and internal details, so clients only ever get status and video.
+  const presentForClient = (order) => ({
+    id: order.id,
+    title: order.title,
+    style: order.style,
+    status: order.status,
+    progress: order.progress,
+    started_at: order.started_at,
+    finished_at: order.finished_at,
+    brief: order.brief,
+    result_text: null,
+    error: null,
+    source_paths: [],
+    broll_paths: [],
+    denials: [],
+    files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
+  });
+
+  const presentClientDetail = (order) => ({
+    ...presentForClient(order),
+    outputs: videoOutputs(order),
+    messages: messagesOf.all(order.id).filter((message) => message.role === 'user'),
+    marks: marksOf.all(order.id),
+  });
+
+  const countClientOrders = (clientId, statuses) => db.prepare(
+    `SELECT count(*) AS total FROM orders WHERE client_id = ? AND status IN (${statuses.map(() => '?').join(', ')})`,
+  ).get(clientId, ...statuses).total;
+
+  const limitClientRuns = (req) => {
+    if (countClientOrders(req.client.id, ['queued', 'running']) >= CLIENT_MAX_RUNNING) {
+      throw new HttpError(429, `Bạn đang có ${CLIENT_MAX_RUNNING} video đang làm, hãy đợi xong rồi gửi tiếp.`);
+    }
+  };
+
+  clientApi.get('/orders', (req, res) => {
+    const orders = db.prepare('SELECT * FROM orders WHERE client_id = ? ORDER BY id DESC').all(req.client.id);
+    res.json(orders.map((order) => ({ ...presentForClient(order), demo: videoOutputs(order)[0] ?? null })));
+  });
+
+  // No paths: those would let a client point Claude at files on this machine. The brief reaches Claude under the same client rule as their feedback.
+  clientApi.post('/orders', (req, res) => {
+    if (countClientOrders(req.client.id, ['pending']) >= CLIENT_MAX_PENDING) {
+      throw new HttpError(429, 'Bạn có nhiều order chưa gửi, hãy hoàn tất các order đó trước.');
+    }
+    const { lastInsertRowid } = db.prepare('INSERT INTO orders (title, style, brief, client_id) VALUES (?, ?, ?, ?)').run(
+      text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
+      oneOf(req.body?.style ?? 'auto', Object.keys(STYLES), 'Style'),
+      text(req.body?.brief, 'prompt', { max: CLIENT_BRIEF_MAX }),
+      req.client.id,
+    );
+    fs.mkdirSync(path.join(orderDir(config, lastInsertRowid), 'input'), { recursive: true });
+    res.status(201).json(presentForClient(getOrder.get(lastInsertRowid)));
+  });
+
+  clientApi.get('/orders/:id', (req, res) => res.json(presentClientDetail(findClientOrder(req))));
+
+  clientApi.patch('/orders/:id', (req, res) => {
+    const order = findClientOrder(req);
+    if (order.status !== 'pending') throw new HttpError(409, 'Order này đã gửi nên không sửa được.');
+    db.prepare('UPDATE orders SET title = ?, style = ?, brief = ? WHERE id = ?').run(
+      text(req.body?.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
+      oneOf(req.body?.style ?? order.style, Object.keys(STYLES), 'Style'),
+      text(req.body?.brief ?? order.brief, 'prompt', { max: CLIENT_BRIEF_MAX }),
+      order.id,
+    );
+    res.json(presentForClient(getOrder.get(order.id)));
+  });
+
+  clientApi.post('/orders/:id/files', (req, res, next) => {
+    if (findClientOrder(req).status !== 'pending') throw new HttpError(409, 'Chỉ thêm file trước khi gửi order.');
+    next();
+  }, upload.array('files'), (req, res) => {
+    saveUploads(req);
+    res.status(201).json(presentForClient(getOrder.get(req.params.id)));
+  });
+
+  clientApi.delete('/orders/:id/files/:fileId', (req, res) => {
+    const order = findClientOrder(req);
+    removeUpload(order, req.params.fileId);
+    res.json(presentForClient(order));
+  });
+
+  clientApi.post('/orders/:id/approve', (req, res) => {
+    const order = findClientOrder(req);
+    if (!filesOf.all(order.id).some((file) => file.roll === 'a')) throw new HttpError(400, 'Order cần ít nhất một file A-roll.');
+    limitClientRuns(req);
+    transition(order.id, ['pending'], 'queued', ", approved_at = datetime('now')");
+    worker.tick();
+    res.json(presentForClient(getOrder.get(order.id)));
+  });
+
+  clientApi.post('/orders/:id/cancel', (req, res) => {
+    const order = findClientOrder(req);
+    cancelOrder(order);
+    res.json(presentForClient(getOrder.get(order.id)));
+  });
+
+  clientApi.post('/orders/:id/messages', (req, res) => {
+    const order = findClientOrder(req);
+    limitClientRuns(req);
+    sendRevision(order, text(req.body?.text, 'nội dung', { required: true }));
+    worker.tick();
+    res.status(201).json(presentForClient(getOrder.get(order.id)));
+  });
+
+  mountMarks(clientApi, findClientOrder, limitClientRuns);
+
+  clientApi.get('/orders/:id/output', (req, res) => sendOutput(findClientOrder(req), req, res, true));
+
+  app.use('/api/client', clientApi);
+  app.use('/api', api);
+
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    if (err instanceof multer.MulterError) {
+      return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File vượt giới hạn dung lượng.' : err.message });
+    }
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+    if (err.status && err.status < 500) return res.status(err.status).json({ error: 'Yêu cầu không hợp lệ.' });
+    console.error(err);
+    res.status(500).json({ error: 'Lỗi server.' });
+  });
+
+  worker.tick();
+
+  return {
+    app,
+    close() {
+      worker.stop();
+      db.close();
+    },
+  };
+}

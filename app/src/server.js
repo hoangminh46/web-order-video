@@ -1,0 +1,61 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from './app.js';
+import { loadConfig } from './config.js';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ENV_FILE = path.join(ROOT, '.env');
+
+function ensureEnvFile() {
+  if (fs.existsSync(ENV_FILE)) return;
+  const password = crypto.randomBytes(18).toString('base64url');
+  fs.writeFileSync(ENV_FILE, `# Mật khẩu đăng nhập web. Đổi xong cần khởi động lại server.
+APP_PASSWORD=${password}
+
+# Giữ 127.0.0.1 khi truy cập từ xa qua tunnel chạy trên máy này.
+HOST=127.0.0.1
+PORT=3210
+
+# Tuỳ chọn:
+# CLAUDE_BIN=C:\\duong\\dan\\claude.exe
+# CLAUDE_ALLOWED_TOOLS=Read,Write,Edit,Bash(ffmpeg:*)
+# ORDER_TIMEOUT_MIN=240
+# MAX_UPLOAD_MB=20480
+# ZALO_PHONE=0912345678
+`, { flag: 'wx' });
+  console.log(`Đã tạo mật khẩu đăng nhập trong ${ENV_FILE}`);
+}
+
+if (!process.env.APP_PASSWORD) {
+  ensureEnvFile();
+  process.loadEnvFile(ENV_FILE);
+}
+
+const config = loadConfig();
+
+// Must run before createApp: starting up marks any running order as failed, which would hit the live server's work.
+await new Promise((resolve) => {
+  const probe = net.createServer();
+  probe.once('error', (err) => {
+    if (err.code !== 'EADDRINUSE') throw err;
+    console.error(`Web Order Video đang chạy sẵn ở http://${config.host}:${config.port}, không cần bật thêm.`);
+    process.exit(1);
+  });
+  probe.listen(config.port, config.host, () => probe.close(resolve));
+});
+
+const { app, close } = createApp(config);
+const server = app.listen(config.port, config.host, () => {
+  console.log(`Web Order Video: http://${config.host}:${config.port}`);
+});
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    close();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  });
+}

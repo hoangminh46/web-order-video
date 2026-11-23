@@ -1,0 +1,19 @@
+# Other projects kept in this folder, each from its own source
+/animate-ui/
+/cine-studio/
+/kit/
+
+# Dependencies
+node_modules/
+
+# Secrets, order data and environment files
+.env
+.env.*
+app/test/.env.preview
+
+# Logs
+*.log
+
+# System files
+.DS_Store
+Thumbs.db

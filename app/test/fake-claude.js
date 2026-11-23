@@ -1,0 +1,50 @@
+// Stands in for the Claude CLI. The brief in the prompt picks the behaviour.
+import fs from 'node:fs';
+
+let prompt = '';
+for await (const chunk of process.stdin) prompt += chunk;
+
+fs.writeFileSync('prompt.txt', prompt);
+fs.writeFileSync('args.json', JSON.stringify(process.argv.slice(2)));
+const emit = (event) => console.log(JSON.stringify(event));
+
+if (prompt.includes('MODE_LOST_SESSION')) {
+  emit({ type: 'result', is_error: true, subtype: 'error_during_execution', session_id: process.argv[process.argv.indexOf('--resume') + 1], errors: ['No conversation found with session ID: x'] });
+  process.exit(1);
+}
+
+const resumed = process.argv.includes('--resume');
+const session_id = resumed ? 'fake-session-2' : 'fake-session-1';
+
+const usage = { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40 };
+
+emit({ type: 'system', subtype: 'init', session_id, model: 'fake-model' });
+emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'Đang edit' }] } });
+emit({ type: 'assistant', message: { content: [{ type: 'text', text: '[TIEN_DO 40% | Ghép video]' }] } });
+emit({ type: 'assistant', message: { content: [{ type: 'text', text: '[TIEN_DO 30% | Lùi lại]' }] } });
+
+if (prompt.includes('MODE_CAPCUT')) {
+  const { buildDraft, stageDraft } = await import('../src/capcut.js');
+  stageDraft('capcut', buildDraft({ canvas: [1080, 1920], font: 'C:/Windows/Fonts/arial.ttf', tracks: [{ type: 'text', items: [{ text: 'chữ', at: 0, dur: 1 }] }] }));
+}
+
+if (prompt.includes('MODE_HANG')) {
+  setInterval(() => {}, 1000);
+} else if (prompt.includes('MODE_CRASH')) {
+  console.error('fake crash');
+  process.exit(3);
+} else if (prompt.includes('MODE_DENIED')) {
+  emit({
+    type: 'result',
+    is_error: false,
+    result: 'Bị chặn một lệnh',
+    permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'rm -rf x' } }],
+  });
+} else if (resumed) {
+  fs.writeFileSync('output/sub/ket-qua.mp4', 'fake video v2');
+  emit({ type: 'result', is_error: false, result: 'Đã sửa xong', session_id, usage, total_cost_usd: 0.25 });
+} else {
+  fs.mkdirSync('output/sub', { recursive: true });
+  fs.writeFileSync('output/sub/ket-qua.mp4', 'fake video');
+  emit({ type: 'result', is_error: false, result: 'Đã xong order', usage, total_cost_usd: 0.5 });
+}

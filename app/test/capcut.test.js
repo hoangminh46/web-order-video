@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../src/app.js';
+import { buildDraft, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
+import { buildArgs, buildPrompt, CLIENT_STYLES, STYLES } from '../src/claude.js';
+
+const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
+const probe = () => ({ duration: 60, width: 1080, height: 1920, hasAudio: true });
+const anyFile = 'C:/nguon/a.mp4';
+const exists = () => true;
+
+const samplePlan = () => ({
+  canvas: [1080, 1920],
+  font: 'C:/fonts/Demo Bold.ttf',
+  tracks: [
+    { type: 'video', name: 'A-roll', items: [{ file: anyFile, at: 0, dur: 3, from: 10 }, { file: anyFile, at: 3, dur: 2, from: 20 }] },
+    { type: 'image', name: 'Đồ hoạ', items: [{ file: 'C:/nguon/sticker.png', at: 1, dur: 2, x: 540, y: 960, width: 540, keyframes: { opacity: [[0, 0], [0.5, 1]], scale: [[0, 1], [2, 1.2]] } }] },
+    { type: 'text', name: 'Phụ đề', items: [{ runs: [{ text: 'chữ ', color: '#FFFFFF' }, { text: 'vàng', color: '#FFEE00' }], at: 0, dur: 2, x: 540, y: 1500, size: 101, in: 'Bật lên' }] },
+    { type: 'audio', name: 'SFX', items: [{ file: 'C:/nguon/pop.mp3', at: 1, dur: 0.5, volume: 0.5 }] },
+    { type: 'audio', name: 'Nhạc', music: true, items: [{ file: 'C:/nguon/nhac.mp3', at: 0, dur: 5, fadeOut: 1, volume: 0.2 }] },
+  ],
+});
+
+test('every plan item becomes its own segment in CapCut draft format', () => {
+  assert.deepEqual(validatePlan(samplePlan(), probe, exists), []);
+  const draft = buildDraft(samplePlan(), probe);
+  const ids = new Set(Object.values(draft.materials).flat().filter((m) => m?.id).map((m) => m.id));
+
+  assert.deepEqual(draft.tracks.map((t) => [t.type, t.name, t.segments.length]), [
+    ['video', 'A-roll', 2], ['video', 'Đồ hoạ', 1], ['text', 'Phụ đề', 1], ['audio', 'SFX', 1], ['audio', 'Nhạc', 1],
+  ]);
+  assert.equal(draft.duration, 5_000_000);
+  assert.equal(draft.canvas_config.ratio, '9:16');
+  assert.equal(draft.materials.videos.filter((m) => m.type === 'video').length, 1, 'cuts of one file share one material');
+  for (const track of draft.tracks) {
+    for (const segment of track.segments) {
+      for (const ref of [segment.material_id, ...segment.extra_material_refs]) assert.ok(ids.has(ref), `${track.name} refers to a missing material`);
+    }
+  }
+  const allIds = draft.tracks.flatMap((t) => t.segments.map((s) => s.id));
+  assert.equal(new Set(allIds).size, allIds.length);
+
+  const [cut] = draft.tracks[0].segments;
+  assert.deepEqual(cut.source_timerange, { start: 10_000_000, duration: 3_000_000 });
+  assert.deepEqual(cut.common_keyframes, []);
+
+  // Half the canvas wide on a 1080 canvas, whatever the PNG's own size.
+  const sticker = draft.tracks[1].segments[0];
+  const picture = draft.materials.videos.find((m) => m.type === 'photo');
+  assert.equal(picture.path, 'C:/nguon/sticker.png');
+  assert.equal(sticker.clip.scale.x, 0.5);
+  assert.equal(sticker.uniform_scale.value, 1, 'CapCut squashes the picture under scale keyframes otherwise');
+  assert.equal(sticker.clip.alpha, 0);
+  assert.deepEqual(sticker.common_keyframes.map((k) => k.property_type), ['KFTypeGlobalAlpha', 'KFTypeScaleX']);
+
+  const textSegment = draft.tracks[2].segments[0];
+  const text = draft.materials.texts.find((m) => m.id === textSegment.material_id);
+  const content = JSON.parse(text.content);
+  assert.equal(content.text, 'chữ vàng');
+  assert.deepEqual(content.styles.map((s) => s.range), [[0, 4], [4, 8]]);
+  assert.equal(content.styles[0].size, 20);
+  assert.equal(content.styles[0].font.path, 'C:/fonts/Demo Bold.ttf');
+  assert.equal(text.font_path, 'C:/fonts/Demo Bold.ttf');
+  assert.ok(textSegment.render_index > sticker.render_index, 'text stacks above the layers before it');
+  assert.equal(textSegment.clip.transform.y, (960 - 1500) / 960);
+  assert.equal(draft.materials.material_animations.length, 1);
+
+  const fade = draft.materials.audio_fades.find((f) => draft.tracks[4].segments[0].extra_material_refs.includes(f.id));
+  assert.equal(fade.fade_out_duration, 1_000_000);
+});
+
+test('text must name the font the demo used, and a line too wide for the frame is flagged', () => {
+  const textError = (change) => {
+    const plan = samplePlan();
+    change(plan, plan.tracks[2].items[0]);
+    return validatePlan(plan, probe, exists).join('\n');
+  };
+  assert.match(textError((plan) => { delete plan.font; }), /thiếu font/);
+  assert.match(textError((plan) => { plan.font = 'C:/fonts/Demo.woff2'; }), /ttf hoặc \.otf/);
+  assert.equal(textError((plan, item) => { delete plan.font; item.font = 'C:/fonts/Rieng.otf'; }), '');
+  const noFile = samplePlan();
+  assert.match(validatePlan(noFile, probe, (file) => !file.endsWith('.ttf')).join(), /không thấy font/);
+
+  const wide = samplePlan();
+  assert.deepEqual(planWarnings(wide), []);
+  wide.tracks[2].items[0] = { text: 'Thử nghiệm xuất CapCut', at: 0, dur: 1, size: 90 };
+  assert.match(planWarnings(wide)[0], /tràn khung hình/);
+  wide.tracks[2].items[0].text = 'Thử nghiệm\nxuất CapCut';
+  assert.deepEqual(planWarnings(wide), []);
+});
+
+test('native styles start from all raw clips in order and keep their work inside the order', () => {
+  const plan = seedPlan(['C:/nguon/1.mp4', 'C:/nguon/2.mp4'], null, (file) => ({ duration: file.endsWith('1.mp4') ? 10 : 5, width: 1080, height: 1920 }));
+  assert.deepEqual(plan.canvas, [1080, 1920]);
+  const seeded = buildDraft(plan, () => ({ duration: 10, width: 1080, height: 1920, hasAudio: true }));
+  assert.deepEqual(seeded.tracks[0].segments.map((s) => s.target_timerange.start), [0, 10_000_000]);
+  assert.equal(seeded.duration, 15_000_000);
+
+  for (const style of ['editpovbyntran', 'editannspa', 'editnamkhanh', 'editgdttnamkhanh', 'editquahd', 'edityonomi']) {
+    assert.ok(STYLES[style] && (CLIENT_STYLES[style] || style === 'editgdttnamkhanh'), style);
+    const native = buildPrompt({ id: 9, title: 'X', style, brief: '', source_paths: '[]', broll_paths: '[]' }, [], path.join('C:/data/orders/9', 'output'));
+    assert.ok(native.includes('Với skill này: chạy'), style);
+    assert.ok(native.includes('Không dùng new_project.py'), style);
+  }
+  const order = { id: 9, title: 'POV', style: 'editpovbyntran', brief: '', source_paths: '[]', broll_paths: '[]' };
+  const prompt = buildPrompt(order, [], path.join('C:/data/orders/9', 'output'));
+  assert.ok(prompt.includes('`editpovbyntran`'));
+  assert.ok(prompt.includes('Với skill này: chạy'));
+  assert.ok(prompt.includes('`Order 9 - POV`'), 'the report names the project as CapCut shows it');
+  assert.ok(prompt.includes(path.join('C:/data/orders/9', 'work')));
+  assert.ok(!prompt.includes('plan.json'));
+  assert.ok(prompt.includes('1280 px'), 'the demo stays light');
+});
+
+test('a project installs through a junction, as the CapCut folder can be one', { skip: process.platform !== 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-junction-'));
+  const stage = path.join(dir, 'stage');
+  stageDraft(stage, buildDraft(samplePlan(), () => ({ duration: 10, width: 1080, height: 1920, hasAudio: true })));
+  const real = path.join(dir, 'real');
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, path.join(dir, 'link'), 'junction');
+  installStage(stage, path.join(dir, 'link'), 'Qua junction', path.join(dir, 'backups'));
+  assert.ok(fs.existsSync(path.join(real, 'Qua junction', 'draft_content.json')));
+  const entry = JSON.parse(fs.readFileSync(path.join(real, 'root_meta_info.json'), 'utf8')).all_draft_store[0];
+  assert.ok(entry.draft_fold_path.includes('/link/Qua junction'), 'the index keeps the path CapCut uses');
+});
+
+test('only the owner’s Nam Khánh orders may search the web for images', () => {
+  const run = (style, client_id) => {
+    const order = { id: 9, title: 'X', style, client_id, brief: '', source_paths: '[]', broll_paths: '[]' };
+    const args = buildArgs(order, [], { allowedTools: 'Read' }, 'C:/data/orders/9');
+    return { tools: args[args.indexOf('--allowedTools') + 1], prompt: buildPrompt(order, [], 'C:/data/orders/9/output') };
+  };
+  const owner = run('editnamkhanh', null);
+  assert.equal(owner.tools, 'Read,WebSearch,WebFetch');
+  assert.ok(owner.prompt.includes('Được tìm ảnh'));
+  const client = run('editnamkhanh', 3);
+  assert.equal(client.tools, 'Read');
+  assert.ok(client.prompt.includes('không được tải ảnh'));
+  assert.equal(run('editgdttnamkhanh', null).tools, 'Read,WebSearch,WebFetch');
+  const other = run('editannspa', null);
+  assert.equal(other.tools, 'Read');
+  assert.ok(!other.prompt.includes('fetch_asset.py'));
+});
+
+test('a bad plan reports every problem at once', () => {
+  const plan = samplePlan();
+  plan.tracks[0].items[1].at = 2; // overlaps the first cut
+  plan.tracks[0].items[0].from = 59; // runs past the end of the file
+  plan.tracks[2].items[0].in = 'Không có';
+  plan.tracks[3].items[0].file = 'pop.mp3';
+  plan.tracks[1].items[0].keyframes.opacity = [[0, 0], [9, 1]];
+  const errors = validatePlan(plan, probe, exists).join('\n');
+  assert.match(errors, /chồng nhau/);
+  assert.match(errors, /vượt quá độ dài/);
+  assert.match(errors, /không có animation/);
+  assert.match(errors, /đường dẫn tuyệt đối/);
+  assert.match(errors, /ngoài đoạn/);
+  assert.match(validatePlan({ canvas: [1080, 1920], tracks: [] }).join(), /chưa có track/);
+});
+
+test('installing registers the project, keeps other projects and backs up what it replaces', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-'));
+  const stage = path.join(dir, 'stage');
+  const drafts = path.join(dir, 'drafts');
+  fs.mkdirSync(stage);
+  fs.mkdirSync(drafts);
+  const other = { draft_name: 'Của tôi', draft_fold_path: 'x' };
+  fs.writeFileSync(path.join(drafts, 'root_meta_info.json'), JSON.stringify({ all_draft_store: [other], draft_ids: 5, root_path: 'r' }));
+
+  const draft = buildDraft(samplePlan(), probe);
+  stageDraft(stage, draft);
+  for (const copy of ['draft_content.json', 'draft_content.json.bak', 'template-2.tmp', `Timelines/${draft.id}/draft_content.json`]) {
+    assert.ok(fs.existsSync(path.join(stage, 'project', copy)), copy);
+  }
+
+  const name = projectName({ id: 7, title: 'Clip: "a/b"?' });
+  assert.equal(name, 'Order 7 - Clip a b');
+  installStage(stage, drafts, name, path.join(dir, 'backups'));
+  let root = JSON.parse(fs.readFileSync(path.join(drafts, 'root_meta_info.json'), 'utf8'));
+  assert.deepEqual(root.all_draft_store.map((e) => e.draft_name), [name, 'Của tôi']);
+  assert.equal(root.draft_ids, 6);
+  assert.equal(root.all_draft_store[0].tm_duration, 5_000_000);
+  const meta = JSON.parse(fs.readFileSync(path.join(drafts, name, 'draft_meta_info.json'), 'utf8'));
+  assert.equal(meta.draft_name, name);
+  assert.equal(meta.draft_fold_path, path.join(drafts, name).replaceAll('\\', '/'));
+
+  installStage(stage, drafts, name, path.join(dir, 'backups'));
+  root = JSON.parse(fs.readFileSync(path.join(drafts, 'root_meta_info.json'), 'utf8'));
+  assert.equal(root.all_draft_store.length, 2, 'a reinstall updates the entry');
+  assert.equal(root.draft_ids, 6);
+  assert.equal(fs.readdirSync(path.join(dir, 'backups')).length, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+let dir;
+let drafts;
+let base;
+let server;
+let close;
+let cookie;
+const capcut = { open: false };
+
+const call = async (url, { method = 'GET', body } = {}) => {
+  const headers = { 'x-app-request': '1', cookie };
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  const res = await fetch(base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, data: await res.json() };
+};
+
+async function waitUntil(id, check) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const { data } = await call(`/api/orders/${id}`);
+    if (check(data)) return data;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  assert.fail(`order ${id} never reached the expected state`);
+}
+
+async function startOrder(title, brief) {
+  const source = path.join(dir, 'nguon.mp4');
+  fs.writeFileSync(source, 'x');
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title, brief, source_paths: [source] } });
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  return order;
+}
+
+const stageOf = (id) => path.join(dir, 'orders', String(id), 'capcut');
+
+before(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-capcut-'));
+  drafts = path.join(dir, 'capcut-drafts');
+  fs.mkdirSync(drafts);
+  const created = createApp({
+    password: 'x', dataDir: dir, claudeBin: FAKE, allowedTools: 'Read', orderTimeoutMs: 60_000, maxUploadBytes: 1024,
+    capcutDrafts: drafts, capcutRunning: () => capcut.open, capcutPollMs: 30,
+  });
+  close = created.close;
+  await new Promise((resolve) => { server = created.app.listen(0, '127.0.0.1', resolve); });
+  base = `http://127.0.0.1:${server.address().port}`;
+  const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'x-app-request': '1', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'x' }) });
+  cookie = login.headers.getSetCookie()[0].split(';')[0];
+});
+
+after(async () => {
+  close();
+  await new Promise((resolve) => server.close(resolve));
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('a run that skips the project is asked once more, then reported as missing', async () => {
+  const order = await startOrder('Không có project', 'MODE_OK');
+  const done = await waitUntil(order.id, (o) => o.status === 'done' && o.capcut_status === 'missing');
+  assert.equal(done.capcut_retried, 1);
+  const { data: sessions } = await call('/api/sessions');
+  const session = sessions.find((s) => s.id === order.id);
+  assert.equal(session.runs.length, 2);
+  assert.equal(session.capcut_status, 'missing');
+  assert.match(session.runs[0].request, /chưa xuất project CapCut/);
+  assert.match(fs.readFileSync(path.join(dir, 'orders', String(order.id), 'prompt.txt'), 'utf8'), /BẮT BUỘC với mọi style/);
+});
+
+test('the project waits for CapCut to close, and a hand-edited project is never replaced unasked', async () => {
+  capcut.open = true;
+  const order = await startOrder('Clip thử', 'MODE_CAPCUT');
+  const waiting = await waitUntil(order.id, (o) => o.capcut_status === 'waiting');
+  assert.equal(waiting.status, 'done');
+  const name = `Order ${order.id} - Clip thử`;
+  const installedFile = path.join(drafts, name, 'draft_content.json');
+  assert.ok(!fs.existsSync(installedFile), 'nothing is written while CapCut is open');
+
+  capcut.open = false;
+  const installed = await waitUntil(order.id, (o) => o.capcut_status === 'installed');
+  assert.equal(installed.capcut_name, name);
+  assert.ok(fs.existsSync(installedFile));
+  assert.ok(fs.readFileSync(path.join(drafts, 'root_meta_info.json'), 'utf8').includes(name));
+
+  // The user opens and edits the project, then asks Claude for a change.
+  fs.appendFileSync(installedFile, ' ');
+  const handEdited = fs.readFileSync(installedFile, 'utf8');
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'MODE_CAPCUT sửa lại' } });
+  const conflict = await waitUntil(order.id, (o) => o.status === 'done' && o.capcut_status === 'conflict');
+  assert.equal(fs.readFileSync(installedFile, 'utf8'), handEdited);
+  assert.equal(conflict.capcut_name, name);
+
+  const replaced = await call(`/api/orders/${order.id}/capcut/overwrite`, { method: 'POST' });
+  assert.equal(replaced.data.capcut_status, 'installed');
+  assert.notEqual(fs.readFileSync(installedFile, 'utf8'), handEdited);
+  assert.equal(fs.readdirSync(path.join(stageOf(order.id), 'backups')).length, 1);
+  assert.equal((await call(`/api/orders/${order.id}/capcut/overwrite`, { method: 'POST' })).status, 409);
+});
+
+test('an unchanged project does not ask to overwrite again', async () => {
+  const order = await startOrder('Giữ nguyên', 'MODE_CAPCUT');
+  await waitUntil(order.id, (o) => o.capcut_status === 'installed');
+  const before2 = fs.statSync(stagedDraftFile(stageOf(order.id))).size;
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'MODE_OK chỉ hỏi' } });
+  const done = await waitUntil(order.id, (o) => o.status === 'done' && o.messages.length === 2);
+  assert.equal(done.capcut_status, 'installed');
+  assert.equal(fs.statSync(stagedDraftFile(stageOf(order.id))).size, before2);
+});

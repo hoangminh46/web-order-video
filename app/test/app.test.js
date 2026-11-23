@@ -1,0 +1,629 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../src/app.js';
+import { buildRevisionPrompt } from '../src/claude.js';
+import { zaloUrl } from '../src/config.js';
+import { openDb } from '../src/db.js';
+import { estimateProgress } from '../src/worker.js';
+
+const PASSWORD = 'test-password';
+const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
+
+let dataDir;
+let base;
+let server;
+let close;
+let cookie = '';
+
+async function call(url, { method = 'GET', body, form, auth = true, appHeader = true } = {}) {
+  const headers = {};
+  if (appHeader) headers['x-app-request'] = '1';
+  if (auth) headers.cookie = cookie;
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  const res = await fetch(base + url, {
+    method,
+    headers,
+    body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
+  });
+  const contentType = res.headers.get('content-type') || '';
+  return { res, status: res.status, data: contentType.includes('json') ? await res.json() : await res.text() };
+}
+
+const createOrder = async (brief, source_paths = [dataDir]) => {
+  const { status, data } = await call('/api/orders', { method: 'POST', body: { title: 'Order', brief, source_paths } });
+  assert.equal(status, 201);
+  return data;
+};
+
+async function waitForStatus(id, wanted) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const { data } = await call(`/api/orders/${id}`);
+    if (data.status === wanted) return data;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.fail(`order ${id} never reached ${wanted}`);
+}
+
+before(async () => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-'));
+  const created = createApp({
+    host: '127.0.0.1',
+    port: 0,
+    password: PASSWORD,
+    dataDir,
+    claudeBin: FAKE,
+    allowedTools: 'Read,Write',
+    orderTimeoutMs: 60_000,
+    maxUploadBytes: 1024 * 1024,
+  });
+  close = created.close;
+  await new Promise((resolve) => { server = created.app.listen(0, '127.0.0.1', resolve); });
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  close();
+  await new Promise((resolve) => server.close(resolve));
+  fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('API rejects requests without a session', async () => {
+  for (const url of ['/api/tasks', '/api/orders', '/api/styles']) {
+    assert.equal((await call(url, { auth: false })).status, 401);
+  }
+});
+
+test('login rejects a wrong password and accepts the right one', async () => {
+  assert.equal((await call('/api/login', { method: 'POST', body: { password: 'nope' }, auth: false })).status, 401);
+  const { status, res } = await call('/api/login', { method: 'POST', body: { password: PASSWORD }, auth: false });
+  assert.equal(status, 200);
+  const setCookie = res.headers.get('set-cookie');
+  assert.match(setCookie, /HttpOnly/i);
+  assert.match(setCookie, /SameSite=Strict/i);
+  cookie = setCookie.split(';')[0];
+  assert.equal((await call('/api/me')).data.authenticated, true);
+});
+
+test('state-changing requests need the app header', async () => {
+  const { status } = await call('/api/tasks', { method: 'POST', body: { title: 'x' }, appHeader: false });
+  assert.equal(status, 403);
+});
+
+test('tasks can be created, updated and deleted', async () => {
+  const created = await call('/api/tasks', { method: 'POST', body: { title: 'Quay video', priority: 'high', due_date: '2026-12-01' } });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.status, 'todo');
+
+  const updated = await call(`/api/tasks/${created.data.id}`, { method: 'PATCH', body: { status: 'done' } });
+  assert.equal(updated.data.status, 'done');
+  assert.equal(updated.data.title, 'Quay video');
+  assert.equal(updated.data.due_date, '2026-12-01');
+
+  assert.equal((await call('/api/tasks', { method: 'POST', body: { title: '  ' } })).status, 400);
+  assert.equal((await call(`/api/tasks/${created.data.id}`, { method: 'PATCH', body: { status: 'nope' } })).status, 400);
+  assert.equal((await call(`/api/tasks/${created.data.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await call(`/api/tasks/${created.data.id}`, { method: 'DELETE' })).status, 404);
+});
+
+test('an order rejects source paths that do not exist or are relative', async () => {
+  const missing = await call('/api/orders', { method: 'POST', body: { title: 'x', source_paths: [path.join(dataDir, 'missing.mp4')] } });
+  assert.equal(missing.status, 400);
+  const relative = await call('/api/orders', { method: 'POST', body: { title: 'x', source_paths: ['clip.mp4'] } });
+  assert.equal(relative.status, 400);
+});
+
+test('an order does not run until approved, then produces downloadable output', async () => {
+  const sourceFile = path.join(dataDir, 'nguon.mp4');
+  fs.writeFileSync(sourceFile, 'source');
+  const order = await createOrder('MODE_OK cắt 60 giây', [sourceFile]);
+  const dir = path.join(dataDir, 'orders', String(order.id));
+
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await call(`/api/orders/${order.id}`)).data.status, 'pending');
+  assert.equal(fs.existsSync(path.join(dir, 'prompt.txt')), false);
+
+  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 200);
+  const finished = await waitForStatus(order.id, 'done');
+  assert.equal(finished.result_text, 'Đã xong order');
+  assert.match(finished.log, /Đang edit/);
+  const listed = (await call('/api/orders')).data.find((o) => o.id === order.id);
+  assert.equal(listed.demo.path, 'sub/ket-qua.mp4');
+  assert.deepEqual(finished.outputs.map(({ modified, ...file }) => file), [{ path: 'sub/ket-qua.mp4', size: 10, isVideo: true }]);
+
+  const prompt = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  assert.ok(prompt.includes(sourceFile));
+  assert.ok(prompt.includes('cắt 60 giây'));
+  assert.ok(prompt.includes(path.join(dir, 'output')));
+  assert.ok(prompt.includes('--workers 1'));
+  const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
+  assert.ok(args.includes('Read,Write'));
+  assert.ok(args.includes(dataDir));
+  assert.ok(!args.includes('--dangerously-skip-permissions'));
+
+  const download = await call(`/api/orders/${order.id}/output?path=${encodeURIComponent('sub/ket-qua.mp4')}`);
+  assert.equal(download.data, 'fake video');
+  assert.match(download.res.headers.get('content-disposition'), /attachment/);
+
+  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 409);
+});
+
+test('output downloads cannot leave the output folder', async () => {
+  const order = await createOrder('MODE_OK');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  for (const attempt of ['../../../app.db', '..\\prompt.txt', '../prompt.txt', path.join(dataDir, 'app.db'), '']) {
+    const { status } = await call(`/api/orders/${order.id}/output?path=${encodeURIComponent(attempt)}`);
+    assert.equal(status, 404, attempt);
+  }
+});
+
+test('uploads keep Vietnamese names, reach the prompt and are limited to pending orders', async () => {
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Upload' } });
+  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 400);
+
+  const form = new FormData();
+  form.append('files', new Blob(['video data']), 'clip gốc tiếng Việt.mp4');
+  const uploaded = await call(`/api/orders/${order.id}/files`, { method: 'POST', form });
+  assert.equal(uploaded.status, 201);
+  assert.equal(uploaded.data.files[0].original_name, 'clip gốc tiếng Việt.mp4');
+  assert.equal(uploaded.data.files[0].stored_path, undefined);
+
+  await call(`/api/orders/${order.id}`, { method: 'PATCH', body: { brief: 'MODE_OK' } });
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
+  assert.ok(prompt.includes('clip gốc tiếng Việt.mp4'));
+
+  const late = new FormData();
+  late.append('files', new Blob(['x']), 'late.mp4');
+  assert.equal((await call(`/api/orders/${order.id}/files`, { method: 'POST', form: late })).status, 409);
+});
+
+test('A-roll and B-roll stay separate in the prompt and B-roll folders are readable', async () => {
+  const bDir = path.join(dataDir, 'broll');
+  fs.mkdirSync(bDir, { recursive: true });
+  const aFile = path.join(dataDir, 'a-roll.mp4');
+  const bFile = path.join(bDir, 'b-roll.mp4');
+  fs.writeFileSync(aFile, 'a');
+  fs.writeFileSync(bFile, 'b');
+
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'AB', brief: 'MODE_OK', source_paths: [aFile], broll_paths: [bFile] } });
+  assert.deepEqual(order.broll_paths, [bFile]);
+  const form = new FormData();
+  form.append('files', new Blob(['x']), 'chen-them.mp4');
+  const uploaded = await call(`/api/orders/${order.id}/files?roll=b`, { method: 'POST', form });
+  assert.equal(uploaded.data.files[0].roll, 'b');
+
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  const prompt = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  const [aPart, bPart] = prompt.split('Nguồn B-roll');
+  assert.ok(aPart.includes(aFile));
+  assert.ok(bPart.includes(bFile) && bPart.includes('chen-them.mp4'));
+  assert.ok(!aPart.includes(bFile));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')).includes(bDir));
+});
+
+test('an order with only B-roll cannot run', async () => {
+  const bFile = path.join(dataDir, 'chi-b.mp4');
+  fs.writeFileSync(bFile, 'b');
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'B', broll_paths: [bFile] } });
+  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 400);
+});
+
+test('an upload over the size limit is rejected', async () => {
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Big' } });
+  const form = new FormData();
+  form.append('files', new Blob([Buffer.alloc(1024 * 1024 + 1)]), 'big.mp4');
+  const { status } = await call(`/api/orders/${order.id}/files`, { method: 'POST', form });
+  assert.equal(status, 400);
+  assert.equal((await call(`/api/orders/${order.id}`)).data.files.length, 0);
+});
+
+test('a crash marks the order failed and the queue moves on', async () => {
+  const crash = await createOrder('MODE_CRASH');
+  const next = await createOrder('MODE_OK');
+  await call(`/api/orders/${crash.id}/approve`, { method: 'POST' });
+  await call(`/api/orders/${next.id}/approve`, { method: 'POST' });
+  const failed = await waitForStatus(crash.id, 'failed');
+  assert.match(failed.error, /mã lỗi 3/);
+  assert.match(failed.log, /fake crash/);
+  await waitForStatus(next.id, 'done');
+
+  const reopened = await call(`/api/orders/${crash.id}/reopen`, { method: 'POST' });
+  assert.equal(reopened.data.status, 'pending');
+});
+
+test('permission denials are reported on the order', async () => {
+  const order = await createOrder('MODE_DENIED');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  const finished = await waitForStatus(order.id, 'done');
+  assert.deepEqual(finished.denials, [{ tool: 'Bash', input: 'rm -rf x' }]);
+});
+
+test('a running order can be cancelled but not deleted', async () => {
+  const order = await createOrder('MODE_HANG');
+  const queued = await createOrder('MODE_OK');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'running');
+  assert.equal((await call(`/api/orders/${order.id}`, { method: 'DELETE' })).status, 409);
+
+  await call(`/api/orders/${queued.id}/approve`, { method: 'POST' });
+  assert.equal((await call(`/api/orders/${queued.id}/cancel`, { method: 'POST' })).data.status, 'cancelled');
+
+  await call(`/api/orders/${order.id}/cancel`, { method: 'POST' });
+  await waitForStatus(order.id, 'cancelled');
+});
+
+test('a chat message continues the same Claude session and keeps the first report', async () => {
+  const order = await createOrder('MODE_OK bản đầu');
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+
+  const sent = await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'phụ đề to hơn' } });
+  assert.equal(sent.status, 201);
+  const finished = await waitForStatus(order.id, 'done');
+
+  const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
+  assert.equal(args[args.indexOf('--resume') + 1], 'fake-session-1');
+  assert.ok(args.includes('Read,Write'));
+  const prompt = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  assert.ok(prompt.includes('phụ đề to hơn'));
+  assert.ok(!prompt.includes('bản đầu'));
+  assert.ok(prompt.includes('Không tạo project mới'));
+  assert.ok(prompt.includes('--workers 1'));
+
+  assert.equal(finished.result_text, 'Đã xong order');
+  assert.deepEqual(finished.messages.map((m) => [m.role, m.text]), [['user', 'phụ đề to hơn'], ['claude', 'Đã sửa xong']]);
+  assert.deepEqual(finished.outputs.map((file) => file.path), ['sub/ket-qua.mp4']);
+  assert.equal((await call(`/api/orders/${order.id}/output?path=${encodeURIComponent('sub/ket-qua.mp4')}`)).data, 'fake video v2');
+  assert.match(finished.log, /\[Claude đã khởi động\][\s\S]*\[Claude đã khởi động\]/);
+
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'lần hai' } });
+  await waitForStatus(order.id, 'done');
+  const again = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
+  assert.equal(again[again.indexOf('--resume') + 1], 'fake-session-2');
+});
+
+test('chat only works once an order has run and is not busy', async () => {
+  const order = await createOrder('MODE_OK');
+  const send = (id, value = 'sửa') => call(`/api/orders/${id}/messages`, { method: 'POST', body: { text: value } });
+  assert.equal((await send(order.id)).status, 409);
+
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  assert.equal((await send(order.id, '   ')).status, 400);
+
+  assert.equal((await send(order.id, 'MODE_HANG')).status, 201);
+  await waitForStatus(order.id, 'running');
+  assert.equal((await send(order.id)).status, 409);
+  await call(`/api/orders/${order.id}/cancel`, { method: 'POST' });
+  const cancelled = await waitForStatus(order.id, 'cancelled');
+  assert.ok(cancelled.session_id);
+
+  assert.equal((await send(order.id)).status, 201);
+  await waitForStatus(order.id, 'done');
+});
+
+test('a lost Claude session fails once, then the next message starts a new session', async () => {
+  const order = await createOrder('MODE_OK');
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'MODE_LOST_SESSION' } });
+  const failed = await waitForStatus(order.id, 'failed');
+  assert.match(failed.error, /không còn/);
+  assert.equal(failed.session_id, null);
+
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'thử lại' } });
+  await waitForStatus(order.id, 'done');
+  assert.ok(!JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')).includes('--resume'));
+  assert.ok(fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8').includes('thử lại'));
+});
+
+test('timeline marks are checked, sent as one feedback message and then cleared', async () => {
+  const order = await createOrder('MODE_OK');
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  const file = 'sub/ket-qua.mp4';
+  const mark = (body) => call(`/api/orders/${order.id}/marks`, { method: 'POST', body });
+
+  assert.equal((await mark({ path: '../prompt.txt', start: 1, text: 'x' })).status, 400);
+  assert.equal((await mark({ path: file, start: -1, text: 'x' })).status, 400);
+  assert.equal((await mark({ path: file, start: 'abc', text: 'x' })).status, 400);
+  assert.equal((await mark({ path: file, start: 5, end: 4, text: 'x' })).status, 400);
+  assert.equal((await mark({ path: file, start: 5, text: '  ' })).status, 400);
+  assert.equal((await call(`/api/orders/${order.id}/marks/send`, { method: 'POST', body: { path: file } })).status, 400);
+
+  assert.equal((await mark({ path: file, start: 12.46, end: 15, text: 'cắt nhanh hơn' })).status, 201);
+  const removed = await mark({ path: file, start: 20, text: 'bỏ' });
+  assert.equal((await mark({ path: file, start: 3.2, text: 'chữ to hơn' })).status, 201);
+  assert.equal((await call(`/api/orders/${order.id}/marks/${removed.data.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await call(`/api/orders/${order.id}/marks/${removed.data.id}`, { method: 'DELETE' })).status, 404);
+  assert.deepEqual((await call(`/api/orders/${order.id}`)).data.marks.map((m) => m.text), ['chữ to hơn', 'cắt nhanh hơn']);
+
+  assert.equal((await call(`/api/orders/${order.id}/marks/send`, { method: 'POST', body: { path: file } })).status, 201);
+  const finished = await waitForStatus(order.id, 'done');
+  const expected = `Feedback theo mốc thời gian trên file ${file}:\n- 0:03.2: chữ to hơn\n- 0:12.4 đến 0:15.0: cắt nhanh hơn`;
+  assert.equal(finished.messages[0].text, expected);
+  assert.ok(fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8').includes(expected));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')).includes('--resume'));
+  assert.deepEqual(finished.marks, []);
+});
+
+test('a mark can be corrected before it is sent', async () => {
+  const order = await createOrder('MODE_OK');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  const { data: { id } } = await call(`/api/orders/${order.id}/marks`, { method: 'POST', body: { path: 'sub/ket-qua.mp4', start: 2, end: 4, text: 'cũ' } });
+  const edit = (body) => call(`/api/orders/${order.id}/marks/${id}`, { method: 'PATCH', body });
+  const current = async () => (await call(`/api/orders/${order.id}`)).data.marks[0];
+
+  assert.equal((await edit({ text: 'mới' })).status, 200);
+  assert.deepEqual([(await current()).text, (await current()).start_seconds, (await current()).end_seconds], ['mới', 2, 4]);
+  assert.equal((await edit({ end: 6.5 })).status, 200);
+  assert.equal((await current()).end_seconds, 6.5);
+  assert.equal((await edit({ start: 7 })).status, 400);
+  assert.equal((await edit({ text: '  ' })).status, 400);
+  assert.equal((await edit({ start: -1 })).status, 400);
+  assert.equal((await edit({ end: null })).status, 200);
+  assert.equal((await current()).end_seconds, null);
+  assert.equal((await call(`/api/orders/${order.id}/marks/999999`, { method: 'PATCH', body: { text: 'x' } })).status, 404);
+});
+
+test('marks stay when the order is busy and are dropped when starting over', async () => {
+  const order = await createOrder('MODE_OK');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  const file = 'sub/ket-qua.mp4';
+  await call(`/api/orders/${order.id}/marks`, { method: 'POST', body: { path: file, start: 1, text: 'giữ lại' } });
+
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'MODE_HANG' } });
+  await waitForStatus(order.id, 'running');
+  assert.equal((await call(`/api/orders/${order.id}/marks/send`, { method: 'POST', body: { path: file } })).status, 409);
+  assert.equal((await call(`/api/orders/${order.id}`)).data.marks.length, 1);
+  await call(`/api/orders/${order.id}/cancel`, { method: 'POST' });
+  await waitForStatus(order.id, 'cancelled');
+
+  await call(`/api/orders/${order.id}/reopen`, { method: 'POST' });
+  assert.deepEqual((await call(`/api/orders/${order.id}`)).data.marks, []);
+});
+
+test('sessions list every run with its session, usage and what it was asked', async () => {
+  const session = async (id) => (await call('/api/sessions')).data.find((item) => item.id === id);
+  const order = await createOrder('MODE_OK');
+  assert.equal(await session(order.id), undefined);
+
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'nhạc nhỏ lại' } });
+  await waitForStatus(order.id, 'done');
+
+  const item = await session(order.id);
+  assert.equal(item.session_id, 'fake-session-2');
+  assert.equal(item.activity, '');
+  assert.deepEqual(item.runs.map((run) => [run.kind, run.request, run.status, run.session_id, run.model, run.tokens, run.cost_usd]), [
+    ['revision', 'nhạc nhỏ lại', 'done', 'fake-session-2', 'fake-model', 100, 0.25],
+    ['first', '', 'done', 'fake-session-1', 'fake-model', 100, 0.5],
+  ]);
+  // The fake CLI leaves no session file behind, and a command for a missing session would only fail.
+  assert.equal(item.resume_command, null);
+});
+
+test('sessions show the running step and queue position, and stopping is recorded', async () => {
+  const session = async (id) => (await call('/api/sessions')).data.find((item) => item.id === id);
+  const running = await createOrder('MODE_HANG');
+  const queued = await createOrder('MODE_OK');
+  await call(`/api/orders/${running.id}/approve`, { method: 'POST' });
+  await waitForStatus(running.id, 'running');
+  await call(`/api/orders/${queued.id}/approve`, { method: 'POST' });
+
+  const deadline = Date.now() + 10_000;
+  while (!(await session(running.id)).activity && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await session(running.id)).activity, 'Đang edit');
+  assert.equal((await session(queued.id)).queue_position, 1);
+  assert.equal((await session(running.id)).resume_command, null);
+
+  assert.equal((await call(`/api/orders/${queued.id}/cancel`, { method: 'POST' })).status, 200);
+  assert.deepEqual((await session(queued.id)), undefined);
+  await call(`/api/orders/${running.id}/cancel`, { method: 'POST' });
+  await waitForStatus(running.id, 'cancelled');
+  assert.equal((await session(running.id)).runs[0].status, 'cancelled');
+});
+
+test('a run left unfinished by a restart is marked failed', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-'));
+  const db = openDb(dir);
+  const { lastInsertRowid } = db.prepare(`INSERT INTO orders (title, status, started_at) VALUES ('x', 'running', datetime('now'))`).run();
+  db.prepare(`INSERT INTO order_runs (order_id, kind) VALUES (?, 'first')`).run(lastInsertRowid);
+  db.close();
+
+  const restarted = createApp({ password: 'x', dataDir: dir, claudeBin: FAKE, allowedTools: 'Read', orderTimeoutMs: 1000, maxUploadBytes: 1024 });
+  restarted.close();
+  const check = openDb(dir);
+  assert.equal(check.prepare('SELECT status FROM order_runs').get().status, 'failed');
+  check.close();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('starting over forgets the chat and the Claude session', async () => {
+  const order = await createOrder('MODE_OK');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'sửa' } });
+  await waitForStatus(order.id, 'done');
+
+  await call(`/api/orders/${order.id}/reopen`, { method: 'POST' });
+  const reopened = (await call(`/api/orders/${order.id}`)).data;
+  assert.equal(reopened.session_id, null);
+  assert.deepEqual(reopened.messages, []);
+
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  const args = JSON.parse(fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'args.json'), 'utf8'));
+  assert.ok(!args.includes('--resume'));
+});
+
+test('video-shotcraft is offered and told to run without stopping for a mode', async () => {
+  assert.ok((await call('/api/styles')).data['video-shotcraft']);
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'video-shotcraft', brief: 'MODE_OK', source_paths: [dataDir] } });
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
+  assert.ok(prompt.includes('`video-shotcraft`'));
+  assert.ok(prompt.includes('references/pipeline.md'));
+});
+
+test('progress follows what Claude reports, never moves back, and starts over for a revision', async () => {
+  const order = await createOrder('MODE_HANG');
+  assert.equal(order.progress, 0);
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  const deadline = Date.now() + 10_000;
+  let current = {};
+  while (current.progress !== 40 && Date.now() < deadline) current = (await call(`/api/orders/${order.id}`)).data;
+  assert.equal(current.progress, 40);
+  assert.equal(current.progress_label, 'Ghép video');
+  assert.ok(!current.log.includes('TIEN_DO'));
+  assert.ok(fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8').includes('[TIEN_DO 40% | Ghép video]'));
+  await call(`/api/orders/${order.id}/cancel`, { method: 'POST' });
+  assert.equal((await waitForStatus(order.id, 'cancelled')).progress, 40);
+
+  const finished = await createOrder('MODE_OK');
+  await call(`/api/orders/${finished.id}/approve`, { method: 'POST' });
+  const done = await waitForStatus(finished.id, 'done');
+  assert.equal(done.progress, 100);
+  assert.equal(done.progress_label, null);
+
+  const sent = await call(`/api/orders/${finished.id}/messages`, { method: 'POST', body: { text: 'MODE_HANG' } });
+  assert.ok(sent.data.progress < 100);
+  await waitForStatus(finished.id, 'running');
+  await call(`/api/orders/${finished.id}/cancel`, { method: 'POST' });
+  await waitForStatus(finished.id, 'cancelled');
+  await call(`/api/orders/${finished.id}/reopen`, { method: 'POST' });
+  assert.equal((await call(`/api/orders/${finished.id}`)).data.progress, 0);
+});
+
+test('the time estimate rises steadily and never claims to be finished', () => {
+  assert.equal(estimateProgress(0, 1000), 0);
+  let previous = 0;
+  for (const elapsed of [100, 500, 1000, 2000, 5000, 60_000, 3_600_000]) {
+    const value = estimateProgress(elapsed, 1000);
+    assert.ok(value >= previous, String(elapsed));
+    assert.ok(value <= 95, String(elapsed));
+    previous = value;
+  }
+  assert.equal(previous, 95);
+  assert.ok(estimateProgress(1000, 1000) > 50 && estimateProgress(1000, 1000) < 90);
+});
+
+test('a silent run keeps climbing on its own, and Claude reporting more wins', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-'));
+  const source = path.join(dir, 'nguon.mp4');
+  fs.writeFileSync(source, 'x');
+  const created = createApp({ password: 'x', dataDir: dir, claudeBin: FAKE, allowedTools: 'Read', orderTimeoutMs: 60_000, maxUploadBytes: 1024, expectedRunMs: 300, progressTickMs: 20 });
+  const plain = await new Promise((resolve) => { const s = created.app.listen(0, '127.0.0.1', () => resolve(s)); });
+  const url = `http://127.0.0.1:${plain.address().port}/api`;
+  const headers = { 'x-app-request': '1', 'content-type': 'application/json' };
+  const login = await fetch(`${url}/login`, { method: 'POST', headers, body: JSON.stringify({ password: 'x' }) });
+  headers.cookie = login.headers.getSetCookie()[0].split(';')[0];
+  const post = (p, body) => fetch(`${url}${p}`, { method: 'POST', headers, body: JSON.stringify(body ?? {}) });
+
+  const order = await (await post('/orders', { title: 'Im lặng', brief: 'MODE_HANG', source_paths: [source] })).json();
+  await post(`/orders/${order.id}/approve`);
+  const seen = [];
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && !(seen.at(-1) >= 90)) {
+    seen.push((await (await fetch(`${url}/orders/${order.id}`, { headers })).json()).progress);
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.ok(seen.at(-1) >= 90, `reached ${seen.at(-1)}`);
+  assert.ok(seen.at(-1) <= 95);
+  assert.deepEqual(seen, [...seen].sort((a, b) => a - b));
+  await post(`/orders/${order.id}/cancel`);
+  await new Promise((r) => setTimeout(r, 300));
+  created.close();
+  await new Promise((resolve) => plain.close(resolve));
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('a revision without a saved session repeats the original order in its prompt', () => {
+  const order = { title: 'Cũ', style: 'auto', brief: 'cắt 60 giây', source_paths: '[]', broll_paths: '[]', session_id: null, result_text: 'báo cáo cũ' };
+  const prompt = buildRevisionPrompt(order, [], 'out', 'nhạc nhỏ lại');
+  for (const part of ['cắt 60 giây', 'báo cáo cũ', 'nhạc nhỏ lại']) assert.ok(prompt.includes(part));
+  const resumed = buildRevisionPrompt({ ...order, session_id: 's' }, [], 'out', 'nhạc nhỏ lại');
+  assert.ok(resumed.includes('nhạc nhỏ lại'));
+  assert.ok(!resumed.includes('cắt 60 giây'));
+});
+
+test('an older database gains the chat columns', () => {
+  const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-'));
+  const old = new DatabaseSync(path.join(oldDir, 'app.db'));
+  old.exec('CREATE TABLE orders (id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT)');
+  old.close();
+  const db = openDb(oldDir);
+  const columns = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+  for (const column of ['session_id', 'pending_revision', 'broll_paths']) assert.ok(columns.includes(column), column);
+  assert.ok(db.prepare('PRAGMA table_info(order_files)').all().some((c) => c.name === 'roll'));
+  db.close();
+  fs.rmSync(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('the retired Google Drive table is removed from an older database', () => {
+  const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-'));
+  const old = new DatabaseSync(path.join(oldDir, 'app.db'));
+  old.exec('CREATE TABLE order_links (id INTEGER PRIMARY KEY)');
+  old.close();
+  const db = openDb(oldDir);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'order_links'").get(), undefined);
+  db.close();
+  fs.rmSync(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('deleting an order keeps the source files on the machine', async () => {
+  const source = path.join(dataDir, 'giu-nguyen.mp4');
+  fs.writeFileSync(source, 'keep');
+  const order = await createOrder('MODE_OK', [source]);
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  assert.equal((await call(`/api/orders/${order.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal(fs.existsSync(dir), false);
+  assert.equal(fs.existsSync(source), true);
+});
+
+test('repeated wrong passwords lock the login, even for the right password', async () => {
+  for (let i = 0; i < 5; i += 1) {
+    await call('/api/login', { method: 'POST', body: { password: 'wrong' }, auth: false });
+  }
+  const { status, res } = await call('/api/login', { method: 'POST', body: { password: PASSWORD }, auth: false });
+  assert.equal(status, 429);
+  assert.ok(res.headers.get('retry-after'));
+});
+
+test('the Zalo contact accepts common phone formats and rejects anything else', () => {
+  for (const value of ['0912345678', '091 234 5678', '0912.345.678', '+84912345678', '84912345678']) {
+    assert.equal(zaloUrl(value), 'https://zalo.me/0912345678', value);
+  }
+  assert.equal(zaloUrl('https://zalo.me/g/abc123'), 'https://zalo.me/g/abc123');
+  for (const value of [undefined, '', '123', 'javascript:alert(1)', 'https://evil.example/0912345678']) {
+    assert.equal(zaloUrl(value), null, String(value));
+  }
+});
+
+test('the contact is off until a number is configured', async () => {
+  assert.deepEqual((await call('/api/contact')).data, { zalo: null });
+  assert.equal((await call('/api/contact', { auth: false })).status, 401);
+});
+
+test('logout ends the session', async () => {
+  assert.equal((await call('/api/logout', { method: 'POST' })).status, 200);
+  assert.equal((await call('/api/tasks')).status, 401);
+});

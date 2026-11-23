@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Run by Claude during an order. Writes only to the order's staging folder; the server installs it into CapCut later.
+import fs from 'node:fs';
+import path from 'node:path';
+import { animationNames, buildDraft, planWarnings, seedPlan, stageDraft, validatePlan } from '../src/capcut.js';
+
+const HELP = `Xuất project CapCut, mỗi element là một lớp riêng.
+
+  node capcut.mjs build <thư mục capcut>/plan.json
+      Kiểm tra plan và dựng project trong chính thư mục chứa plan. Sửa plan rồi chạy lại đến khi hết lỗi.
+
+  node capcut.mjs seed <thư mục capcut> <video A-roll> [video tiếp theo...] [--canvas rộngxcao]
+      Tạo project chỉ có các clip A-roll nối tiếp nhau, tên "order", cho skill tự ghi project
+      (haisanvanlee, dailychitrang, editpovbyntran, editannspa, editnamkhanh, editgdttnamkhanh, editquahd, edityonomi). Khung hình mặc định theo clip đầu.
+
+plan.json (thời gian tính bằng giây, x y tính bằng px trên khung hình, là tâm của element):
+{
+  "canvas": [1080, 1920],
+  "font": "đường dẫn .ttf hoặc .otf dùng cho mọi chữ, bắt buộc nếu item chữ không tự có font",
+  "tracks": [ ... xếp từ lớp dưới lên lớp trên ... ]
+}
+
+Track: { "type": "video|image|text|audio", "name": "Tên hiện trên timeline", "items": [ ... ] }
+Các item trong một track không được chồng thời gian; chồng thì tách sang track khác.
+
+video: { "file", "at", "dur", "from": giây trong file nguồn, "speed", "volume", "x", "y", "scale": 1 là vừa khung, "opacity", "keyframes" }
+image: { "file": PNG nền trong, "at", "dur", "x", "y", "width": px khi scale 1, "scale", "opacity", "keyframes" }
+text:  { "text", "at", "dur", "x", "y", "size": px, "color": "#RRGGBB", "font": đường dẫn .ttf, "align": "left|center|right",
+         "tracking", "stroke": { "color", "width" }, "opacity", "in": tên animation, "out": tên animation, "keyframes",
+         "runs": [{ "text", "color" }] để tô màu từng từ, thay cho "text" }
+audio: { "file", "at", "dur", "from", "speed", "volume": 1 là 0 dB, "fadeIn", "fadeOut" }; thêm "music": true ở track nhạc nền.
+
+keyframes: { "x": [[giây trong đoạn, giá trị], ...], "y": [...], "scale": [...], "opacity": [...] } (chữ không có opacity).
+
+Animation có sẵn của CapCut cho chữ:
+${animationNames().join(', ')}
+`;
+
+const [command, ...args] = process.argv.slice(2);
+
+if (command === 'build') {
+  const planFile = path.resolve(args[0] ?? '');
+  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  const errors = validatePlan(plan);
+  if (errors.length) {
+    console.error(`Plan có ${errors.length} lỗi:\n${errors.map((e) => `- ${e}`).join('\n')}`);
+    process.exit(1);
+  }
+  const draft = buildDraft(plan);
+  stageDraft(path.dirname(planFile), draft);
+  const counts = plan.tracks.map((t) => `${t.name || t.type}: ${t.items.length}`).join(', ');
+  console.log(`Đã dựng project: ${(draft.duration / 1e6).toFixed(2)}s, ${plan.tracks.length} track (${counts}).`);
+  for (const warning of planWarnings(plan)) console.log(`Cảnh báo: ${warning}`);
+} else if (command === 'seed') {
+  const canvasAt = args.indexOf('--canvas');
+  const canvas = canvasAt === -1 ? null : args[canvasAt + 1].split('x').map(Number);
+  const [dir, ...videos] = canvasAt === -1 ? args : args.toSpliced(canvasAt, 2);
+  const plan = seedPlan(videos, canvas);
+  const draft = buildDraft(plan);
+  stageDraft(path.resolve(dir), draft);
+  console.log(`Đã tạo project "order" (${plan.canvas.join('x')}, ${videos.length} clip, ${(draft.duration / 1e6).toFixed(2)}s).`);
+} else {
+  console.log(HELP);
+}
