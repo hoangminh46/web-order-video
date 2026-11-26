@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import os
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSkills } from '../src/skills.js';

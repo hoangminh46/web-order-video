@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeRunner } from './claude.js';
@@ -24,6 +25,13 @@ export function zaloUrl(value) {
 // No CapCut on this machine leaves the export off rather than creating its folder.
 function capcutDrafts(env) {
   if (env.CAPCUT_PROJECTS_DIR) return env.CAPCUT_PROJECTS_DIR;
+  if (process.platform === 'darwin') {
+    const macFolder = path.join(os.homedir(), 'Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft');
+    if (fs.existsSync(macFolder)) return macFolder;
+    const masFolder = path.join(os.homedir(), 'Library', 'Containers', 'com.lemon.lvoverseas', 'Data', 'Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft');
+    if (fs.existsSync(masFolder)) return masFolder;
+    return null;
+  }
   if (!env.LOCALAPPDATA) return null;
   const folder = path.join(env.LOCALAPPDATA, 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft');
   return fs.existsSync(folder) ? folder : null;
@@ -38,7 +46,7 @@ export function loadConfig(env = process.env) {
     password: env.APP_PASSWORD,
     dataDir: path.resolve(env.DATA_DIR || path.join(APP_ROOT, 'data')),
     skillsDir: path.resolve(env.SKILLS_DIR || path.join(APP_ROOT, 'skills')),
-    pythonBin: env.PYTHON_BIN || 'python',
+    pythonBin: env.PYTHON_BIN || (process.platform === 'win32' ? 'python' : 'python3'),
     runner,
     claudeBin: env.CLAUDE_BIN || '',
     agyBin: env.AGY_BIN || '',

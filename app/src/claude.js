@@ -62,11 +62,31 @@ function findDesktopBin() {
   return found.at(-1)?.exe ?? null;
 }
 
+function findIdeExtensionBin(extensionPrefix, relativeParts) {
+  const root = path.join(os.homedir(), '.antigravity-ide', 'extensions');
+  if (!fs.existsSync(root)) return null;
+  try {
+    const matches = fs.readdirSync(root)
+      .filter((name) => name.startsWith(extensionPrefix))
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    for (const match of matches) {
+      const exe = path.join(root, match, ...relativeParts);
+      if (fs.existsSync(exe)) return exe;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function resolveClaudeBin(configured) {
   if (configured) return configured;
   const desktop = findDesktopBin();
   if (desktop) return desktop;
-  const local = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
+  const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  const ide = findIdeExtensionBin('anthropic.claude-code', ['resources', 'native-binary', exe]);
+  if (ide) return ide;
+  const local = path.join(os.homedir(), '.local', 'bin', exe);
   return fs.existsSync(local) ? local : 'claude';
 }
 
@@ -75,19 +95,26 @@ export function resolveAgyBin(configured) {
   const exe = process.platform === 'win32' ? 'agy.exe' : 'agy';
   const localAppData = path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', exe);
   if (process.env.LOCALAPPDATA && fs.existsSync(localAppData)) return localAppData;
+  const geminiBin = path.join(os.homedir(), '.gemini', 'bin', exe);
+  if (fs.existsSync(geminiBin)) return geminiBin;
   const local = path.join(os.homedir(), '.local', 'bin', exe);
   return fs.existsSync(local) ? local : 'agy';
 }
 
 export function resolveCodexBin(configured) {
   if (configured) return configured;
+  const exe = process.platform === 'win32' ? 'codex.exe' : 'codex';
+  const archDir = process.platform === 'darwin'
+    ? (process.arch === 'arm64' ? 'darwin-arm64' : 'darwin-x64')
+    : (process.platform === 'win32' ? 'windows-x86_64' : 'linux-x86_64');
+  const ide = findIdeExtensionBin('openai.chatgpt', ['bin', archDir, exe]);
+  if (ide) return ide;
   if (process.platform === 'win32') {
     const npmJs = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
     if (process.env.APPDATA && fs.existsSync(npmJs)) return npmJs;
     const npmCmd = path.join(process.env.APPDATA || '', 'npm', 'codex.cmd');
     if (process.env.APPDATA && fs.existsSync(npmCmd)) return npmCmd;
   }
-  const exe = process.platform === 'win32' ? 'codex.exe' : 'codex';
   const local = path.join(os.homedir(), '.local', 'bin', exe);
   return fs.existsSync(local) ? local : 'codex';
 }

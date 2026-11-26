@@ -10,7 +10,18 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
 TPL = os.path.join(HERE, "..", "assets", "tpl.json")
-DRAFTS = os.path.expandvars(r"%LOCALAPPDATA%\CapCut\User Data\Projects\com.lveditor.draft")
+def _default_drafts():
+    if sys.platform == "darwin":
+        mac = os.path.expanduser("~/Movies/CapCut/User Data/Projects/com.lveditor.draft")
+        if os.path.exists(mac):
+            return mac
+        mas = os.path.expanduser("~/Library/Containers/com.lemon.lvoverseas/Data/Movies/CapCut/User Data/Projects/com.lveditor.draft")
+        if os.path.exists(mas):
+            return mas
+        return mac
+    return os.path.expandvars(r"%LOCALAPPDATA%\CapCut\User Data\Projects\com.lveditor.draft")
+
+DRAFTS = os.environ.get("CAPCUT_DRAFTS") or _default_drafts()
 # Chói lòa stays out: it is the Ann Healing Spa signature, and these styles should stay apart.
 SKIP = {"Chói lòa 1", "Chói lòa 2", "Chói lòa 3"}
 anims, trans = {}, {}

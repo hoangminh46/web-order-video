@@ -443,6 +443,10 @@ export function stageDraft(stageRoot, draft) {
 export const stagedDraftFile = (stageRoot) => path.join(stageRoot, STAGE_PROJECT, 'draft_content.json');
 
 export function capcutRunning() {
+  if (process.platform === 'darwin') {
+    const result = spawnSync('pgrep', ['-ix', 'CapCut'], { encoding: 'utf8' });
+    return result.status === 0;
+  }
   const result = spawnSync('tasklist', ['/FI', 'IMAGENAME eq CapCut.exe', '/NH'], { encoding: 'utf8', windowsHide: true });
   return (result.stdout ?? '').includes('CapCut.exe');
 }

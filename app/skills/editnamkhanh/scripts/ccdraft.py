@@ -3,11 +3,23 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 
+def _default_drafts():
+    if sys.platform == "darwin":
+        mac = os.path.expanduser("~/Movies/CapCut/User Data/Projects/com.lveditor.draft")
+        if os.path.exists(mac):
+            return mac
+        mas = os.path.expanduser("~/Library/Containers/com.lemon.lvoverseas/Data/Movies/CapCut/User Data/Projects/com.lveditor.draft")
+        if os.path.exists(mas):
+            return mas
+        return mac
+    return os.path.expandvars(r"%LOCALAPPDATA%\CapCut\User Data\Projects\com.lveditor.draft")
+
 STAGED = os.environ.get("CAPCUT_DRAFTS")  # set by the web order app: build in a private folder it installs later
-DRAFTS = STAGED or os.path.expandvars(r"%LOCALAPPDATA%\CapCut\User Data\Projects\com.lveditor.draft")
+DRAFTS = STAGED or _default_drafts()
 HERE = os.path.dirname(os.path.abspath(__file__))
 _TPL = os.path.join(HERE, "..", "assets", "tpl.json")
 TPL = json.load(open(_TPL, encoding="utf-8")) if os.path.exists(_TPL) else {}  # extract_tpl.py writes it
@@ -38,8 +50,15 @@ def probe(path):
 
 
 def capcut_closed():
-    if not STAGED and "CapCut.exe" in subprocess.run(["tasklist"], capture_output=True, text=True).stdout:
-        raise SystemExit("CapCut is open - close it first, or it will overwrite this edit when it saves.")
+    if STAGED:
+        return
+    if sys.platform == "darwin":
+        res = subprocess.run(["pgrep", "-ix", "CapCut"], capture_output=True)
+        if res.returncode == 0:
+            raise SystemExit("CapCut is open - close it first, or it will overwrite this edit when it saves.")
+    else:
+        if "CapCut.exe" in subprocess.run(["tasklist"], capture_output=True, text=True).stdout:
+            raise SystemExit("CapCut is open - close it first, or it will overwrite this edit when it saves.")
 
 
 def check(d, root=None):
