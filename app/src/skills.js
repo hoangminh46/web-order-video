@@ -1,0 +1,215 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const AUTO_STYLE = {
+  adminLabel: 'Để AI tự chọn',
+  clientLabel: 'Tự chọn kiểu phù hợp',
+  hint: 'Xem video rồi chọn cách edit phù hợp nhất trong các skill đang bật.',
+};
+
+const SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export function isValidSkillId(id) {
+  return SKILL_ID_RE.test(String(id ?? ''));
+}
+
+export function slugifySkillId(input) {
+  const base = String(input ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return isValidSkillId(base) ? base : '';
+}
+
+function parseFrontmatter(markdown) {
+  const match = String(markdown ?? '').match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) return {};
+  const result = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const kv = line.match(/^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/);
+    if (!kv) continue;
+    let value = kv[2].trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    result[kv[1]] = value;
+  }
+  return result;
+}
+
+function readJsonSafe(file) {
+  if (!fs.existsSync(file)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function readTextSafe(file) {
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+}
+
+function resolveSkillDir(skillsDir, id) {
+  if (!skillsDir || !isValidSkillId(id)) return null;
+  const root = path.resolve(skillsDir);
+  const dir = path.resolve(root, id);
+  if (dir !== root && !dir.startsWith(root + path.sep)) return null;
+  return dir;
+}
+
+function normalizeSkill(id, dir) {
+  const metaPath = path.join(dir, 'skill.json');
+  const skillMdPath = path.join(dir, 'SKILL.md');
+  const styleMdPath = path.join(dir, 'references', 'style.md');
+  const analysisPath = path.join(dir, 'references', 'draft_analysis.json');
+  const tplPath = path.join(dir, 'assets', 'tpl.json');
+
+  const meta = readJsonSafe(metaPath) ?? {};
+  const skillMd = readTextSafe(skillMdPath);
+  const fm = parseFrontmatter(skillMd);
+
+  const hasSkillMd = fs.existsSync(skillMdPath);
+  const hasStyleMd = fs.existsSync(styleMdPath);
+  const hasTpl = fs.existsSync(tplPath);
+  const hasMeta = fs.existsSync(metaPath);
+
+  if (!hasMeta && !hasSkillMd) return null;
+
+  const capcutMode = meta.capcutMode === 'plan' ? 'plan' : 'native';
+  const adminLabel = String(meta.adminLabel ?? fm.name ?? id).trim() || id;
+  const clientLabel = meta.clientLabel === null
+    ? null
+    : String(meta.clientLabel ?? adminLabel).trim() || null;
+
+  return {
+    id,
+    enabled: meta.enabled !== undefined ? Boolean(meta.enabled) : true,
+    adminLabel,
+    clientLabel,
+    hint: String(meta.hint ?? fm.description ?? '').trim(),
+    capcutMode,
+    allowWebImages: Boolean(meta.allowWebImages),
+    promptNote: String(meta.promptNote ?? '').trim(),
+    learnedFrom: meta.learnedFrom ? String(meta.learnedFrom) : null,
+    dir,
+    metaPath,
+    skillMdPath,
+    styleMdPath,
+    analysisPath,
+    tplPath,
+    hasSkillMd,
+    hasStyleMd,
+    hasTpl,
+    hasAnalysis: fs.existsSync(analysisPath),
+  };
+}
+
+export function loadSkills(skillsDir) {
+  if (!skillsDir || !fs.existsSync(skillsDir)) return [];
+  const entries = fs.readdirSync(skillsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && isValidSkillId(entry.name))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const skills = [];
+  for (const entry of entries) {
+    const skill = normalizeSkill(entry.name, path.join(path.resolve(skillsDir), entry.name));
+    if (skill) skills.push(skill);
+  }
+  return skills;
+}
+
+export function getSkill(skillsDir, id) {
+  const dir = resolveSkillDir(skillsDir, id);
+  if (!dir || !fs.existsSync(dir)) return null;
+  return normalizeSkill(id, dir);
+}
+
+export function getSkillDetail(skillsDir, id) {
+  const skill = getSkill(skillsDir, id);
+  if (!skill) return null;
+  const assetsDir = path.join(skill.dir, 'assets');
+  const assetFiles = [];
+  if (fs.existsSync(assetsDir)) {
+    const walk = (cur) => {
+      for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+        const full = path.join(cur, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.isFile()) assetFiles.push(path.relative(assetsDir, full).split(path.sep).join('/'));
+      }
+    };
+    walk(assetsDir);
+  }
+  return {
+    ...skill,
+    skillMd: readTextSafe(skill.skillMdPath),
+    styleMd: readTextSafe(skill.styleMdPath),
+    analysis: readJsonSafe(skill.analysisPath),
+    assetFiles,
+  };
+}
+
+export function saveSkill(skillsDir, id, patch = {}) {
+  const current = getSkill(skillsDir, id);
+  if (!current) return null;
+  const meta = readJsonSafe(current.metaPath) ?? {};
+  const nextMeta = {
+    id: current.id,
+    enabled: 'enabled' in patch ? Boolean(patch.enabled) : current.enabled,
+    adminLabel: 'adminLabel' in patch ? (String(patch.adminLabel ?? '').trim() || current.id) : current.adminLabel,
+    clientLabel: 'clientLabel' in patch
+      ? (patch.clientLabel === null || String(patch.clientLabel).trim() === '' ? null : String(patch.clientLabel).trim())
+      : current.clientLabel,
+    hint: 'hint' in patch ? String(patch.hint ?? '').trim() : current.hint,
+    capcutMode: 'capcutMode' in patch ? (patch.capcutMode === 'plan' ? 'plan' : 'native') : current.capcutMode,
+    allowWebImages: 'allowWebImages' in patch ? Boolean(patch.allowWebImages) : current.allowWebImages,
+    promptNote: 'promptNote' in patch ? String(patch.promptNote ?? '').trim() : current.promptNote,
+    ...(meta.learnedFrom ? { learnedFrom: meta.learnedFrom } : {}),
+  };
+  fs.writeFileSync(current.metaPath, JSON.stringify(nextMeta, null, 2) + '\n', 'utf8');
+  if (typeof patch.skillMd === 'string') {
+    fs.writeFileSync(current.skillMdPath, patch.skillMd, 'utf8');
+  }
+  if (typeof patch.styleMd === 'string') {
+    fs.mkdirSync(path.dirname(current.styleMdPath), { recursive: true });
+    fs.writeFileSync(current.styleMdPath, patch.styleMd, 'utf8');
+  }
+  return getSkillDetail(skillsDir, current.id);
+}
+
+export function deleteSkill(skillsDir, id) {
+  const dir = resolveSkillDir(skillsDir, id);
+  if (!dir || !fs.existsSync(dir)) return false;
+  fs.rmSync(dir, { recursive: true, force: true });
+  return true;
+}
+
+export function adminStylesMap(skillsDir) {
+  const out = { auto: AUTO_STYLE.adminLabel };
+  for (const skill of loadSkills(skillsDir)) {
+    if (skill.enabled) out[skill.id] = skill.adminLabel;
+  }
+  return out;
+}
+
+export function clientStylesMap(skillsDir) {
+  const out = { auto: AUTO_STYLE.clientLabel };
+  for (const skill of loadSkills(skillsDir)) {
+    if (skill.enabled && skill.clientLabel) out[skill.id] = skill.clientLabel;
+  }
+  return out;
+}
+
+export function styleHintsMap(skillsDir, clientOnly = false) {
+  const out = { auto: AUTO_STYLE.hint };
+  for (const skill of loadSkills(skillsDir)) {
+    if (!skill.enabled) continue;
+    if (clientOnly && !skill.clientLabel) continue;
+    out[skill.id] = skill.hint;
+  }
+  return out;
+}

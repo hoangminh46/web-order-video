@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test test/app.test.js test/client.test.js test/capcut.test.js"
+    "test": "node --test test/app.test.js test/client.test.js test/capcut.test.js test/skills.test.js"
   },
   "dependencies": {
     "express": "^5.3.0",

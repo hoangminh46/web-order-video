@@ -6,11 +6,14 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import multer from 'multer';
 import { createAuth } from './auth.js';
-import { CLIENT_STYLES, resolveClaudeBin, STYLES } from './claude.js';
+import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
+import { createSkillLearner, learnFromOrderDiff, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
+import { adminStylesMap, clientStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap } from './skills.js';
 import { createWorker, orderDir } from './worker.js';
 
-const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC_DIR = path.join(APP_ROOT, 'public');
 const TASK_STATUSES = ['todo', 'doing', 'done'];
 const PRIORITIES = ['low', 'normal', 'high'];
 const LOG_TAIL_BYTES = 64 * 1024;
@@ -80,14 +83,37 @@ function listFiles(root, dir = root) {
   });
 }
 
-// Claude Code keeps each session under a folder named after the directory it ran in.
-function sessionFile(dir, sessionId) {
+function findCodexSessionFile(sessionId, dir = path.join(os.homedir(), '.codex', 'sessions'), depth = 0) {
+  if (!fs.existsSync(dir) || depth > 4) return null;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const found = findCodexSessionFile(sessionId, full, depth + 1);
+      if (found) return found;
+    } else if (entry.isFile() && entry.name.endsWith('.jsonl') && entry.name.includes(sessionId)) {
+      return full;
+    }
+  }
+  return null;
+}
+
+// Each CLI keeps transcripts in its own user folder; checking locally avoids showing dead resume commands.
+function sessionFile(dir, sessionId, runner = 'claude') {
+  const resolved = normalizeRunner(runner, 'claude');
+  if (resolved === 'gemini') return path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations', `${sessionId}.db`);
+  if (resolved === 'codex') return findCodexSessionFile(sessionId);
   return path.join(os.homedir(), '.claude', 'projects', path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
 }
 
-function resumeCommand(dir, sessionId, bin) {
-  if (process.platform === 'win32') return `Set-Location -LiteralPath "${dir}"; & "${bin}" --resume ${sessionId}`;
-  return `cd "${dir}" && "${bin}" --resume ${sessionId}`;
+function resumeCommand(dir, sessionId, bin, runner = 'claude') {
+  const resolved = normalizeRunner(runner, 'claude');
+  const args = resolved === 'gemini'
+    ? `--conversation ${sessionId}`
+    : resolved === 'codex'
+      ? `resume ${sessionId}`
+      : `--resume ${sessionId}`;
+  if (process.platform === 'win32') return `Set-Location -LiteralPath "${dir}"; & "${bin}" ${args}`;
+  return `cd "${dir}" && "${bin}" ${args}`;
 }
 
 function lastActivity(log) {
@@ -121,9 +147,16 @@ function markTime(value, field) {
 }
 
 export function createApp(config) {
-  const db = openDb(config.dataDir);
-  const auth = createAuth(db, config.password);
-  const worker = createWorker(db, config);
+  const effectiveConfig = {
+    ...config,
+    skillsDir: path.resolve(config.skillsDir || path.join(APP_ROOT, 'skills')),
+    pythonBin: config.pythonBin || 'python',
+  };
+  const defaultRunner = normalizeRunner(effectiveConfig.runner, 'claude');
+  const db = openDb(effectiveConfig.dataDir);
+  const auth = createAuth(db, effectiveConfig.password);
+  const worker = createWorker(db, effectiveConfig);
+  const learner = createSkillLearner(effectiveConfig);
   const app = express();
 
   // A tunnel on this machine terminates HTTPS; trusting loopback lets the session cookie be Secure.
@@ -167,8 +200,92 @@ export function createApp(config) {
   });
 
   api.post('/logout', (req, res) => auth.logout(req, res));
-  api.get('/styles', (req, res) => res.json(STYLES));
-  api.get('/contact', (req, res) => res.json({ zalo: config.zaloUrl ?? null }));
+  api.get('/styles', (req, res) => res.json(adminStylesMap(effectiveConfig.skillsDir)));
+  api.get('/style-hints', (req, res) => res.json(styleHintsMap(effectiveConfig.skillsDir, false)));
+  api.get('/runners', (req, res) => res.json({ runners: RUNNERS, default: defaultRunner }));
+  api.get('/contact', (req, res) => res.json({ zalo: effectiveConfig.zaloUrl ?? null }));
+
+  // Skills & CapCut Learning
+
+  api.get('/skills', (req, res) => {
+    res.json({
+      skills: loadSkills(effectiveConfig.skillsDir),
+      jobs: learner.jobs(),
+      capcutDraftsConfigured: Boolean(effectiveConfig.capcutDrafts),
+    });
+  });
+
+  api.get('/skills/:id', (req, res) => {
+    const skill = getSkillDetail(effectiveConfig.skillsDir, req.params.id);
+    if (!skill) throw new HttpError(404, 'Không tìm thấy skill.');
+    res.json(skill);
+  });
+
+  api.patch('/skills/:id', (req, res) => {
+    const body = req.body ?? {};
+    const patch = {};
+    if ('enabled' in body) patch.enabled = Boolean(body.enabled);
+    if ('adminLabel' in body) patch.adminLabel = text(body.adminLabel, 'tên hiển thị', { required: true, max: 120 });
+    if ('clientLabel' in body) {
+      patch.clientLabel = body.clientLabel === null || String(body.clientLabel).trim() === ''
+        ? null
+        : text(body.clientLabel, 'tên hiển thị cho khách', { max: 120 });
+    }
+    if ('hint' in body) patch.hint = text(body.hint, 'mô tả ngắn', { max: 500 });
+    if ('capcutMode' in body) patch.capcutMode = oneOf(body.capcutMode, ['native', 'plan'], 'Chế độ CapCut');
+    if ('allowWebImages' in body) patch.allowWebImages = Boolean(body.allowWebImages);
+    if ('promptNote' in body) patch.promptNote = text(body.promptNote, 'ghi chú prompt', { max: 2000 });
+    if (typeof body.skillMd === 'string') patch.skillMd = body.skillMd;
+    if (typeof body.styleMd === 'string') patch.styleMd = body.styleMd;
+    const updated = saveSkill(effectiveConfig.skillsDir, req.params.id, patch);
+    if (!updated) throw new HttpError(404, 'Không tìm thấy skill.');
+    res.json(updated);
+  });
+
+  api.delete('/skills/:id', (req, res) => {
+    if (!deleteSkill(effectiveConfig.skillsDir, req.params.id)) {
+      throw new HttpError(404, 'Không tìm thấy skill.');
+    }
+    res.json({ ok: true });
+  });
+
+  api.get('/capcut/projects', (req, res) => {
+    res.json({
+      draftsDir: effectiveConfig.capcutDrafts ?? null,
+      projects: listCapcutProjects(effectiveConfig.capcutDrafts, effectiveConfig.pythonBin),
+    });
+  });
+
+  api.post('/skills/learn', (req, res) => {
+    const body = req.body ?? {};
+    const projectDir = text(body.projectDir, 'thư mục project CapCut', { required: true, max: 1000 });
+    const skillId = text(body.skillId, 'mã skill', { max: 64 });
+    const label = text(body.label, 'tên hiển thị', { max: 120 });
+    const hint = text(body.hint, 'mô tả ngắn', { max: 500 });
+    const videoPath = text(body.videoPath, 'video mẫu', { max: 1000 });
+    const notes = text(body.notes, 'ghi chú phong cách', { max: 4000 });
+    const fixedRules = text(body.fixedRules, 'quy chuẩn cố định', { max: 4000 });
+    const mode = oneOf(body.mode ?? 'extract', ['extract', 'ai'], 'Chế độ học');
+    const runner = body.runner ? parseRunner(body.runner, defaultRunner) : defaultRunner;
+
+    const { skill, analysis } = learnSkillFromProject({
+      skillsDir: effectiveConfig.skillsDir,
+      pythonBin: effectiveConfig.pythonBin,
+      projectDir,
+      skillId,
+      label,
+      hint,
+      videoPath,
+      notes,
+      fixedRules,
+    });
+
+    const job = mode === 'ai'
+      ? learner.startAiRefinement(skill, { notes, fixedRules, videoPath, runner })
+      : null;
+
+    res.status(201).json({ skill, analysis, job });
+  });
 
   // Tasks
 
@@ -241,8 +358,18 @@ export function createApp(config) {
     return client ? client.name || client.username : `Client #${clientId}`;
   };
 
+  const parseRunner = (value, fallback) => {
+    if (value === undefined || value === null || value === '') return fallback;
+    try {
+      return normalizeRunner(value, fallback);
+    } catch {
+      throw new HttpError(400, 'Model AI không hợp lệ.');
+    }
+  };
+
   const presentOrder = (order) => ({
     ...order,
+    runner: normalizeRunner(order.runner, defaultRunner),
     client_name: clientName(order.client_id),
     source_paths: JSON.parse(order.source_paths),
     broll_paths: JSON.parse(order.broll_paths),
@@ -259,21 +386,24 @@ export function createApp(config) {
     if (!changes) throw new HttpError(409, 'Trạng thái order đã thay đổi, hãy tải lại.');
   };
 
-  const runsOf = db.prepare('SELECT id, kind, request, session_id, model, status, tokens, cost_usd, started_at, finished_at FROM order_runs WHERE order_id = ? ORDER BY id DESC');
+  const runsOf = db.prepare('SELECT id, kind, request, session_id, runner, model, status, tokens, cost_usd, started_at, finished_at FROM order_runs WHERE order_id = ? ORDER BY id DESC');
 
   api.get('/sessions', (req, res) => {
     const orders = db.prepare(`SELECT * FROM orders WHERE status IN ('queued', 'running') OR started_at IS NOT NULL ORDER BY COALESCE(approved_at, created_at) DESC, id DESC`).all();
     const queue = orders.filter((order) => order.status === 'queued').sort((a, b) => a.approved_at.localeCompare(b.approved_at) || a.id - b.id);
     res.json(orders.map((order) => {
       const dir = orderDir(config, order.id);
+      const runner = normalizeRunner(order.runner, defaultRunner);
       const active = ['queued', 'running'].includes(order.status);
       const runs = runsOf.all(order.id);
-      const resumable = !active && order.session_id && fs.existsSync(sessionFile(dir, order.session_id));
+      const sessionPath = order.session_id ? sessionFile(dir, order.session_id, runner) : null;
+      const resumable = Boolean(!active && order.session_id && sessionPath && fs.existsSync(sessionPath));
       return {
         id: order.id,
         title: order.title,
         client_name: clientName(order.client_id),
         style: order.style,
+        runner,
         status: order.status,
         progress: order.progress,
         progress_label: order.progress_label,
@@ -285,7 +415,7 @@ export function createApp(config) {
         queue_position: order.status === 'queued' ? queue.findIndex((item) => item.id === order.id) + 1 : null,
         activity: order.status === 'running' ? lastActivity(readLogTail(path.join(dir, 'run.log'))) : '',
         runs,
-        resume_command: resumable ? resumeCommand(path.resolve(dir), order.session_id, resolveClaudeBin(config.claudeBin)) : null,
+        resume_command: resumable ? resumeCommand(path.resolve(dir), order.session_id, resolveRunnerBin(config, runner), runner) : null,
       };
     }));
   });
@@ -302,16 +432,18 @@ export function createApp(config) {
   api.post('/orders', (req, res) => {
     const paths = parseSourcePaths(req.body?.source_paths ?? []);
     const bRoll = parseSourcePaths(req.body?.broll_paths ?? []);
+    const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, brief, source_paths, broll_paths) VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, source_paths, broll_paths) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
-      oneOf(req.body?.style ?? 'auto', Object.keys(STYLES), 'Style'),
+      oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
+      parseRunner(req.body?.runner, defaultRunner),
       text(req.body?.brief, 'yêu cầu'),
       JSON.stringify(paths),
       JSON.stringify(bRoll),
     );
-    fs.mkdirSync(path.join(orderDir(config, lastInsertRowid), 'input'), { recursive: true });
+    fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
     res.status(201).json(presentOrder(getOrder.get(lastInsertRowid)));
   });
 
@@ -331,9 +463,12 @@ export function createApp(config) {
     const order = requireOrder(req.params.id);
     if (order.status !== 'pending') throw new HttpError(409, 'Chỉ sửa được order đang chờ duyệt.');
     const body = req.body ?? {};
-    db.prepare('UPDATE orders SET title = ?, style = ?, brief = ?, source_paths = ?, broll_paths = ? WHERE id = ?').run(
+    const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
+    const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, source_paths = ?, broll_paths = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
-      oneOf(body.style ?? order.style, Object.keys(STYLES), 'Style'),
+      nextStyle,
+      parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
       text(body.brief ?? order.brief, 'yêu cầu'),
       JSON.stringify(body.source_paths ? parseSourcePaths(body.source_paths) : JSON.parse(order.source_paths)),
       JSON.stringify(body.broll_paths ? parseSourcePaths(body.broll_paths) : JSON.parse(order.broll_paths)),
@@ -510,6 +645,22 @@ export function createApp(config) {
     res.json(presentOrder(getOrder.get(order.id)));
   });
 
+  api.post('/orders/:id/learn-capcut', (req, res) => {
+    const order = requireOrder(req.params.id);
+    const skillId = text(req.body?.skillId || (order.style !== 'auto' ? order.style : ''), 'skill', { required: true, max: 64 });
+    const projectDirOverride = text(req.body?.projectDir, 'thư mục project CapCut', { max: 1000 });
+    const result = learnFromOrderDiff({
+      skillsDir: effectiveConfig.skillsDir,
+      orderDir: orderDir(effectiveConfig, order.id),
+      capcutDraftsDir: effectiveConfig.capcutDrafts,
+      capcutName: order.capcut_name,
+      skillId,
+      pythonBin: effectiveConfig.pythonBin,
+      projectDirOverride,
+    });
+    res.json(result);
+  });
+
   // Removes only the app's own copy under the data folder, never the source paths on the machine.
   api.delete('/orders/:id', (req, res) => {
     const order = requireOrder(req.params.id);
@@ -544,8 +695,9 @@ export function createApp(config) {
   });
 
   clientApi.post('/logout', (req, res) => auth.logout(req, res));
-  clientApi.get('/styles', (req, res) => res.json(CLIENT_STYLES));
-  clientApi.get('/contact', (req, res) => res.json({ zalo: config.zaloUrl ?? null }));
+  clientApi.get('/styles', (req, res) => res.json(clientStylesMap(effectiveConfig.skillsDir)));
+  clientApi.get('/style-hints', (req, res) => res.json(styleHintsMap(effectiveConfig.skillsDir, true)));
+  clientApi.get('/contact', (req, res) => res.json({ zalo: effectiveConfig.zaloUrl ?? null }));
 
   const findClientOrder = (req) => {
     const order = getOrder.get(req.params.id);
@@ -602,13 +754,15 @@ export function createApp(config) {
     if (countClientOrders(req.client.id, ['pending']) >= CLIENT_MAX_PENDING) {
       throw new HttpError(429, 'Bạn có nhiều order chưa gửi, hãy hoàn tất các order đó trước.');
     }
-    const { lastInsertRowid } = db.prepare('INSERT INTO orders (title, style, brief, client_id) VALUES (?, ?, ?, ?)').run(
+    const allowedStyles = Object.keys(clientStylesMap(effectiveConfig.skillsDir));
+    const { lastInsertRowid } = db.prepare('INSERT INTO orders (title, style, runner, brief, client_id) VALUES (?, ?, ?, ?, ?)').run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
-      oneOf(req.body?.style ?? 'auto', Object.keys(STYLES), 'Style'),
+      oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
+      defaultRunner,
       text(req.body?.brief, 'prompt', { max: CLIENT_BRIEF_MAX }),
       req.client.id,
     );
-    fs.mkdirSync(path.join(orderDir(config, lastInsertRowid), 'input'), { recursive: true });
+    fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
     res.status(201).json(presentForClient(getOrder.get(lastInsertRowid)));
   });
 
@@ -617,9 +771,11 @@ export function createApp(config) {
   clientApi.patch('/orders/:id', (req, res) => {
     const order = findClientOrder(req);
     if (order.status !== 'pending') throw new HttpError(409, 'Order này đã gửi nên không sửa được.');
+    const allowedStyles = Object.keys(clientStylesMap(effectiveConfig.skillsDir));
+    const nextStyle = req.body?.style !== undefined ? oneOf(req.body.style, allowedStyles, 'Style') : order.style;
     db.prepare('UPDATE orders SET title = ?, style = ?, brief = ? WHERE id = ?').run(
       text(req.body?.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
-      oneOf(req.body?.style ?? order.style, Object.keys(STYLES), 'Style'),
+      nextStyle,
       text(req.body?.brief ?? order.brief, 'prompt', { max: CLIENT_BRIEF_MAX }),
       order.id,
     );
@@ -675,7 +831,7 @@ export function createApp(config) {
     if (err instanceof multer.MulterError) {
       return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File vượt giới hạn dung lượng.' : err.message });
     }
-    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof HttpError || err instanceof SkillLearnError) return res.status(err.status).json({ error: err.message });
     if (err.status && err.status < 500) return res.status(err.status).json({ error: 'Yêu cầu không hợp lệ.' });
     console.error(err);
     res.status(500).json({ error: 'Lỗi server.' });
@@ -686,6 +842,7 @@ export function createApp(config) {
   return {
     app,
     close() {
+      learner.stop();
       worker.stop();
       db.close();
     },

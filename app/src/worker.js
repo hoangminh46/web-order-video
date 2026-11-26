@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, PROGRESS_MARK, resolveClaudeBin } from './claude.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin } from './claude.js';
 
 const DEFAULT_RUN_MS = { first: 30 * 60_000, revision: 15 * 60_000 };
 const MIN_EXPECTED_MS = 60_000;
@@ -27,10 +27,15 @@ function childEnv() {
 
 function killTree(child) {
   if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+    const res = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+    if (res.status !== 0) child.kill();
   } else {
     child.kill('SIGTERM');
   }
+}
+
+function describeAgyToolInput(params) {
+  return params?.CommandLine ?? params?.Path ?? params?.AbsolutePath ?? params?.TargetFile ?? params?.Query ?? params?.Url ?? '';
 }
 
 function describeEvent(event) {
@@ -75,7 +80,7 @@ export function createWorker(db, config) {
   const finish = db.prepare(`UPDATE orders SET status = ?, result_text = ?, error = ?, denials = ?, finished_at = datetime('now') WHERE id = ?`);
   const filesOf = db.prepare('SELECT * FROM order_files WHERE order_id = ?');
   const saveSession = db.prepare('UPDATE orders SET session_id = ? WHERE id = ?');
-  const addRun = db.prepare('INSERT INTO order_runs (order_id, kind, request, session_id) VALUES (?, ?, ?, ?)');
+  const addRun = db.prepare('INSERT INTO order_runs (order_id, kind, request, session_id, runner) VALUES (?, ?, ?, ?, ?)');
   const describeRun = db.prepare('UPDATE order_runs SET session_id = COALESCE(?, session_id), model = COALESCE(?, model) WHERE id = ?');
   const finishRun = db.prepare(`UPDATE order_runs SET status = ?, tokens = ?, cost_usd = ?, finished_at = datetime('now') WHERE id = ?`);
   const addReply = db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'claude', ?)`);
@@ -140,7 +145,9 @@ export function createWorker(db, config) {
     // The first report stays on the order; replies to revisions live in the chat.
     markRunning.run(isRevision ? order.result_text : null, order.id);
     const kind = isRevision ? 'revision' : 'first';
-    const runId = addRun.run(order.id, kind, revision ?? '', order.session_id).lastInsertRowid;
+    const runner = normalizeRunner(order.runner, config.runner);
+    const runnerLabel = runner === 'gemini' ? 'Gemini' : runner === 'codex' ? 'Codex' : 'Claude';
+    const runId = addRun.run(order.id, kind, revision ?? '', order.session_id, runner).lastInsertRowid;
     const startedAt = Date.now();
     const expectedMs = expectedRunMs(kind, order.style);
     const progressTicker = setInterval(() => {
@@ -158,13 +165,15 @@ export function createWorker(db, config) {
     const state = { id: order.id, cancelled: false, timedOut: false, sessionId: order.session_id, tokens: null, costUsd: null, resultText: null, resultError: null, denials: [] };
     current = state;
 
-    const bin = resolveClaudeBin(config.claudeBin);
-    const args = buildArgs(order, files, config, dir, isRevision);
+    const bin = resolveRunnerBin(config, runner);
+    const args = buildArgs(order, files, config, dir, isRevision, runner);
     const isScript = bin.endsWith('.js');
+    const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
     const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : args, {
       cwd: dir,
       env: { ...childEnv(), CAPCUT_DRAFTS: path.join(dir, 'capcut') },
       windowsHide: true,
+      ...(isBatch ? { shell: true } : {}),
     });
     state.child = child;
 
@@ -173,6 +182,8 @@ export function createWorker(db, config) {
       killTree(child);
     }, config.orderTimeoutMs);
 
+    let codexLastMessage = null;
+    let codexLastError = null;
     let finished = false;
     const done = (spawnError, code) => {
       if (finished) return;
@@ -188,10 +199,10 @@ export function createWorker(db, config) {
         error = 'Quá thời gian chạy cho phép.';
       } else if (spawnError) {
         status = 'failed';
-        error = `Không chạy được Claude (${bin}): ${spawnError.message}`;
+        error = `Không chạy được ${runnerLabel} (${bin}): ${spawnError.message}`;
       } else if (state.resultError || code !== 0) {
         status = 'failed';
-        error = state.resultError || `Claude kết thúc với mã lỗi ${code}.`;
+        error = state.resultError || (runner === 'codex' ? codexLastError : null) || `${runnerLabel} kết thúc với mã lỗi ${code}.`;
       }
       // After stop() the database is closed; the next start marks this row as interrupted.
       if (!stopped) {
@@ -207,10 +218,35 @@ export function createWorker(db, config) {
       tick();
     };
 
+    const promptText = isRevision
+      ? buildRevisionPrompt(order, files, outputDir, revision, { skillsDir: config.skillsDir })
+      : buildPrompt(order, files, outputDir, { skillsDir: config.skillsDir });
     child.on('error', (err) => done(err));
     child.on('close', (code) => done(null, code));
     child.stdin.on('error', () => {});
-    child.stdin.end(isRevision ? buildRevisionPrompt(order, files, outputDir, revision) : buildPrompt(order, files, outputDir));
+    child.stdin.end(formatRunnerInput(promptText, config, runner));
+
+    const updateSession = (sessionId) => {
+      if (sessionId && sessionId !== state.sessionId && !stopped) {
+        state.sessionId = sessionId;
+        saveSession.run(sessionId, order.id);
+      }
+    };
+    const recordProgressMarks = (text) => {
+      if (stopped || !text) return;
+      for (const [, percent, label] of text.matchAll(PROGRESS_MARK)) {
+        // Only a finished run may show complete: keep assistant-reported progress under 100.
+        const value = Math.min(Number(percent), 99);
+        saveProgress.run(value, label?.trim().slice(0, 60) || null, order.id, value);
+      }
+    };
+
+    let agyStepIndex = null;
+    let agyStepText = '';
+    let agyStarted = false;
+    let codexStarted = false;
+    const codexSeenCommands = new Set();
+    let stderrText = '';
 
     readline.createInterface({ input: child.stdout }).on('line', (line) => {
       let event;
@@ -220,20 +256,120 @@ export function createWorker(db, config) {
         log.write(`${line}\n`);
         return;
       }
-      // Saved as soon as it is known, so a run that is cancelled or crashes can still be continued.
-      if (event.session_id && event.session_id !== state.sessionId && !stopped) {
-        state.sessionId = event.session_id;
-        saveSession.run(event.session_id, order.id);
+
+      if (runner === 'gemini' && event.event) {
+        if (event.event === 'init') {
+          updateSession(event.conversation_id);
+          if (!stopped && (event.conversation_id || event.init?.model)) {
+            describeRun.run(event.conversation_id ?? null, event.init?.model ?? null, runId);
+          }
+          if (!agyStarted) {
+            agyStarted = true;
+            log.write('[Gemini đã khởi động]\n');
+          }
+          return;
+        }
+        if (event.event === 'step_update' && event.step_update) {
+          const update = event.step_update;
+          updateSession(update.conversation_id);
+          if (update.step_type === 'agent_response') {
+            if (update.step_index !== agyStepIndex) {
+              agyStepIndex = update.step_index;
+              agyStepText = '';
+            }
+            if (update.text_delta) {
+              agyStepText += update.text_delta;
+              recordProgressMarks(agyStepText);
+            }
+            if (update.state === 'DONE') {
+              const cleaned = agyStepText.replace(PROGRESS_MARK, '').trim();
+              if (cleaned) log.write(`${cleaned}\n`);
+            }
+          } else if (update.step_type === 'tool' && update.state === 'ACTIVE') {
+            const summary = describeAgyToolInput(update.tool_info?.parameters);
+            log.write(`[${update.tool_name}] ${String(summary).slice(0, 300)}\n`);
+          }
+          return;
+        }
+        if (event.event === 'result' && event.result) {
+          const result = event.result;
+          updateSession(result.conversation_id);
+          const usage = result.usage ?? {};
+          state.tokens = usage.total_tokens ?? (
+            (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
+            + (usage.thinking_tokens ?? 0) + (usage.cache_read_tokens ?? 0)
+          );
+          state.costUsd = result.total_cost_usd ?? null;
+          if (state.sessionLost) return;
+          if (result.status === 'ERROR') {
+            state.resultError = result.error || result.response || 'Gemini báo lỗi.';
+          } else {
+            state.resultText = result.response?.replace(PROGRESS_MARK, '').trim() ?? null;
+          }
+          return;
+        }
+        return;
       }
+
+      if (runner === 'codex') {
+        if (event.type === 'thread.started') {
+          updateSession(event.thread_id);
+          if (!stopped) describeRun.run(event.thread_id ?? null, config.codexModel || null, runId);
+          if (!codexStarted) {
+            codexStarted = true;
+            log.write('[Codex đã khởi động]\n');
+          }
+          return;
+        }
+        if ((event.type === 'item.started' || event.type === 'item.completed') && event.item) {
+          const item = event.item;
+          if (item.type === 'command_execution') {
+            const key = item.id || item.command;
+            if (!codexSeenCommands.has(key)) {
+              codexSeenCommands.add(key);
+              log.write(`[command_execution] ${String(item.command ?? '').slice(0, 300)}\n`);
+            }
+          } else if (event.type === 'item.completed' && item.type === 'file_change') {
+            log.write(`[file_change] ${item.status ?? 'completed'}\n`);
+          } else if (event.type === 'item.completed' && item.type === 'agent_message' && item.text) {
+            codexLastMessage = item.text;
+            recordProgressMarks(item.text);
+            const cleaned = item.text.replace(PROGRESS_MARK, '').trim();
+            if (cleaned) log.write(`${cleaned}\n`);
+          }
+          return;
+        }
+        if (event.type === 'turn.completed') {
+          const usage = event.usage ?? {};
+          state.tokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0) + (usage.output_tokens ?? 0);
+          if (!state.sessionLost && codexLastMessage !== null) {
+            state.resultText = codexLastMessage.replace(PROGRESS_MARK, '').trim() ?? null;
+          }
+          return;
+        }
+        if (event.type === 'turn.failed') {
+          state.resultError = event.error?.message || 'Codex báo lỗi.';
+          return;
+        }
+        if (event.type === 'error' && event.message) {
+          log.write(`${event.message}\n`);
+          codexLastError = event.message;
+          if (isRevision && /session|thread|conversation|rollout/i.test(event.message) && /not found|missing|no such/i.test(event.message)) {
+            state.sessionLost = true;
+            state.resultError = 'Phiên làm việc cũ của Codex không còn. Hãy gửi lại yêu cầu, Codex sẽ làm tiếp từ các bản đã có.';
+          }
+          return;
+        }
+        return;
+      }
+
+      // Saved as soon as it is known, so a run that is cancelled or crashes can still be continued.
+      updateSession(event.session_id);
       if (!stopped && (event.session_id || event.model)) describeRun.run(event.session_id ?? null, event.model ?? null, runId);
       if (event.type === 'assistant' && !stopped) {
         for (const block of event.message?.content ?? []) {
           if (block.type !== 'text') continue;
-          for (const [, percent, label] of block.text.matchAll(PROGRESS_MARK)) {
-            // Claude's own estimate tops out below 100: only a finished run may show complete.
-            const value = Math.min(Number(percent), 99);
-            saveProgress.run(value, label?.trim().slice(0, 60) || null, order.id, value);
-          }
+          recordProgressMarks(block.text);
         }
       }
       if (event.type === 'result') {
@@ -257,7 +393,20 @@ export function createWorker(db, config) {
       const text = describeEvent(event);
       if (text) log.write(`${text}\n`);
     });
-    child.stderr.on('data', (chunk) => log.write(chunk));
+    child.stderr.on('data', (chunk) => {
+      log.write(chunk);
+      if (isRevision && !state.sessionLost && (runner === 'gemini' || runner === 'codex')) {
+        stderrText = (stderrText + chunk.toString('utf8')).slice(-2048);
+        // If --resume misses, continuing would run without the original order context.
+        const lostGemini = runner === 'gemini' && /warning:\s*conversation\s+"[^"]+"\s+not found/i.test(stderrText);
+        const lostCodex = runner === 'codex' && /(session|thread|rollout|conversation)[^\n]*not found/i.test(stderrText);
+        if (lostGemini || lostCodex) {
+          state.sessionLost = true;
+          state.resultError = `Phiên làm việc cũ của ${runnerLabel} không còn. Hãy gửi lại yêu cầu, ${runnerLabel} sẽ làm tiếp từ các bản đã có.`;
+          killTree(child);
+        }
+      }
+    });
   }
 
   function tick() {

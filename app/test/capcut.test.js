@@ -6,7 +6,8 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { buildDraft, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
-import { buildArgs, buildPrompt, CLIENT_STYLES, STYLES } from '../src/claude.js';
+import { buildArgs, buildPrompt } from '../src/claude.js';
+import { adminStylesMap, clientStylesMap } from '../src/skills.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
 const probe = () => ({ duration: 60, width: 1080, height: 1920, hasAudio: true });
@@ -100,17 +101,17 @@ test('native styles start from all raw clips in order and keep their work inside
   assert.deepEqual(seeded.tracks[0].segments.map((s) => s.target_timerange.start), [0, 10_000_000]);
   assert.equal(seeded.duration, 15_000_000);
 
-  for (const style of ['editpovbyntran', 'editannspa', 'editnamkhanh', 'editgdttnamkhanh', 'editquahd', 'edityonomi']) {
-    assert.ok(STYLES[style] && (CLIENT_STYLES[style] || style === 'editgdttnamkhanh'), style);
-    const native = buildPrompt({ id: 9, title: 'X', style, brief: '', source_paths: '[]', broll_paths: '[]' }, [], path.join('C:/data/orders/9', 'output'));
-    assert.ok(native.includes('Với skill này: chạy'), style);
-    assert.ok(native.includes('Không dùng new_project.py'), style);
-  }
-  const order = { id: 9, title: 'POV', style: 'editpovbyntran', brief: '', source_paths: '[]', broll_paths: '[]' };
+  const defaultSkillsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills');
+  assert.ok(adminStylesMap(defaultSkillsDir).editnamkhanh);
+  assert.ok(clientStylesMap(defaultSkillsDir).editnamkhanh);
+
+  const order = { id: 9, title: 'Shop', style: 'editnamkhanh', brief: '', source_paths: '[]', broll_paths: '[]' };
   const prompt = buildPrompt(order, [], path.join('C:/data/orders/9', 'output'));
-  assert.ok(prompt.includes('`editpovbyntran`'));
+  assert.ok(prompt.includes('`editnamkhanh`'));
+  assert.ok(prompt.includes('SKILL.md'));
   assert.ok(prompt.includes('Với skill này: chạy'));
-  assert.ok(prompt.includes('`Order 9 - POV`'), 'the report names the project as CapCut shows it');
+  assert.ok(prompt.includes('Không dùng new_project.py'));
+  assert.ok(prompt.includes('`Order 9 - Shop`'), 'the report names the project as CapCut shows it');
   assert.ok(prompt.includes(path.join('C:/data/orders/9', 'work')));
   assert.ok(!prompt.includes('plan.json'));
   assert.ok(prompt.includes('1280 px'), 'the demo stays light');
@@ -129,22 +130,36 @@ test('a project installs through a junction, as the CapCut folder can be one', {
   assert.ok(entry.draft_fold_path.includes('/link/Qua junction'), 'the index keeps the path CapCut uses');
 });
 
-test('only the owner’s Nam Khánh orders may search the web for images', () => {
-  const run = (style, client_id) => {
-    const order = { id: 9, title: 'X', style, client_id, brief: '', source_paths: '[]', broll_paths: '[]' };
-    const args = buildArgs(order, [], { allowedTools: 'Read' }, 'C:/data/orders/9');
-    return { tools: args[args.indexOf('--allowedTools') + 1], prompt: buildPrompt(order, [], 'C:/data/orders/9/output') };
-  };
-  const owner = run('editnamkhanh', null);
-  assert.equal(owner.tools, 'Read,WebSearch,WebFetch');
-  assert.ok(owner.prompt.includes('Được tìm ảnh'));
-  const client = run('editnamkhanh', 3);
-  assert.equal(client.tools, 'Read');
-  assert.ok(client.prompt.includes('không được tải ảnh'));
-  assert.equal(run('editgdttnamkhanh', null).tools, 'Read,WebSearch,WebFetch');
-  const other = run('editannspa', null);
-  assert.equal(other.tools, 'Read');
-  assert.ok(!other.prompt.includes('fetch_asset.py'));
+test('only the owner’s web-image-enabled orders may search the web for images', () => {
+  const tempSkills = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-skills-'));
+  try {
+    fs.mkdirSync(path.join(tempSkills, 'web-on'));
+    fs.writeFileSync(path.join(tempSkills, 'web-on', 'skill.json'), JSON.stringify({ id: 'web-on', enabled: true, allowWebImages: true, capcutMode: 'native' }));
+    fs.mkdirSync(path.join(tempSkills, 'web-off'));
+    fs.writeFileSync(path.join(tempSkills, 'web-off', 'skill.json'), JSON.stringify({ id: 'web-off', enabled: true, allowWebImages: false, capcutMode: 'native' }));
+
+    const run = (style, client_id) => {
+      const order = { id: 9, title: 'X', style, client_id, brief: '', source_paths: '[]', broll_paths: '[]' };
+      const args = buildArgs(order, [], { allowedTools: 'Read', skillsDir: tempSkills }, 'C:/data/orders/9');
+      return {
+        args,
+        tools: args[args.indexOf('--allowedTools') + 1],
+        prompt: buildPrompt(order, [], 'C:/data/orders/9/output', { skillsDir: tempSkills }),
+      };
+    };
+    const owner = run('web-on', null);
+    assert.equal(owner.tools, 'Read,WebSearch,WebFetch');
+    assert.ok(owner.args.includes(tempSkills));
+    assert.ok(owner.prompt.includes('Được tìm ảnh'));
+    const client = run('web-on', 3);
+    assert.equal(client.tools, 'Read');
+    assert.ok(client.prompt.includes('không được tải ảnh'));
+    const other = run('web-off', null);
+    assert.equal(other.tools, 'Read');
+    assert.ok(!other.prompt.includes('fetch_asset.py'));
+  } finally {
+    fs.rmSync(tempSkills, { recursive: true, force: true });
+  }
 });
 
 test('a bad plan reports every problem at once', () => {

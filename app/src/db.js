@@ -113,6 +113,8 @@ export function openDb(dataDir) {
   addColumn('orders', 'capcut_stage_hash', 'TEXT');
   addColumn('orders', 'capcut_installed_hash', 'TEXT');
   addColumn('orders', 'capcut_retried', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('orders', 'runner', 'TEXT');
+  addColumn('order_runs', 'runner', 'TEXT');
   db.exec("UPDATE orders SET progress = 100 WHERE status = 'done' AND progress < 100");
   addColumn('sessions', 'client_id', 'INTEGER');
   return db;

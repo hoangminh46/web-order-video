@@ -1,0 +1,11 @@
+{
+  "id": "editnamkhanh",
+  "enabled": true,
+  "adminLabel": "editnamkhanh (Nam Khánh, shop điện thoại)",
+  "clientLabel": "Quảng cáo shop điện thoại",
+  "hint": "Quảng cáo shop điện thoại: mở bằng tên máy, phụ đề, từ khoá kèm sticker, thẻ kính, chốt giá và kêu gọi inbox.",
+  "capcutMode": "native",
+  "allowWebImages": true,
+  "promptNote": "Logo của skill là logo shop Nam Khánh: nếu nguồn hay prompt không cho thấy đây là video của shop này thì gọi finish(logo=False).",
+  "learnedFrom": "V10.07copy"
+}

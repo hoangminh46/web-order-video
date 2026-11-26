@@ -20,6 +20,11 @@ HOST=127.0.0.1
 PORT=3210
 
 # Tuỳ chọn:
+# RUNNER=claude
+# AGY_BIN=C:\\duong\\dan\\agy.exe
+# AGY_MODEL=Gemini 4 Hydrogen (High)
+# CODEX_BIN=C:\\duong\\dan\\codex.exe
+# CODEX_MODEL=gpt-5.4
 # CLAUDE_BIN=C:\\duong\\dan\\claude.exe
 # CLAUDE_ALLOWED_TOOLS=Read,Write,Edit,Bash(ffmpeg:*)
 # ORDER_TIMEOUT_MIN=240

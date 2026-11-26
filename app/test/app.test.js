@@ -474,14 +474,19 @@ test('starting over forgets the chat and the Claude session', async () => {
   assert.ok(!args.includes('--resume'));
 });
 
-test('video-shotcraft is offered and told to run without stopping for a mode', async () => {
-  assert.ok((await call('/api/styles')).data['video-shotcraft']);
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'video-shotcraft', brief: 'MODE_OK', source_paths: [dataDir] } });
+test('custom skill promptNote and SKILL.md path reach the runner prompt without stopping', async () => {
+  const styles = (await call('/api/styles')).data;
+  assert.ok(styles.auto);
+  assert.ok(styles.editnamkhanh);
+  assert.equal(styles['video-shotcraft'], undefined, 'uninstalled hardcoded styles are no longer shown');
+
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'editnamkhanh', brief: 'MODE_OK', source_paths: [dataDir] } });
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   await waitForStatus(order.id, 'done');
   const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
-  assert.ok(prompt.includes('`video-shotcraft`'));
-  assert.ok(prompt.includes('references/pipeline.md'));
+  assert.ok(prompt.includes('`editnamkhanh`'));
+  assert.ok(prompt.includes('SKILL.md'));
+  assert.ok(prompt.includes('finish(logo=False)'));
 });
 
 test('progress follows what Claude reports, never moves back, and starts over for a revision', async () => {
@@ -626,4 +631,129 @@ test('the contact is off until a number is configured', async () => {
 test('logout ends the session', async () => {
   assert.equal((await call('/api/logout', { method: 'POST' })).status, 200);
   assert.equal((await call('/api/tasks')).status, 401);
+});
+
+test('per-order AI runner supports claude, gemini (agy) and codex on the same server', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-runners-'));
+  const source = path.join(dir, 'nguon.mp4');
+  fs.writeFileSync(source, 'src');
+  const fakeAgy = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agy.js');
+  const fakeCodex = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-codex.js');
+  const created = createApp({
+    password: 'x',
+    dataDir: dir,
+    runner: 'agy',
+    claudeBin: FAKE,
+    agyBin: fakeAgy,
+    agyModel: 'Gemini 4 Hydrogen (High)',
+    codexBin: fakeCodex,
+    codexModel: 'gpt-5.4',
+    allowedTools: 'Read,Write',
+    orderTimeoutMs: 60_000,
+    maxUploadBytes: 1024 * 1024,
+  });
+  const plain = await new Promise((resolve) => { const s = created.app.listen(0, '127.0.0.1', () => resolve(s)); });
+  const url = `http://127.0.0.1:${plain.address().port}/api`;
+  const headers = { 'x-app-request': '1', 'content-type': 'application/json' };
+  const login = await fetch(`${url}/login`, { method: 'POST', headers, body: JSON.stringify({ password: 'x' }) });
+  headers.cookie = login.headers.getSetCookie()[0].split(';')[0];
+  const reqJson = async (p, method = 'GET', body) => {
+    const res = await fetch(`${url}${p}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: res.status, data: await res.json() };
+  };
+  const wait = async (id, wanted) => {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const { data } = await reqJson(`/orders/${id}`);
+      if (data.status === wanted) return data;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.fail(`order ${id} never reached ${wanted}`);
+  };
+
+  try {
+    const runnersResp = await reqJson('/runners');
+    assert.equal(runnersResp.status, 200);
+    assert.equal(runnersResp.data.default, 'gemini');
+    assert.deepEqual(Object.keys(runnersResp.data.runners), ['claude', 'gemini', 'codex']);
+
+    const badRunner = await reqJson('/orders', 'POST', { title: 'Bad', runner: 'unknown', source_paths: [source] });
+    assert.equal(badRunner.status, 400);
+
+    // 1. Gemini (Antigravity) order
+    const { data: gemOrder } = await reqJson('/orders', 'POST', { title: 'Gemini Order', runner: 'gemini', brief: 'cắt nhanh', source_paths: [source] });
+    await reqJson(`/orders/${gemOrder.id}/approve`, 'POST', {});
+    const gemDone = await wait(gemOrder.id, 'done');
+    assert.equal(gemDone.runner, 'gemini');
+    assert.equal(gemDone.result_text, 'Đã xong bằng agy');
+    assert.equal(gemDone.session_id, 'agy-conv-1');
+    assert.match(gemDone.log, /\[Gemini đã khởi động\]/);
+    assert.match(gemDone.log, /\[run_command\] ffmpeg -version/);
+
+    const gemFolder = path.join(dir, 'orders', String(gemOrder.id));
+    const gemArgs = JSON.parse(fs.readFileSync(path.join(gemFolder, 'args.json'), 'utf8'));
+    assert.ok(gemArgs.includes('--input-format'));
+    assert.equal(gemArgs[gemArgs.indexOf('--model') + 1], 'Gemini 4 Hydrogen (High)');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(gemFolder, 'stdin.json'), 'utf8')).event, 'user');
+
+    await reqJson(`/orders/${gemOrder.id}/messages`, 'POST', { text: 'thêm chữ' });
+    const gemRev = await wait(gemOrder.id, 'done');
+    assert.equal(gemRev.session_id, 'agy-conv-2');
+    assert.deepEqual(gemRev.messages.map((m) => [m.role, m.text]), [['user', 'thêm chữ'], ['claude', 'Đã sửa bằng agy']]);
+
+    await reqJson(`/orders/${gemOrder.id}/messages`, 'POST', { text: 'MODE_LOST_SESSION' });
+    const gemLost = await wait(gemOrder.id, 'failed');
+    assert.match(gemLost.error, /không còn/);
+    assert.equal(gemLost.session_id, null);
+
+    // 2. Codex order (created with claude, switched to codex before approve)
+    const { data: codexOrder } = await reqJson('/orders', 'POST', { title: 'Codex Order', runner: 'claude', brief: 'dựng video', source_paths: [source] });
+    const patched = await reqJson(`/orders/${codexOrder.id}`, 'PATCH', { runner: 'codex' });
+    assert.equal(patched.data.runner, 'codex');
+    await reqJson(`/orders/${codexOrder.id}/approve`, 'POST', {});
+    const codexDone = await wait(codexOrder.id, 'done');
+    assert.equal(codexDone.runner, 'codex');
+    assert.equal(codexDone.session_id, 'codex-thread-1');
+    assert.match(codexDone.result_text, /Đã xong bằng codex/);
+    assert.match(codexDone.log, /\[Codex đã khởi động\]/);
+    assert.match(codexDone.log, /\[command_execution\] python scripts\/build\.py/);
+    assert.match(codexDone.log, /\[file_change\] completed/);
+
+    const codexFolder = path.join(dir, 'orders', String(codexOrder.id));
+    const codexArgs = JSON.parse(fs.readFileSync(path.join(codexFolder, 'args.json'), 'utf8'));
+    assert.equal(codexArgs[0], 'exec');
+    assert.ok(codexArgs.includes('--dangerously-bypass-approvals-and-sandbox'));
+    assert.equal(codexArgs[codexArgs.indexOf('--model') + 1], 'gpt-5.4');
+    assert.equal(codexArgs.at(-1), '-');
+
+    await reqJson(`/orders/${codexOrder.id}/messages`, 'POST', { text: 'đổi màu chữ' });
+    const codexRev = await wait(codexOrder.id, 'done');
+    assert.equal(codexRev.session_id, 'codex-thread-2');
+    const codexRevArgs = JSON.parse(fs.readFileSync(path.join(codexFolder, 'args.json'), 'utf8'));
+    assert.deepEqual(codexRevArgs.slice(0, 2), ['exec', 'resume']);
+    assert.equal(codexRevArgs.at(-2), 'codex-thread-1');
+    assert.equal(codexRevArgs.at(-1), '-');
+
+    await reqJson(`/orders/${codexOrder.id}/messages`, 'POST', { text: 'MODE_LOST_SESSION' });
+    const codexLost = await wait(codexOrder.id, 'failed');
+    assert.match(codexLost.error, /không còn/);
+    assert.equal(codexLost.session_id, null);
+
+    // 3. Claude order on the same server
+    const { data: claudeOrder } = await reqJson('/orders', 'POST', { title: 'Claude Order', runner: 'claude', brief: 'MODE_OK', source_paths: [source] });
+    await reqJson(`/orders/${claudeOrder.id}/approve`, 'POST', {});
+    const claudeDone = await wait(claudeOrder.id, 'done');
+    assert.equal(claudeDone.runner, 'claude');
+    assert.equal(claudeDone.result_text, 'Đã xong order');
+
+    const { data: sessions } = await reqJson('/sessions');
+    assert.equal(sessions.find((s) => s.id === gemOrder.id).runner, 'gemini');
+    assert.equal(sessions.find((s) => s.id === codexOrder.id).runner, 'codex');
+    assert.equal(sessions.find((s) => s.id === claudeOrder.id).runner, 'claude');
+    assert.equal(sessions.find((s) => s.id === codexOrder.id).runs[1].tokens, 280);
+  } finally {
+    created.close();
+    await new Promise((resolve) => plain.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 });
