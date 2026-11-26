@@ -9,7 +9,7 @@ import { createAuth } from './auth.js';
 import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnFromOrderDiff, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
-import { adminStylesMap, clientStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap } from './skills.js';
+import { adminStylesMap, clientStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
 import { createWorker, orderDir } from './worker.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -239,6 +239,7 @@ export function createApp(config) {
     if (typeof body.styleMd === 'string') patch.styleMd = body.styleMd;
     const updated = saveSkill(effectiveConfig.skillsDir, req.params.id, patch);
     if (!updated) throw new HttpError(404, 'Không tìm thấy skill.');
+    if (effectiveConfig.skillsDir === path.join(APP_ROOT, 'skills')) syncSkillsToHomes(effectiveConfig.skillsDir);
     res.json(updated);
   });
 
@@ -246,6 +247,7 @@ export function createApp(config) {
     if (!deleteSkill(effectiveConfig.skillsDir, req.params.id)) {
       throw new HttpError(404, 'Không tìm thấy skill.');
     }
+    if (effectiveConfig.skillsDir === path.join(APP_ROOT, 'skills')) syncSkillsToHomes(effectiveConfig.skillsDir);
     res.json({ ok: true });
   });
 
@@ -283,6 +285,7 @@ export function createApp(config) {
     const job = mode === 'ai'
       ? learner.startAiRefinement(skill, { notes, fixedRules, videoPath, runner })
       : null;
+    if (effectiveConfig.skillsDir === path.join(APP_ROOT, 'skills')) syncSkillsToHomes(effectiveConfig.skillsDir);
 
     res.status(201).json({ skill, analysis, job });
   });

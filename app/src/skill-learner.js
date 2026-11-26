@@ -170,7 +170,7 @@ Nhiệm vụ của bạn:
    - Quy chuẩn nhận diện thương hiệu / style (Fixed)
    - Phần linh hoạt theo từng video (Free)
    - Quy tắc cắt A-roll, chèn B-roll, đặt chữ/phụ đề, hiệu ứng, âm thanh
-2. Viết lại \`${skill.skillMdPath}\` rõ ràng, thực tế, không để placeholder mơ hồ, hướng dẫn AI agent từng bước dựng video và xuất project CapCut theo đúng style này.
+2. Viết lại \`${skill.skillMdPath}\` rõ ràng, thực tế, không để placeholder mơ hồ, hướng dẫn AI agent từng bước dựng video và xuất project CapCut theo đúng style này. Nhớ giữ lại bước kiểm tra \`work/prep_summary.md\` (để bỏ qua bước tách audio/Whisper/quét B-roll khi hệ thống đã tiền xử lý sẵn) và dùng lệnh \`render_plan_demo.py\` (nếu có trong \`prep_summary.md\`) để xuất video demo nhanh.
 3. Không sửa \`skill.json\` (chủ máy sẽ kiểm tra và bật trên web) và không xoá \`assets/tpl.json\` hay \`references/draft_analysis.json\`.
 4. Trả lời ngắn gọn bằng tiếng Việt về những quy luật chính đã tổng hợp được.`;
 }

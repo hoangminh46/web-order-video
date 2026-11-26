@@ -14,6 +14,7 @@ import sys
 from PIL import Image
 
 from ccdraft import TPL, capcut_closed, check, nid, probe, project_dir, us, write_draft
+from planlib import resolve_asset
 
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -232,7 +233,7 @@ def source_of(raw):
 
 def resolve(path):
     if path.startswith("ASSET:"):
-        return os.path.abspath(os.path.join(HERE, "..", "assets", path[6:])).replace("\\", "/")
+        return resolve_asset(path[6:])
     return path
 
 
@@ -298,14 +299,39 @@ for k, q in enumerate(M["cutouts"]):
     lane(cut, "video", q["a"], q["a"] + d, 2)["segments"].append(video_seg(raw_mats[c["path"]], q["a"], d, src, 1.0, 0.0, True, zoom, 14500 + k, visible=False))
 
 # --- sounds
+_SFX_FALLBACK = {
+    "pokemon ball sound.mp3": "ball.mp3",
+    "Woosh": "woosh.mp3",
+    "zoom sfx": "zoom.aac",
+    "SFX_POP": "pop1.mp3",
+    "pop!": "pop2.mp3",
+    "Pop (lower)": "pop3.mp3",
+    "Pop!(1479450)": "pop4.mp3",
+    "Amount display": "cash.mp3",
+    "Data analysis": "scan.wav",
+    "【Pencil": "pencil.mp3",
+    "滴滴": "wrong.mp3",
+    "回答正确": "tada.mp3",
+    "Realistic sound": "type.mp3",
+    "Remembering woosh": "remember.mp3",
+    "Bell ring": "bell.mp3",
+}
 apool = []
 for s in M["sfx"]:
-    if os.path.isabs(s["name"]):      # a file from the user's own SFX folder
+    if os.path.isabs(s["name"]):      # a file from the user's own SFX folder or bundled assets/sfx
         name = os.path.splitext(os.path.basename(s["name"]))[0]
         info = {"path": s["name"], "dur": probe(s["name"]), "kind": "sound"}
     else:
         name = next(k for k in TPL["sfx"] if k.startswith(s["name"]))
-        info = TPL["sfx"][name]
+        info = dict(TPL["sfx"][name])
+        resolved = resolve(info["path"])
+        if not os.path.exists(resolved):
+            fb = next((v for k, v in _SFX_FALLBACK.items() if name.startswith(k)), None)
+            if fb:
+                fb_path = resolve_asset(f"sfx/{fb}")
+                if os.path.exists(fb_path):
+                    info["path"] = fb_path
+                    info["dur"] = probe(fb_path)
     m = copy.deepcopy(TPL["sfx_proto"]["mat"])
     m.update({"id": nid(), "path": resolve(info["path"]), "name": name, "duration": us(info["dur"]), "type": info["kind"], "music_id": "",
               "effect_id": "", "resource_id": "", "third_resource_id": "", "local_material_id": "", "source_platform": 0, "check_flag": 1})
@@ -320,12 +346,23 @@ if M["music"]:
     mu = TPL["music"]
     m = copy.deepcopy(mu["mat"])
     m["id"] = nid()
+    m_path = M["music"].get("path") or resolve(m.get("path", ""))
+    if not m_path or not os.path.exists(m_path):
+        fallback_bgm = os.path.abspath(os.path.join(HERE, "..", "assets", "music", "bgm.mp3")).replace("\\", "/")
+        if os.path.exists(fallback_bgm):
+            m_path = fallback_bgm
+    if m_path and os.path.exists(m_path):
+        m_dur = probe(m_path)
+        m.update({"path": m_path, "name": os.path.basename(m_path), "duration": us(m_dur), "local_material_id": "", "music_id": ""})
     store.setdefault("audios", []).append(m)
     g = copy.deepcopy(mu["seg"])
     d = M["music"]["end"]
+    src_t = M["music"]["src"]
+    if m.get("duration") and us(src_t) >= m["duration"]:
+        src_t = src_t % max(1.0, m["duration"] / 1e6)
     g.update({"id": nid(), "material_id": m["id"], "volume": M["music"]["vol"], "last_nonzero_volume": M["music"]["vol"], "common_keyframes": []})
     g["target_timerange"] = {"start": 0, "duration": us(d)}
-    g["source_timerange"] = {"start": us(M["music"]["src"]), "duration": us(d)}
+    g["source_timerange"] = {"start": us(src_t), "duration": us(d)}
     g["extra_material_refs"] = clone_extras(mu["extras"])
     add_track("audio")["segments"].append(g)
 

@@ -9,10 +9,15 @@ node_modules/
 # Secrets, order data and environment files
 .env
 .env.*
+!.env.example
 app/test/.env.preview
 
 # Logs
 *.log
+
+# Python cache
+__pycache__/
+*.pyc
 
 # System files
 .DS_Store

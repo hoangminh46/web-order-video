@@ -533,12 +533,13 @@ Trước khi dựng timeline, đọc kỹ `references/style.md` và `references/
 - `assets/sfx/`: Các file SFX nội bộ trích từ project mẫu.
 
 ## Quy trình thực hiện
-1. **Phân tích nguồn A-roll & B-roll:** Tách âm thanh và chép lời (Whisper / ffmpeg) từ A-roll trong order, kiểm tra nội dung các file B-roll.
-2. **Dựng cấu trúc theo `references/style.md`:** Cắt bỏ khoảng lặng thừa theo đúng nhịp cắt ({analysis['cutting']['avgShotS']}s/đoạn), đặt phụ đề/tiêu đề đúng font & toạ độ trong `references/draft_analysis.json`, chèn B-roll, đồ hoạ và SFX phù hợp.
+0. **Đường chạy nhanh khi đã tiền xử lý:** Kiểm tra `work/prep_summary.md` trước tiên. Nếu file này tồn tại, hệ thống đã seed CapCut, tách `audio.wav`, chạy Whisper (kèm onset -35 dB) và quét B-roll sẵn — **bỏ qua bước 1** bên dưới, chỉ cần đọc `prep_summary.md` và xem các ảnh `sheet_*.jpg` / `broll/strip_*.jpg` để dựng ngay. Không tự tạo `.venv` mới và không đọc mã nguồn backend.
+1. **Phân tích nguồn A-roll & B-roll (chỉ khi chưa có `prep_summary.md`):** Tách âm thanh và chép lời (Whisper / ffmpeg) từ A-roll trong order, kiểm tra nội dung các file B-roll.
+2. **Dựng cấu trúc theo `references/style.md`:** Cắt bỏ khoảng lặng thừa theo đúng nhịp cắt ({analysis['cutting']['avgShotS']}s/đoạn), đặt phụ đề/tiêu đề đúng font, màu sắc & toạ độ trong `references/draft_analysis.json`, chèn B-roll, đồ hoạ và SFX của chính skill này (`assets/el/`, `assets/sfx/`). Chỉ dùng kho dự phòng chung trong `prep_summary.md` nếu thiếu SFX/icon.
 3. **Xuất project CapCut & Video demo:**
-   - Sử dụng template `assets/tpl.json` (hoặc công cụ `capcut.mjs` được chỉ định trong prompt hệ thống) để ghi toàn bộ track rời vào thư mục `capcut/` của order.
+   - Sử dụng công cụ `capcut.mjs` được chỉ định để ghi toàn bộ track rời vào `capcut/` của order qua `plan.json` (và tham khảo `assets/tpl.json` nếu cần).
    - Đảm bảo không tự ghi thẳng vào thư mục CapCut của máy, và giữ mọi asset tham chiếu trong thư mục `work/` hoặc `assets/` của skill.
-   - Render video demo nhẹ (tối đa 1280px, H.264) vào thư mục `output/` của order.
+   - Render video demo nhẹ (tối đa 1280px, H.264) bằng lệnh `render_plan_demo.py` được liệt kê trong `prep_summary.md` vào thư mục `output/` của order.
 """
     with open(os.path.join(out_dir, "SKILL.md"), "w", encoding="utf-8") as f:
         f.write(skill_md)

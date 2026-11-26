@@ -25,7 +25,7 @@ function resolveSkillsDir(options) {
   return options?.skillsDir ?? DEFAULT_SKILLS_DIR;
 }
 
-function resolveSkillForOrder(order, options = {}) {
+export function resolveSkillForOrder(order, options = {}) {
   const skillsDir = resolveSkillsDir(options);
   if (options.skill) return { skill: options.skill, skillsDir };
   if (!order?.style || order.style === 'auto') return { skill: null, skillsDir };
@@ -193,10 +193,25 @@ export function buildPrompt(order, files, outputDir, options = {}) {
       ? `đọc và làm theo hướng dẫn tại \`${skill.skillMdPath}\` (thư mục skill: \`${skill.dir}\`)`
       : `làm theo hướng dẫn trong thư mục skill \`${skill.dir}\``;
     const note = skill.promptNote ? ` ${skill.promptNote}` : '';
-    style = `Dùng skill \`${order.style}\`, ${location}.${note}${webImageNote(order, skill)}`;
+    style = `Dùng skill \`${skill.id}\`, ${location}.${note}${webImageNote(order, skill)}`;
   } else {
     style = `Dùng skill \`${order.style}\` và làm theo hướng dẫn của skill đó.${webImageNote(order, skill)}`;
   }
+
+  const workDir = path.join(path.dirname(outputDir), 'work');
+  const prepSummary = path.join(workDir, 'prep_summary.md');
+  const hasPreprocessed = fs.existsSync(prepSummary);
+  const prepNote = hasPreprocessed
+    ? `\n- DỮ LIỆU ĐÃ TIỀN XỬ LÝ XONG: Đọc ngay \`${prepSummary}\` (đã seed CapCut, tách audio/sheet, chạy Whisper kèm thời gian onset -35dB, quét B-roll \`catalog.json\` & \`quality.json\`). KHÔNG chạy lại các bước đó, chỉ xem ảnh contact sheet được liệt kê rồi dựng và xuất theo mục 5 & 6 trong file đó.`
+    : '';
+  const pythonNote = options.pythonBin
+    ? `\n- Dùng sẵn Python tại \`${options.pythonBin}\` (đã cài đủ thư viện); KHÔNG tạo \`.venv\` mới hay chạy \`pip install\`.`
+    : '';
+  const hasPlanlib = skill && fs.existsSync(path.join(skill.dir, 'scripts', 'planlib.py'));
+  const readList = hasPlanlib
+    ? '`SKILL.md`, `references/style.md` và chữ ký hàm của `planlib.py` / `plan_template.py`'
+    : '`SKILL.md`, `references/style.md` và `references/draft_analysis.json`';
+  const tokenRule = `\n- Đọc gọn để tiết kiệm token: chỉ đọc ${readList}; KHÔNG đọc mã nguồn backend (\`worker.js\`, \`capcut.js\`, \`claude.js\`, \`build.py\`, \`tpl.json\`).${pythonNote}${prepNote}`;
 
   return `Bạn nhận một order edit video từ web quản lý cá nhân của chủ máy. Chủ máy đã xem và duyệt order này.
 
@@ -220,7 +235,7 @@ Quy tắc:
 - Ghi video demo vào thư mục: ${outputDir}
 ${capcutRule(order, outputDir, skill, enabledSkills)}
 ${RENDER_RULE}
-${PROGRESS_RULE}${clientRule(order)}
+${PROGRESS_RULE}${tokenRule}${clientRule(order)}
 - Kết thúc bằng báo cáo ngắn bằng tiếng Việt: đã làm gì, sản phẩm ở đâu, giả định nào đã dùng, phần nào chưa xong.`;
 }
 

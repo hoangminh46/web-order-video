@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export const AUTO_STYLE = {
@@ -212,4 +213,32 @@ export function styleHintsMap(skillsDir, clientOnly = false) {
     out[skill.id] = skill.hint;
   }
   return out;
+}
+
+export function syncSkillsToHomes(skillsDir) {
+  const roots = [
+    path.join(os.homedir(), '.gemini', 'config', 'skills'),
+    path.join(os.homedir(), '.claude', 'skills'),
+    path.join(os.homedir(), '.codex', 'skills'),
+  ];
+  const skills = loadSkills(skillsDir).filter((s) => s.enabled);
+  const synced = [];
+  for (const root of roots) {
+    try {
+      fs.mkdirSync(root, { recursive: true });
+    } catch {
+      continue;
+    }
+    for (const skill of skills) {
+      const dest = path.join(root, skill.id);
+      try {
+        if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+        fs.cpSync(skill.dir, dest, { recursive: true });
+        synced.push({ id: skill.id, dest });
+      } catch {
+        // Ignore permission errors in restricted environments.
+      }
+    }
+  }
+  return synced;
 }

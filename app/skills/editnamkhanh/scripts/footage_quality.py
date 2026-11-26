@@ -5,7 +5,19 @@ import cv2, sys, os, json, numpy as np
 from concurrent.futures import ThreadPoolExecutor
 sys.stdout.reconfigure(encoding="utf-8")
 roots = sys.argv[1:]
-files = [os.path.join(d, f) for r in roots for d, _, fs in os.walk(r) for f in fs if f.lower().endswith((".mov", ".mp4"))]
+seen, files = set(), []
+for r in roots:
+    r_abs = os.path.abspath(r)
+    if os.path.isfile(r_abs) and r_abs.lower().endswith((".mov", ".mp4")):
+        if r_abs not in seen:
+            seen.add(r_abs); files.append(r_abs)
+    elif os.path.isdir(r_abs):
+        for d, _, fs in sorted(os.walk(r_abs)):
+            for f in sorted(fs):
+                if f.lower().endswith((".mov", ".mp4")):
+                    full = os.path.join(d, f)
+                    if full not in seen:
+                        seen.add(full); files.append(full)
 def one(p):
     cap = cv2.VideoCapture(p); fps = cap.get(cv2.CAP_PROP_FPS) or 30; n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     dur = n / fps; out = []

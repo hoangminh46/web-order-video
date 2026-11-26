@@ -6,6 +6,14 @@ import { normalizeRunner } from './claude.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+function defaultPythonBin() {
+  const venvPy = process.platform === 'win32'
+    ? path.join(APP_ROOT, '.venv', 'Scripts', 'python.exe')
+    : path.join(APP_ROOT, '.venv', 'bin', 'python');
+  if (fs.existsSync(venvPy)) return venvPy;
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
 // Bash patterns are broad on purpose: the edit skills run their own Python and Node scripts.
 const DEFAULT_ALLOWED_TOOLS = [
   'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'TodoWrite',
@@ -46,7 +54,9 @@ export function loadConfig(env = process.env) {
     password: env.APP_PASSWORD,
     dataDir: path.resolve(env.DATA_DIR || path.join(APP_ROOT, 'data')),
     skillsDir: path.resolve(env.SKILLS_DIR || path.join(APP_ROOT, 'skills')),
-    pythonBin: env.PYTHON_BIN || (process.platform === 'win32' ? 'python' : 'python3'),
+    pythonBin: env.PYTHON_BIN || defaultPythonBin(),
+    preprocess: env.PREPROCESS !== '0',
+    whisperModel: env.WHISPER_MODEL || 'large-v3',
     runner,
     claudeBin: env.CLAUDE_BIN || '',
     agyBin: env.AGY_BIN || '',

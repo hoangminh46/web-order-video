@@ -2,8 +2,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin } from './claude.js';
+import { fileURLToPath } from 'node:url';
+import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
+import { loadSkills } from './skills.js';
+
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SHARED_PREPROCESS = path.join(APP_ROOT, 'scripts', 'preprocess', 'run.py');
+const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
 
 const DEFAULT_RUN_MS = { first: 30 * 60_000, revision: 15 * 60_000 };
 const MIN_EXPECTED_MS = 60_000;
@@ -33,6 +39,28 @@ function killTree(child) {
     child.kill('SIGTERM');
   }
 }
+
+const MEDIA_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.mp3', '.wav', '.aac', '.m4a']);
+
+function hasRealMedia(paths) {
+  for (const p of paths) {
+    try {
+      const st = fs.statSync(p);
+      if (st.isFile() && st.size >= 1024 && MEDIA_EXT.has(path.extname(p).toLowerCase())) return true;
+      if (st.isDirectory()) {
+        for (const entry of fs.readdirSync(p, { withFileTypes: true })) {
+          if (entry.isFile() && MEDIA_EXT.has(path.extname(entry.name).toLowerCase()) && fs.statSync(path.join(p, entry.name)).size >= 1024) {
+            return true;
+          }
+        }
+      }
+    } catch {
+      continue;
+    }
+  }
+  return false;
+}
+
 
 function describeAgyToolInput(params) {
   return params?.CommandLine ?? params?.Path ?? params?.AbsolutePath ?? params?.TargetFile ?? params?.Query ?? params?.Url ?? '';
@@ -165,21 +193,9 @@ export function createWorker(db, config) {
     const state = { id: order.id, cancelled: false, timedOut: false, sessionId: order.session_id, tokens: null, costUsd: null, resultText: null, resultError: null, denials: [] };
     current = state;
 
-    const bin = resolveRunnerBin(config, runner);
-    const args = buildArgs(order, files, config, dir, isRevision, runner);
-    const isScript = bin.endsWith('.js');
-    const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
-    const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : args, {
-      cwd: dir,
-      env: { ...childEnv(), CAPCUT_DRAFTS: path.join(dir, 'capcut') },
-      windowsHide: true,
-      ...(isBatch ? { shell: true } : {}),
-    });
-    state.child = child;
-
     const timer = setTimeout(() => {
       state.timedOut = true;
-      killTree(child);
+      if (state.child) killTree(state.child);
     }, config.orderTimeoutMs);
 
     let codexLastMessage = null;
@@ -218,14 +234,6 @@ export function createWorker(db, config) {
       tick();
     };
 
-    const promptText = isRevision
-      ? buildRevisionPrompt(order, files, outputDir, revision, { skillsDir: config.skillsDir })
-      : buildPrompt(order, files, outputDir, { skillsDir: config.skillsDir });
-    child.on('error', (err) => done(err));
-    child.on('close', (code) => done(null, code));
-    child.stdin.on('error', () => {});
-    child.stdin.end(formatRunnerInput(promptText, config, runner));
-
     const updateSession = (sessionId) => {
       if (sessionId && sessionId !== state.sessionId && !stopped) {
         state.sessionId = sessionId;
@@ -241,172 +249,264 @@ export function createWorker(db, config) {
       }
     };
 
-    let agyStepIndex = null;
-    let agyStepText = '';
-    let agyStarted = false;
-    let codexStarted = false;
-    const codexSeenCommands = new Set();
-    let stderrText = '';
+    const bin = resolveRunnerBin(config, runner);
+    const launchAgent = () => {
+      if (state.cancelled || state.timedOut || stopped) return done(null, 1);
 
-    readline.createInterface({ input: child.stdout }).on('line', (line) => {
-      let event;
-      try {
-        event = JSON.parse(line);
-      } catch {
-        log.write(`${line}\n`);
-        return;
-      }
+      const args = buildArgs(order, files, config, dir, isRevision, runner);
+      const isScript = bin.endsWith('.js');
+      const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
+      const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : args, {
+        cwd: dir,
+        env: {
+          ...childEnv(),
+          CAPCUT_DRAFTS: path.join(dir, 'capcut'),
+          ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
+          ...(config.pythonBin ? { PYTHON_BIN: config.pythonBin } : {}),
+        },
+        windowsHide: true,
+        ...(isBatch ? { shell: true } : {}),
+      });
+      state.child = child;
 
-      if (runner === 'gemini' && event.event) {
-        if (event.event === 'init') {
-          updateSession(event.conversation_id);
-          if (!stopped && (event.conversation_id || event.init?.model)) {
-            describeRun.run(event.conversation_id ?? null, event.init?.model ?? null, runId);
+      const promptText = isRevision
+        ? buildRevisionPrompt(order, files, outputDir, revision, { skillsDir: config.skillsDir })
+        : buildPrompt(order, files, outputDir, { skillsDir: config.skillsDir, pythonBin: config.pythonBin });
+      child.on('error', (err) => done(err));
+      child.on('close', (code) => done(null, code));
+      child.stdin.on('error', () => {});
+      child.stdin.end(formatRunnerInput(promptText, config, runner));
+
+      let agyStepIndex = null;
+      let agyStepText = '';
+      let agyStarted = false;
+      let codexStarted = false;
+      const codexSeenCommands = new Set();
+      let stderrText = '';
+
+      readline.createInterface({ input: child.stdout }).on('line', (line) => {
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          log.write(`${line}\n`);
+          return;
+        }
+
+        if (runner === 'gemini' && event.event) {
+          if (event.event === 'init') {
+            updateSession(event.conversation_id);
+            if (!stopped && (event.conversation_id || event.init?.model)) {
+              describeRun.run(event.conversation_id ?? null, event.init?.model ?? null, runId);
+            }
+            if (!agyStarted) {
+              agyStarted = true;
+              log.write('[Gemini đã khởi động]\n');
+            }
+            return;
           }
-          if (!agyStarted) {
-            agyStarted = true;
-            log.write('[Gemini đã khởi động]\n');
+          if (event.event === 'step_update' && event.step_update) {
+            const update = event.step_update;
+            updateSession(update.conversation_id);
+            if (update.step_type === 'agent_response') {
+              if (update.step_index !== agyStepIndex) {
+                agyStepIndex = update.step_index;
+                agyStepText = '';
+              }
+              if (update.text_delta) {
+                agyStepText += update.text_delta;
+                recordProgressMarks(agyStepText);
+              }
+              if (update.state === 'DONE') {
+                const cleaned = agyStepText.replace(PROGRESS_MARK, '').trim();
+                if (cleaned) log.write(`${cleaned}\n`);
+              }
+            } else if (update.step_type === 'tool' && update.state === 'ACTIVE') {
+              const summary = describeAgyToolInput(update.tool_info?.parameters);
+              log.write(`[${update.tool_name}] ${String(summary).slice(0, 300)}\n`);
+            }
+            return;
+          }
+          if (event.event === 'result' && event.result) {
+            const result = event.result;
+            updateSession(result.conversation_id);
+            const usage = result.usage ?? {};
+            state.tokens = usage.total_tokens ?? (
+              (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
+              + (usage.thinking_tokens ?? 0) + (usage.cache_read_tokens ?? 0)
+            );
+            state.costUsd = result.total_cost_usd ?? null;
+            if (state.sessionLost) return;
+            if (result.status === 'ERROR') {
+              state.resultError = result.error || result.response || 'Gemini báo lỗi.';
+            } else {
+              state.resultText = result.response?.replace(PROGRESS_MARK, '').trim() ?? null;
+            }
+            return;
           }
           return;
         }
-        if (event.event === 'step_update' && event.step_update) {
-          const update = event.step_update;
-          updateSession(update.conversation_id);
-          if (update.step_type === 'agent_response') {
-            if (update.step_index !== agyStepIndex) {
-              agyStepIndex = update.step_index;
-              agyStepText = '';
+
+        if (runner === 'codex') {
+          if (event.type === 'thread.started') {
+            updateSession(event.thread_id);
+            if (!stopped) describeRun.run(event.thread_id ?? null, config.codexModel || null, runId);
+            if (!codexStarted) {
+              codexStarted = true;
+              log.write('[Codex đã khởi động]\n');
             }
-            if (update.text_delta) {
-              agyStepText += update.text_delta;
-              recordProgressMarks(agyStepText);
-            }
-            if (update.state === 'DONE') {
-              const cleaned = agyStepText.replace(PROGRESS_MARK, '').trim();
+            return;
+          }
+          if ((event.type === 'item.started' || event.type === 'item.completed') && event.item) {
+            const item = event.item;
+            if (item.type === 'command_execution') {
+              const key = item.id || item.command;
+              if (!codexSeenCommands.has(key)) {
+                codexSeenCommands.add(key);
+                log.write(`[command_execution] ${String(item.command ?? '').slice(0, 300)}\n`);
+              }
+            } else if (event.type === 'item.completed' && item.type === 'file_change') {
+              log.write(`[file_change] ${item.status ?? 'completed'}\n`);
+            } else if (event.type === 'item.completed' && item.type === 'agent_message' && item.text) {
+              codexLastMessage = item.text;
+              recordProgressMarks(item.text);
+              const cleaned = item.text.replace(PROGRESS_MARK, '').trim();
               if (cleaned) log.write(`${cleaned}\n`);
             }
-          } else if (update.step_type === 'tool' && update.state === 'ACTIVE') {
-            const summary = describeAgyToolInput(update.tool_info?.parameters);
-            log.write(`[${update.tool_name}] ${String(summary).slice(0, 300)}\n`);
+            return;
           }
-          return;
-        }
-        if (event.event === 'result' && event.result) {
-          const result = event.result;
-          updateSession(result.conversation_id);
-          const usage = result.usage ?? {};
-          state.tokens = usage.total_tokens ?? (
-            (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
-            + (usage.thinking_tokens ?? 0) + (usage.cache_read_tokens ?? 0)
-          );
-          state.costUsd = result.total_cost_usd ?? null;
-          if (state.sessionLost) return;
-          if (result.status === 'ERROR') {
-            state.resultError = result.error || result.response || 'Gemini báo lỗi.';
-          } else {
-            state.resultText = result.response?.replace(PROGRESS_MARK, '').trim() ?? null;
-          }
-          return;
-        }
-        return;
-      }
-
-      if (runner === 'codex') {
-        if (event.type === 'thread.started') {
-          updateSession(event.thread_id);
-          if (!stopped) describeRun.run(event.thread_id ?? null, config.codexModel || null, runId);
-          if (!codexStarted) {
-            codexStarted = true;
-            log.write('[Codex đã khởi động]\n');
-          }
-          return;
-        }
-        if ((event.type === 'item.started' || event.type === 'item.completed') && event.item) {
-          const item = event.item;
-          if (item.type === 'command_execution') {
-            const key = item.id || item.command;
-            if (!codexSeenCommands.has(key)) {
-              codexSeenCommands.add(key);
-              log.write(`[command_execution] ${String(item.command ?? '').slice(0, 300)}\n`);
+          if (event.type === 'turn.completed') {
+            const usage = event.usage ?? {};
+            state.tokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0) + (usage.output_tokens ?? 0);
+            if (!state.sessionLost && codexLastMessage !== null) {
+              state.resultText = codexLastMessage.replace(PROGRESS_MARK, '').trim() ?? null;
             }
-          } else if (event.type === 'item.completed' && item.type === 'file_change') {
-            log.write(`[file_change] ${item.status ?? 'completed'}\n`);
-          } else if (event.type === 'item.completed' && item.type === 'agent_message' && item.text) {
-            codexLastMessage = item.text;
-            recordProgressMarks(item.text);
-            const cleaned = item.text.replace(PROGRESS_MARK, '').trim();
-            if (cleaned) log.write(`${cleaned}\n`);
+            return;
+          }
+          if (event.type === 'turn.failed') {
+            state.resultError = event.error?.message || 'Codex báo lỗi.';
+            return;
+          }
+          if (event.type === 'error' && event.message) {
+            log.write(`${event.message}\n`);
+            codexLastError = event.message;
+            if (isRevision && /session|thread|conversation|rollout/i.test(event.message) && /not found|missing|no such/i.test(event.message)) {
+              state.sessionLost = true;
+              state.resultError = 'Phiên làm việc cũ của Codex không còn. Hãy gửi lại yêu cầu, Codex sẽ làm tiếp từ các bản đã có.';
+            }
+            return;
           }
           return;
         }
-        if (event.type === 'turn.completed') {
-          const usage = event.usage ?? {};
-          state.tokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0) + (usage.output_tokens ?? 0);
-          if (!state.sessionLost && codexLastMessage !== null) {
-            state.resultText = codexLastMessage.replace(PROGRESS_MARK, '').trim() ?? null;
-          }
-          return;
-        }
-        if (event.type === 'turn.failed') {
-          state.resultError = event.error?.message || 'Codex báo lỗi.';
-          return;
-        }
-        if (event.type === 'error' && event.message) {
-          log.write(`${event.message}\n`);
-          codexLastError = event.message;
-          if (isRevision && /session|thread|conversation|rollout/i.test(event.message) && /not found|missing|no such/i.test(event.message)) {
-            state.sessionLost = true;
-            state.resultError = 'Phiên làm việc cũ của Codex không còn. Hãy gửi lại yêu cầu, Codex sẽ làm tiếp từ các bản đã có.';
-          }
-          return;
-        }
-        return;
-      }
 
-      // Saved as soon as it is known, so a run that is cancelled or crashes can still be continued.
-      updateSession(event.session_id);
-      if (!stopped && (event.session_id || event.model)) describeRun.run(event.session_id ?? null, event.model ?? null, runId);
-      if (event.type === 'assistant' && !stopped) {
-        for (const block of event.message?.content ?? []) {
-          if (block.type !== 'text') continue;
-          recordProgressMarks(block.text);
+        // Saved as soon as it is known, so a run that is cancelled or crashes can still be continued.
+        updateSession(event.session_id);
+        if (!stopped && (event.session_id || event.model)) describeRun.run(event.session_id ?? null, event.model ?? null, runId);
+        if (event.type === 'assistant' && !stopped) {
+          for (const block of event.message?.content ?? []) {
+            if (block.type !== 'text') continue;
+            recordProgressMarks(block.text);
+          }
         }
-      }
-      if (event.type === 'result') {
-        state.resultText = event.result?.replace(PROGRESS_MARK, '').trim() ?? null;
-        const usage = event.usage ?? {};
-        state.tokens = (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
-          + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
-        state.costUsd = event.total_cost_usd ?? null;
-        if (event.is_error) state.resultError = event.result || event.errors?.join('\n') || event.subtype || 'Claude báo lỗi.';
-        // Claude Code prunes old sessions; without this every later message would fail the same way.
-        if (event.errors?.some((message) => message.includes('No conversation found'))) {
-          state.sessionLost = true;
-          state.resultError = 'Phiên làm việc cũ của Claude không còn. Hãy gửi lại yêu cầu, Claude sẽ làm tiếp từ các bản đã có.';
+        if (event.type === 'result') {
+          state.resultText = event.result?.replace(PROGRESS_MARK, '').trim() ?? null;
+          const usage = event.usage ?? {};
+          state.tokens = (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
+            + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+          state.costUsd = event.total_cost_usd ?? null;
+          if (event.is_error) state.resultError = event.result || event.errors?.join('\n') || event.subtype || 'Claude báo lỗi.';
+          // Claude Code prunes old sessions; without this every later message would fail the same way.
+          if (event.errors?.some((message) => message.includes('No conversation found'))) {
+            state.sessionLost = true;
+            state.resultError = 'Phiên làm việc cũ của Claude không còn. Hãy gửi lại yêu cầu, Claude sẽ làm tiếp từ các bản đã có.';
+          }
+          state.denials = (event.permission_denials ?? []).map((d) => ({
+            tool: d.tool_name,
+            input: String(d.tool_input?.command ?? d.tool_input?.file_path ?? '').slice(0, 300),
+          }));
+          return;
         }
-        state.denials = (event.permission_denials ?? []).map((d) => ({
-          tool: d.tool_name,
-          input: String(d.tool_input?.command ?? d.tool_input?.file_path ?? '').slice(0, 300),
-        }));
-        return;
-      }
-      const text = describeEvent(event);
-      if (text) log.write(`${text}\n`);
-    });
-    child.stderr.on('data', (chunk) => {
-      log.write(chunk);
-      if (isRevision && !state.sessionLost && (runner === 'gemini' || runner === 'codex')) {
-        stderrText = (stderrText + chunk.toString('utf8')).slice(-2048);
-        // If --resume misses, continuing would run without the original order context.
-        const lostGemini = runner === 'gemini' && /warning:\s*conversation\s+"[^"]+"\s+not found/i.test(stderrText);
-        const lostCodex = runner === 'codex' && /(session|thread|rollout|conversation)[^\n]*not found/i.test(stderrText);
-        if (lostGemini || lostCodex) {
-          state.sessionLost = true;
-          state.resultError = `Phiên làm việc cũ của ${runnerLabel} không còn. Hãy gửi lại yêu cầu, ${runnerLabel} sẽ làm tiếp từ các bản đã có.`;
-          killTree(child);
+        const text = describeEvent(event);
+        if (text) log.write(`${text}\n`);
+      });
+      child.stderr.on('data', (chunk) => {
+        log.write(chunk);
+        if (isRevision && !state.sessionLost && (runner === 'gemini' || runner === 'codex')) {
+          stderrText = (stderrText + chunk.toString('utf8')).slice(-2048);
+          // If --resume misses, continuing would run without the original order context.
+          const lostGemini = runner === 'gemini' && /warning:\s*conversation\s+"[^"]+"\s+not found/i.test(stderrText);
+          const lostCodex = runner === 'codex' && /(session|thread|rollout|conversation)[^\n]*not found/i.test(stderrText);
+          if (lostGemini || lostCodex) {
+            state.sessionLost = true;
+            state.resultError = `Phiên làm việc cũ của ${runnerLabel} không còn. Hãy gửi lại yêu cầu, ${runnerLabel} sẽ làm tiếp từ các bản đã có.`;
+            killTree(child);
+          }
         }
+      });
+    };
+
+    let resolvedSkill = null;
+    if (!isRevision && config.preprocess !== false) {
+      if (order.style && order.style !== 'auto') {
+        resolvedSkill = resolveSkillForOrder(order, { skillsDir: config.skillsDir }).skill;
+      } else {
+        const enabled = loadSkills(config.skillsDir).filter((s) => s.enabled);
+        if (enabled.length === 1) resolvedSkill = enabled[0];
       }
-    });
+    }
+    const skillPrep = resolvedSkill ? path.join(resolvedSkill.dir, 'scripts', 'preprocess.py') : null;
+    const prepScript = !isRevision && config.preprocess !== false
+      ? (skillPrep && fs.existsSync(skillPrep) ? skillPrep : (fs.existsSync(SHARED_PREPROCESS) ? SHARED_PREPROCESS : null))
+      : null;
+    const aRoll = [...JSON.parse(order.source_paths), ...files.filter((f) => f.roll === 'a').map((f) => f.stored_path)];
+    const bRoll = [...JSON.parse(order.broll_paths), ...files.filter((f) => f.roll === 'b').map((f) => f.stored_path)];
+
+    if (prepScript && hasRealMedia(aRoll)) {
+      const workDir = path.join(dir, 'work');
+      fs.mkdirSync(workDir, { recursive: true });
+      fs.writeFileSync(path.join(workDir, 'prep_input.json'), JSON.stringify({
+        order_id: order.id,
+        order_dir: dir,
+        capcut_tool: CAPCUT_TOOL,
+        a_roll: aRoll,
+        b_roll: bRoll,
+        skill_id: resolvedSkill?.id || order.style || 'auto',
+        skill_dir: resolvedSkill?.dir || '',
+        shared_assets_dir: fs.existsSync(SHARED_ASSETS) ? SHARED_ASSETS : '',
+        whisper_model: config.whisperModel || 'large-v3',
+      }, null, 2), 'utf8');
+
+      log.write('[Hệ thống] Đang tiền xử lý media (seed, audio, Whisper, B-roll)...\n');
+      const prepChild = spawn(config.pythonBin || 'python', [prepScript], {
+        cwd: workDir,
+        env: {
+          ...childEnv(),
+          CAPCUT_DRAFTS: path.join(dir, 'capcut'),
+          ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
+          PYTHONUTF8: '1',
+        },
+        windowsHide: true,
+      });
+      state.child = prepChild;
+      readline.createInterface({ input: prepChild.stdout }).on('line', (line) => {
+        recordProgressMarks(line);
+        const cleaned = line.replace(PROGRESS_MARK, '').trim();
+        if (cleaned) log.write(`[prep] ${cleaned}\n`);
+      });
+      prepChild.stderr.on('data', (chunk) => log.write(chunk));
+      prepChild.on('error', (err) => {
+        log.write(`[prep] Bỏ qua tiền xử lý (${err.message}), chuyển cho AI tự xử lý.\n`);
+        launchAgent();
+      });
+      prepChild.on('close', (code) => {
+        if (code !== 0 && !state.cancelled && !state.timedOut) {
+          log.write(`[prep] Tiền xử lý kết thúc với mã ${code}, chuyển cho AI xử lý tiếp.\n`);
+        }
+        launchAgent();
+      });
+    } else {
+      launchAgent();
+    }
   }
 
   function tick() {

@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.stdout.reconfigure(encoding="utf-8")
 W, H, UNIT, SPACING = 1080, 1920, 5.05, -0.05
 ap = argparse.ArgumentParser()
-ap.add_argument("--broll", required=True)
+ap.add_argument("--broll", default="")
 ap.add_argument("times", nargs="*", type=float)
 args = ap.parse_args()
 M = json.load(open("model.json", encoding="utf-8"))

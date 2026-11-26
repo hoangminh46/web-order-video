@@ -11,15 +11,81 @@ from glass import glass_png
 
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
-EL = os.path.abspath(os.path.join(HERE, "..", "assets", "el")).replace("\\", "/") + "/"
-_F = "C:/Users/buida/AppData/Local/Microsoft/Windows/Fonts/"
-FONTS = {"F": _F + "SFUFuturaBold.TTF", "P": _F + "SVN-Product Sans Bold.otf", "S": _F + "VL-Aston-Script-Regular.otf"}
+_ASSETS = os.path.abspath(os.path.join(HERE, "..", "assets")).replace("\\", "/")
+_REPO_SHARED = os.path.abspath(os.path.join(HERE, "..", "..", "..", "assets", "shared")).replace("\\", "/")
+_ENV_SHARED = os.environ.get("SHARED_ASSETS_DIR", "").replace("\\", "/")
+ASSET_ROOTS = [r for r in (_ASSETS, _ENV_SHARED, _REPO_SHARED) if r and os.path.isdir(r)]
+EL = _ASSETS + "/el/"
+
+
+def resolve_asset(rel):
+    """Find an asset inside the skill's assets/ first, then shared assets/."""
+    rel = rel.lstrip("/\\")
+    for root in ASSET_ROOTS:
+        cand = os.path.join(root, rel).replace("\\", "/")
+        if os.path.exists(cand):
+            return cand
+    return os.path.join(_ASSETS, rel).replace("\\", "/")
+
+
+def find_font(candidates):
+    """Locate the first matching font file across skill assets and system font folders (case-insensitive)."""
+    dirs = [
+        *[os.path.join(r, "fonts") for r in ASSET_ROOTS],
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Windows\Fonts"),
+        r"C:\Windows\Fonts",
+    ]
+    for cand in candidates:
+        if os.path.isabs(cand) and os.path.exists(cand):
+            return cand.replace("\\", "/")
+        low = cand.lower()
+        for d in dirs:
+            if not d or not os.path.isdir(d):
+                continue
+            direct = os.path.join(d, cand)
+            if os.path.exists(direct):
+                return direct.replace("\\", "/")
+            for entry in os.listdir(d):
+                if entry.lower() == low:
+                    return os.path.join(d, entry).replace("\\", "/")
+    return candidates[0]
+
+
+FONTS = {
+    "F": find_font(["SFUFuturaBold.TTF", "SVN-Product Sans Bold.otf", "svn-product-sans-bold.otf", "arialbd.ttf"]),
+    "P": find_font(["SVN-Product Sans Bold.otf", "svn-product-sans-bold.otf", "ProductSans-Bold.ttf", "arialbd.ttf"]),
+    "S": find_font(["VL-Aston-Script-Regular.otf", "SVN-Dancing script.ttf", "SVN-Product Sans Bold.otf", "arial.ttf"]),
+}
 UNIT, SPACING, W, H = 5.05, -0.05, 1080, 1920
 SUB_Y, SUB_MAX_WORDS = 1402, 10
 MONEY, LENS, RED_LINE = EL + "money_bag.webp", EL + "magnifier.webp", EL + "red_line.png"
-S = {"BALL": "pokemon ball sound.mp3", "WOOSH": "Woosh", "ZOOM": "zoom sfx", "POP1": "SFX_POP", "POP2": "pop! (tapping",
-     "POP3": "Pop (lower)", "POP4": "Pop!(1479450)", "CASH": "Amount display", "SCAN": "Data analysis", "PENCIL": "【Pencil",
-     "WRONG": "滴滴", "RIGHT": "回答正确", "TYPE": "Realistic sound", "REMEMBER": "Remembering woosh", "BELL": "Bell ring"}
+STICKERS = {}
+for _root in reversed(ASSET_ROOTS):
+    _sdir = os.path.join(_root, "stickers")
+    if os.path.isdir(_sdir):
+        for _f in sorted(os.listdir(_sdir)):
+            if _f.lower().endswith((".png", ".webp", ".jpg")):
+                STICKERS[os.path.splitext(_f)[0]] = os.path.join(_sdir, _f).replace("\\", "/")
+_SFX_LOCAL = {
+    "BALL": "ball.mp3", "WOOSH": "woosh.mp3", "ZOOM": "zoom.aac",
+    "POP1": "pop1.mp3", "POP2": "pop2.mp3", "POP3": "pop3.mp3", "POP4": "pop4.mp3",
+    "CASH": "cash.mp3", "SCAN": "scan.wav", "PENCIL": "pencil.mp3",
+    "WRONG": "wrong.mp3", "RIGHT": "tada.mp3", "TYPE": "type.mp3",
+    "REMEMBER": "remember.mp3", "BELL": "bell.mp3", "WHOOSH_LONG": "whoosh_long.wav",
+}
+_SFX_TPL = {
+    "BALL": "pokemon ball sound.mp3", "WOOSH": "Woosh", "ZOOM": "zoom sfx", "POP1": "SFX_POP",
+    "POP2": "pop! (tapping", "POP3": "Pop (lower)", "POP4": "Pop!(1479450)", "CASH": "Amount display",
+    "SCAN": "Data analysis", "PENCIL": "【Pencil", "WRONG": "滴滴", "RIGHT": "回答正确",
+    "TYPE": "Realistic sound", "REMEMBER": "Remembering woosh", "BELL": "Bell ring",
+}
+S = {}
+for _k, _fname in _SFX_LOCAL.items():
+    _p = resolve_asset(f"sfx/{_fname}")
+    if os.path.exists(_p):
+        S[_k] = _p
+    elif _k in _SFX_TPL:
+        S[_k] = _SFX_TPL[_k]
 AROLL, BROLL, TEXT, PHOTO, SFX, WARN, CUTOUTS = [], [], [], [], [], [], []
 MUSIC = {}
 _pop = [0]
@@ -209,8 +275,10 @@ def product(image, name, a, b, y_image=510, y_name=547, img_w=620, name_scale=3.
         CUTOUTS.append(dict(a=a, b=b))
 
 
-def music(src, end, vol=0.24):      # the user raised it from 0.14 on V11.05
-    MUSIC.update(src=src, end=end, vol=vol)
+def music(src, end, vol=0.24, path=None):      # the user raised it from 0.14 on V11.05
+    default_bgm = os.path.join(_ASSETS, "music", "bgm.mp3").replace("\\", "/")
+    resolved = path.replace("\\", "/") if path else (default_bgm if os.path.exists(default_bgm) else None)
+    MUSIC.update(src=src, end=end, vol=vol, path=resolved)
 
 
 def add_sfx(t, name, vol=0.56):

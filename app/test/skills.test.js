@@ -286,3 +286,80 @@ test('learning from a hand-edited CapCut order records differences into referenc
   assert.ok(res.data.skill.styleMd.includes('Cập nhật học từ bản sửa'));
   assert.ok(res.data.skill.styleMd.includes('Bật lên'));
 });
+
+test('buildPrompt uses prep_summary.md fast-path and worker runs skill preprocess.py before agent', async () => {
+  const prepSkillDir = seedSkill('prep-skill', {
+    enabled: true,
+    adminLabel: 'Prep Skill',
+    clientLabel: 'Prep',
+    hint: 'Has preprocess',
+    capcutMode: 'native',
+  });
+  fs.mkdirSync(path.join(prepSkillDir, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(prepSkillDir, 'scripts', 'preprocess.py'), [
+    'import json',
+    'inp = json.load(open("prep_input.json", encoding="utf-8"))',
+    'print("[TIEN_DO 30% | Tiền xử lý thử nghiệm]", flush=True)',
+    'print("PREPROCESS_TEST_OK", flush=True)',
+    'open("prep_summary.md", "w", encoding="utf-8").write("# Ready\\nClips: " + str(len(inp["a_roll"])))',
+  ].join('\n'), 'utf8');
+
+  const mediaFile = path.join(dataDir, 'real_like.mp4');
+  fs.writeFileSync(mediaFile, Buffer.alloc(2048, 1));
+
+  // Verify buildPrompt detects prep_summary.md when present.
+  const workDir = path.join(dataDir, 'orders', '999', 'work');
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.writeFileSync(path.join(workDir, 'prep_summary.md'), '# Ready');
+  const fastPrompt = buildPrompt(
+    { id: 999, title: 'T', style: 'prep-skill', brief: '', source_paths: '[]', broll_paths: '[]' },
+    [],
+    path.join(dataDir, 'orders', '999', 'output'),
+    { skillsDir, pythonBin: 'python' },
+  );
+  assert.ok(fastPrompt.includes('prep_summary.md'));
+  assert.ok(fastPrompt.includes('DỮ LIỆU ĐÃ TIỀN XỬ LÝ XONG'));
+  assert.ok(fastPrompt.includes('KHÔNG tạo `.venv`'));
+
+  // Verify worker runs preprocess.py on real-sized source before spawning agent.
+  const { data: order } = await call('/api/orders', {
+    method: 'POST',
+    body: { title: 'Prep Order', style: 'prep-skill', brief: 'MODE_OK', source_paths: [mediaFile] },
+  });
+  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 200);
+  const deadline = Date.now() + 15_000;
+  let detail;
+  while (Date.now() < deadline) {
+    detail = (await call(`/api/orders/${order.id}`)).data;
+    if (['done', 'failed'].includes(detail.status)) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(detail.status, 'done');
+  assert.match(detail.log, /tiền xử lý media/i);
+  assert.match(detail.log, /\[prep\] PREPROCESS_TEST_OK/);
+  const orderWork = path.join(dataDir, 'orders', String(order.id), 'work');
+  assert.ok(fs.existsSync(path.join(orderWork, 'prep_input.json')));
+  assert.match(fs.readFileSync(path.join(orderWork, 'prep_summary.md'), 'utf8'), /^# Ready\r?\nClips: 1$/);
+
+  // Verify a skill WITHOUT its own preprocess.py falls back to shared preprocess/run.py cleanly.
+  const learnedDetail = (await call('/api/skills/shop-phone')).data;
+  assert.ok(learnedDetail.skillMd.includes('prep_summary.md'));
+  assert.ok(learnedDetail.skillMd.includes('render_plan_demo.py'));
+
+  const { data: orderShared } = await call('/api/orders', {
+    method: 'POST',
+    body: { title: 'Shared Prep', style: 'active-one', brief: 'MODE_OK', source_paths: [mediaFile] },
+  });
+  assert.equal((await call(`/api/orders/${orderShared.id}/approve`, { method: 'POST' })).status, 200);
+  let sharedDetail;
+  const deadline2 = Date.now() + 15_000;
+  while (Date.now() < deadline2) {
+    sharedDetail = (await call(`/api/orders/${orderShared.id}`)).data;
+    if (['done', 'failed'].includes(sharedDetail.status)) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(sharedDetail.status, 'done');
+  assert.match(sharedDetail.log, /SKIP_PREPROCESS/);
+  const sharedInput = JSON.parse(fs.readFileSync(path.join(dataDir, 'orders', String(orderShared.id), 'work', 'prep_input.json'), 'utf8'));
+  assert.equal(sharedInput.skill_id, 'active-one');
+});

@@ -13,10 +13,10 @@ import sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from ccdraft import capcut_closed, project_dir
+from planlib import FONTS
 
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
-F = "C:/Users/buida/AppData/Local/Microsoft/Windows/Fonts/"
 ap = argparse.ArgumentParser()
 ap.add_argument("--project", required=True)
 ap.add_argument("--raw", type=float, required=True, help="raw time of the frame, on the clock of audio.wav")
@@ -56,8 +56,8 @@ def line(text, font, cy, widest):
     ImageDraw.Draw(bg).text((540, cy), text, font=f, fill=(255, 255, 255, 255), anchor="mm")
 
 
-line(args.small, F + "SVN-Product Sans Bold.otf", 1250, 640)
-line(args.big, F + "SFUFuturaBold.TTF", 1390, 980)
+line(args.small, FONTS["P"], 1250, 640)
+line(args.big, FONTS["F"], 1390, 980)
 out = bg.convert("RGB")
 out.save("thumbnail.jpg", quality=95)
 target = project_dir(args.project)
