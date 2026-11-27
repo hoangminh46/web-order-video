@@ -57,6 +57,7 @@ export function loadConfig(env = process.env) {
     pythonBin: env.PYTHON_BIN || defaultPythonBin(),
     preprocess: env.PREPROCESS !== '0',
     whisperModel: env.WHISPER_MODEL || 'large-v3',
+    whisperDevice: env.WHISPER_DEVICE || 'auto',
     runner,
     claudeBin: env.CLAUDE_BIN || '',
     agyBin: env.AGY_BIN || '',

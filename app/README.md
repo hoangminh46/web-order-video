@@ -87,6 +87,8 @@ Order style editnamkhanh hoặc editgdttnamkhanh của admin được tìm và t
 
 Video demo chỉ để xem trước: tối đa 1280 px và nén nhanh, trừ khi prompt yêu cầu khác. Bản cuối xuất từ CapCut.
 
+Khi chạy `pnpm install` (hoặc `pnpm run setup:python`), hệ thống tự tạo `app/.venv` và cài gói tăng tốc Whisper theo đúng máy: `nvidia-cublas-cu12` trên Windows/Linux có card NVIDIA, hoặc `mlx-whisper` trên Mac Apple Silicon (M1–M4). Mặc định `WHISPER_DEVICE=auto` tự chọn GPU phù hợp (CUDA / Metal MLX) và tự chuyển về CPU nếu lỗi.
+
 Với editpovbyntran, Whisper dùng GPU cho các lượt kiểm tra nhưng lần chép đầu vẫn chạy CPU, vì trên hội thoại thật GPU bỏ sót 8–11% số chữ, chủ yếu là các câu đáp ngắn. GPU cần gói `nvidia-cublas-cu12`, và tự quay về CPU nếu lỗi.
 
 ## Sessions

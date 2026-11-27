@@ -87,22 +87,41 @@ def main():
         run_cmd(cmd, cwd=work_dir)
 
     audio_wav = os.path.join(work_dir, "audio.wav")
-    if os.path.exists(audio_wav) and not os.path.exists(os.path.join(work_dir, "transcript.json")):
-        progress(22, "Phân tích lời thoại (Whisper)")
-        model_name = inp.get("whisper_model", "large-v3")
-        run_cmd([PY, os.path.join(HERE, "transcribe_media.py"), "audio.wav", model_name], cwd=work_dir)
-    elif not os.path.exists(os.path.join(work_dir, "transcript.json")):
-        json.dump([], open(os.path.join(work_dir, "transcript.json"), "w", encoding="utf-8"))
+    transcript_json = os.path.join(work_dir, "transcript.json")
+    need_whisper = os.path.exists(audio_wav) and not os.path.exists(transcript_json)
+    if not os.path.exists(audio_wav) and not os.path.exists(transcript_json):
+        json.dump([], open(transcript_json, "w", encoding="utf-8"))
 
     broll_dir = os.path.join(work_dir, "broll")
     os.makedirs(broll_dir, exist_ok=True)
-    if b_roll:
-        progress(36, "Quét B-roll và đo độ nét")
+
+    def run_whisper():
+        model_name = inp.get("whisper_model", "large-v3")
+        device_pref = inp.get("whisper_device", "auto")
+        run_cmd([PY, os.path.join(HERE, "transcribe_media.py"), "audio.wav", model_name, "--device", device_pref], cwd=work_dir)
+
+    def run_broll_scan():
         if not os.path.exists(os.path.join(broll_dir, "catalog.json")):
             run_cmd([PY, os.path.join(HERE, "catalog_media.py"), *b_roll], cwd=broll_dir)
         if not os.path.exists(os.path.join(broll_dir, "quality.json")):
             run_cmd([PY, os.path.join(HERE, "quality_media.py"), *b_roll], cwd=broll_dir)
 
+    if need_whisper and b_roll:
+        from concurrent.futures import ThreadPoolExecutor
+        progress(22, "Phân tích lời thoại (Whisper) & quét B-roll")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_whisper = pool.submit(run_whisper)
+            f_broll = pool.submit(run_broll_scan)
+            f_whisper.result()
+            f_broll.result()
+    elif need_whisper:
+        progress(22, "Phân tích lời thoại (Whisper)")
+        run_whisper()
+    elif b_roll:
+        progress(36, "Quét B-roll và đo độ nét")
+        run_broll_scan()
+
+    if b_roll:
         cat_file = os.path.join(broll_dir, "catalog.json")
         qual_file = os.path.join(broll_dir, "quality.json")
         if os.path.exists(cat_file) and os.path.exists(qual_file):

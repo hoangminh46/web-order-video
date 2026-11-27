@@ -474,6 +474,7 @@ export function createWorker(db, config) {
         skill_dir: resolvedSkill?.dir || '',
         shared_assets_dir: fs.existsSync(SHARED_ASSETS) ? SHARED_ASSETS : '',
         whisper_model: config.whisperModel || 'large-v3',
+        whisper_device: config.whisperDevice || 'auto',
       }, null, 2), 'utf8');
 
       log.write('[Hệ thống] Đang tiền xử lý media (seed, audio, Whisper, B-roll)...\n');
