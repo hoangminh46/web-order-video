@@ -98,6 +98,8 @@ def check(d, root=None):
             if not os.path.exists(path):
                 bad.append(f"missing file: {m['path']}")
     for t in d["materials"]["texts"]:
+        if t.get("font_path") and not os.path.exists(t["font_path"]):
+            bad.append(f"font missing: {t['font_path']}")
         for s in json.loads(t["content"])["styles"]:
             if not os.path.exists(s["font"]["path"]):
                 bad.append(f"font missing: {s['font']['path']}")

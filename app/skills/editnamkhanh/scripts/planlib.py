@@ -54,7 +54,7 @@ def find_font(candidates):
 FONTS = {
     "F": find_font(["SFUFuturaBold.TTF", "SVN-Product Sans Bold.otf", "svn-product-sans-bold.otf", "arialbd.ttf"]),
     "P": find_font(["SVN-Product Sans Bold.otf", "svn-product-sans-bold.otf", "ProductSans-Bold.ttf", "arialbd.ttf"]),
-    "S": find_font(["VL-Aston-Script-Regular.otf", "SVN-Dancing script.ttf", "SVN-Product Sans Bold.otf", "arial.ttf"]),
+    "S": find_font(["VL_Aston-Script.otf", "VL-Aston-Script-Regular.otf"]),
 }
 UNIT, SPACING, W, H = 5.05, -0.05, 1080, 1920
 SUB_Y, SUB_MAX_WORDS = 1402, 10

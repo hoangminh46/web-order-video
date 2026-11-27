@@ -190,20 +190,45 @@ def text_seg(t, render):
     c = json.loads(m["content"])
     proto = c["styles"][0]
     text, styles, at = "", [], 0
+    seen_fonts = []
     for r in t["runs"]:
         frag, size = r[0], r[1]
+        fp = r[2] if len(r) > 2 else t["font"]
         s = copy.deepcopy(proto)
         s["size"] = size
-        s["font"]["path"] = r[2] if len(r) > 2 else t["font"]     # a run can carry its own font (the script accent)
+        s["font"]["path"] = fp     # a run can carry its own font (the script accent)
         s["range"] = [at, at + len(frag)]
         if t.get("shadow"):
             for sh in s.get("shadows", []):
                 sh["alpha"] = t["shadow"]
         styles.append(s)
+        if fp and fp not in seen_fonts:
+            seen_fonts.append(fp)
         text += frag
         at += len(frag)
     c.update(text=text, styles=styles)
-    m.update({"id": nid(), "content": json.dumps(c, ensure_ascii=False), "alignment": t.get("align", 1), "name": "", "recognize_text": ""})
+    primary_font = t["font"]
+    is_rich = len(styles) > 1
+    fonts_meta = [
+        {"id": "", "path": fp, "resource_id": "", "title": os.path.splitext(os.path.basename(fp))[0]}
+        for fp in seen_fonts
+    ] if is_rich else []
+    m.update({
+        "id": nid(),
+        "content": json.dumps(c, ensure_ascii=False),
+        "base_content": "",
+        "words": {"start_time": [], "end_time": [], "text": []},
+        "recognize_task_id": "",
+        "group_id": "",
+        "alignment": t.get("align", 1),
+        "name": "",
+        "recognize_text": "",
+        "font_size": float(styles[0]["size"]) if styles else 10.0,
+        "font_path": primary_font,
+        "font_title": os.path.splitext(os.path.basename(primary_font))[0],
+        "is_rich_text": is_rich,
+        "fonts": fonts_meta,
+    })
     if t.get("shadow"):
         m["shadow_alpha"] = t["shadow"]
     if t.get("line_spacing") is not None:
