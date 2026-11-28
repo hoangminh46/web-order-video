@@ -20,7 +20,7 @@ const samplePlan = () => ({
   tracks: [
     { type: 'video', name: 'A-roll', items: [{ file: anyFile, at: 0, dur: 3, from: 10 }, { file: anyFile, at: 3, dur: 2, from: 20 }] },
     { type: 'image', name: 'Đồ hoạ', items: [{ file: 'C:/nguon/sticker.png', at: 1, dur: 2, x: 540, y: 960, width: 540, keyframes: { opacity: [[0, 0], [0.5, 1]], scale: [[0, 1], [2, 1.2]] } }] },
-    { type: 'text', name: 'Phụ đề', items: [{ runs: [{ text: 'chữ ', color: '#FFFFFF' }, { text: 'vàng', color: '#FFEE00' }], at: 0, dur: 2, x: 540, y: 1500, size: 101, in: 'Bật lên' }] },
+    { type: 'text', name: 'Phụ đề', items: [{ runs: [{ text: 'chữ ', color: '#FFFFFF' }, { text: 'vàng', color: '#FFEE00' }], at: 0, dur: 2, x: 540, y: 1500, size: 136, in: 'Bật lên' }] },
     { type: 'audio', name: 'SFX', items: [{ file: 'C:/nguon/pop.mp3', at: 1, dur: 0.5, volume: 0.5 }] },
     { type: 'audio', name: 'Nhạc', music: true, items: [{ file: 'C:/nguon/nhac.mp3', at: 0, dur: 5, fadeOut: 1, volume: 0.2 }] },
   ],
@@ -56,7 +56,7 @@ test('every plan item becomes its own segment in CapCut draft format', () => {
   assert.equal(sticker.clip.scale.x, 0.5);
   assert.equal(sticker.uniform_scale.value, 1, 'CapCut squashes the picture under scale keyframes otherwise');
   assert.equal(sticker.clip.alpha, 0);
-  assert.deepEqual(sticker.common_keyframes.map((k) => k.property_type), ['KFTypeGlobalAlpha', 'KFTypeScaleX']);
+  assert.deepEqual(sticker.common_keyframes.map((k) => k.property_type), ['KFTypeAlpha', 'KFTypeScaleX']);
 
   const textSegment = draft.tracks[2].segments[0];
   const text = draft.materials.texts.find((m) => m.id === textSegment.material_id);
@@ -280,6 +280,20 @@ test('a run that skips the project is asked once more, then reported as missing'
   assert.match(fs.readFileSync(path.join(dir, 'orders', String(order.id), 'prompt.txt'), 'utf8'), /BẮT BUỘC với mọi style/);
 });
 
+test('an untouched pre-seeded draft does not count as a built CapCut project', async () => {
+  const source = path.join(dir, 'nguon.mp4');
+  fs.writeFileSync(source, 'x');
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Seed thôi', brief: 'MODE_OK', source_paths: [source] } });
+  const stage = stageOf(order.id);
+  const { buildDraft, stageDraft } = await import('../src/capcut.js');
+  stageDraft(stage, buildDraft({ canvas: [1080, 1920], font: 'C:/Windows/Fonts/arial.ttf', tracks: [{ type: 'video', name: 'A-roll', items: [] }] }));
+
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  const done = await waitUntil(order.id, (o) => o.status === 'done' && o.capcut_status === 'missing');
+  assert.equal(done.capcut_retried, 1);
+  assert.equal(fs.existsSync(path.join(drafts, `Order ${order.id} - Seed thôi`, 'draft_content.json')), false);
+});
+
 test('the project waits for CapCut to close, and a hand-edited project is never replaced unasked', async () => {
   capcut.open = true;
   const order = await startOrder('Clip thử', 'MODE_CAPCUT');
@@ -318,4 +332,90 @@ test('an unchanged project does not ask to overwrite again', async () => {
   const done = await waitUntil(order.id, (o) => o.status === 'done' && o.messages.length === 2);
   assert.equal(done.capcut_status, 'installed');
   assert.equal(fs.statSync(stagedDraftFile(stageOf(order.id))).size, before2);
+});
+
+test('text background sets check_flag bit 16, writes style shadows, clears missing cache paths, skips covered beauty, and sets 30fps', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-fix-'));
+  try {
+    const tplPath = path.join(tmp, 'tpl.json');
+    fs.writeFileSync(tplPath, JSON.stringify({
+      anim: {
+        'Missing Anim': { id: 'A', name: 'Missing Anim', type: 'in', start: 0, duration: 500000, path: '/Users/someone/missing/anim' },
+      },
+      trans: {
+        'Missing Trans': { id: 'T', name: 'Missing Trans', duration: 400000, path: '/Users/someone/missing/trans' },
+      },
+      grade: {
+        contrast: { id: 'G', type: 'contrast', value: 0.1, path: '/Users/someone/missing/grade' },
+      },
+      beauty: [
+        { id: 'B1', type: 'figure', name: 'Làm mịn', value: 0.3, path: '/Users/someone/missing/beauty' },
+      ],
+    }));
+
+    const probe24 = () => ({ duration: 20, width: 1080, height: 1920, hasAudio: true, fps: 23.976 });
+    const plan = {
+      canvas: [1080, 1920],
+      template: tplPath,
+      grade: true,
+      font: 'C:/fonts/Demo Bold.ttf',
+      tracks: [
+        {
+          type: 'video',
+          name: 'A-roll',
+          items: [
+            { file: anyFile, at: 0, dur: 2, from: 0, beauty: true, transition: 'Missing Trans' },
+            { file: anyFile, at: 2, dur: 2, from: 2, beauty: true },
+          ],
+        },
+        {
+          type: 'video',
+          name: 'B-roll',
+          items: [
+            { file: 'C:/nguon/b.mp4', at: 0, dur: 2, from: 0 },
+          ],
+        },
+        {
+          type: 'text',
+          name: 'Labels',
+          items: [
+            { text: 'CÓ NỀN', at: 0, dur: 2, x: 540, y: 350, size: 42, bg: { color: '#ff3000', alpha: 1.0, radius: 0.15 }, shadow: false, in: 'Missing Anim' },
+            { text: 'CÓ BÓNG', at: 2, dur: 2, x: 540, y: 250, size: 48, shadow: 0.8 },
+          ],
+        },
+      ],
+    };
+
+    const draft = buildDraft(plan, probe24);
+    assert.equal(draft.fps, 30, '24fps sources default timeline to 30fps instead of forcing 60fps');
+
+    // Text background sets bit 16 on check_flag, clears residual words, and handles shadows inside styles[]
+    const [bgText, shadowText] = draft.materials.texts;
+    assert.equal(bgText.background_style, 1);
+    assert.equal(bgText.background_color, '#ff3000');
+    assert.equal((bgText.check_flag & 16), 16);
+    assert.equal(bgText.has_shadow, false);
+    assert.deepEqual(bgText.words, { start_time: [], end_time: [], text: [] });
+    assert.equal(JSON.parse(bgText.content).styles[0].shadows, undefined);
+
+    assert.equal(shadowText.background_style, 0);
+    assert.equal((shadowText.check_flag & 16), 0);
+    assert.equal(shadowText.has_shadow, true);
+    assert.equal(shadowText.shadow_alpha, 0.8);
+    assert.equal(JSON.parse(shadowText.content).styles[0].shadows[0].alpha, 0.8);
+
+    // Dead cross-OS cache paths are stripped
+    assert.equal(draft.materials.material_animations[0].animations[0].path, '');
+    assert.equal(draft.materials.transitions[0].path, '');
+    assert.ok(draft.materials.effects.every((e) => e.path === ''));
+
+    // Hidden A-roll segment (0..2s completely covered by B-roll) skips beauty, visible A-roll segment (2..4s) keeps beauty
+    const aRollSeg0 = draft.tracks[0].segments[0];
+    const aRollSeg1 = draft.tracks[0].segments[1];
+    const beautyIds = new Set(draft.materials.effects.filter((e) => e.type === 'figure').map((e) => e.id));
+    assert.equal(aRollSeg0.extra_material_refs.filter((id) => beautyIds.has(id)).length, 0);
+    assert.equal(aRollSeg1.extra_material_refs.filter((id) => beautyIds.has(id)).length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

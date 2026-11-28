@@ -1,0 +1,11 @@
+{
+  "id": "v11-15",
+  "enabled": true,
+  "adminLabel": "V11.15",
+  "clientLabel": "V11.15",
+  "hint": "Edit theo phong cách học từ project CapCut V11.15.",
+  "capcutMode": "plan",
+  "allowWebImages": false,
+  "promptNote": "",
+  "learnedFrom": "V11.15"
+}

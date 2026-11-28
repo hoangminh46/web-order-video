@@ -101,7 +101,8 @@ def summarize_draft(d):
 def merge_tpl(edited_d, tpl_path):
     if not tpl_path or not os.path.isfile(tpl_path):
         return {"addedAnimations": [], "addedTransitions": []}
-    tpl = json.load(open(tpl_path, "r", encoding="utf-8"))
+    with open(tpl_path, "r", encoding="utf-8") as f:
+        tpl = json.load(f)
     tpl.setdefault("anim", {})
     tpl.setdefault("trans", {})
     added_a = []

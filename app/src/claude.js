@@ -79,7 +79,7 @@ function findIdeExtensionBin(extensionPrefix, relativeParts) {
   return null;
 }
 
-export function resolveClaudeBin(configured) {
+function resolveClaudeBin(configured) {
   if (configured) return configured;
   const desktop = findDesktopBin();
   if (desktop) return desktop;
@@ -90,7 +90,7 @@ export function resolveClaudeBin(configured) {
   return fs.existsSync(local) ? local : 'claude';
 }
 
-export function resolveAgyBin(configured) {
+function resolveAgyBin(configured) {
   if (configured) return configured;
   const exe = process.platform === 'win32' ? 'agy.exe' : 'agy';
   const localAppData = path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', exe);
@@ -101,7 +101,7 @@ export function resolveAgyBin(configured) {
   return fs.existsSync(local) ? local : 'agy';
 }
 
-export function resolveCodexBin(configured) {
+function resolveCodexBin(configured) {
   if (configured) return configured;
   const exe = process.platform === 'win32' ? 'codex.exe' : 'codex';
   const archDir = process.platform === 'darwin'
@@ -151,9 +151,12 @@ function capcutRule(order, outputDir, skill, enabledSkills = []) {
   const autoNativeHint = nativeIds.length
     ? ` Nếu skill tự chọn là ${nativeIds.join(', ')} thì ${native}`
     : '';
+  const tplHint = !isNative && skill?.hasTpl
+    ? ` Nếu skill có \`${skill.tplPath}\`, khai báo \`"template": "${skill.tplPath}"\` trong \`plan.json\` (và chạy \`${tool} help "${skill.tplPath}"\`) để dùng animation, transition, grade và beauty riêng của skill.`
+    : '';
   const steps = isNative
     ? `Với skill này: ${native}`
-    : `Chạy \`${tool} help\` để xem định dạng, viết \`${path.join(dir, 'plan.json')}\` từ đúng các quyết định edit đã dùng cho video demo, rồi chạy \`${tool} build "${path.join(dir, 'plan.json')}"\` và sửa đến khi hết lỗi.${autoNativeHint}`;
+    : `Chạy \`${tool} help\` để xem định dạng, viết \`${path.join(dir, 'plan.json')}\` từ đúng các quyết định edit đã dùng cho video demo, rồi chạy \`${tool} build "${path.join(dir, 'plan.json')}"\` và sửa đến khi hết lỗi.${tplHint}${autoNativeHint}`;
   return `- BẮT BUỘC với mọi style: ngoài video demo, phải xuất project CapCut trong đó từng element là một lớp riêng sửa được. Mỗi đoạn cắt A-roll, mỗi B-roll, mỗi dòng chữ (chữ gốc của CapCut, không đốt vào hình), mỗi đồ hoạ (một PNG nền trong riêng, chuyển động bằng keyframe), mỗi SFX và nhạc đều phải là một item riêng. Không đưa video đã ghép sẵn cả bản edit vào project.
 - ${steps}
 - Chữ trong project phải dùng đúng font đã dùng trong video demo: khai báo đúng file .ttf hoặc .otf đó. Nếu demo dùng font web như woff2 thì đổi sang .ttf cùng họ chữ, chép font vào thư mục capcut của order, và nêu trong báo cáo nếu không có đúng font.
@@ -172,6 +175,22 @@ function autoStyleInstruction(enabledSkills) {
     return `- \`${s.id}\`: ${s.hint || s.adminLabel}${doc}`;
   });
   return `Tự chọn skill edit video phù hợp nhất trong các skill đang có của hệ thống:\n${lines.join('\n')}`;
+}
+
+const MAX_MULTIMODAL_BYTES = 50 * 1024 * 1024;
+
+function multimodalAuditRule(order, outputDir, options = {}, { includeInputAudio = true } = {}) {
+  const runner = normalizeRunner(options.runner || order.runner, 'claude');
+  if (runner !== 'gemini') return '';
+  const workDir = path.join(path.dirname(outputDir), 'work');
+  const audioWav = path.join(workDir, 'audio.wav');
+  const lines = [];
+  if (includeInputAudio && fs.existsSync(audioWav) && fs.statSync(audioWav).size <= MAX_MULTIMODAL_BYTES) {
+    lines.push(`- DUYỆT ÂM THANH GỐC (Multimodal): Ngoài đọc \`prep_summary.md\` và \`sheet_*.jpg\`, hãy đọc/nghe trực tiếp \`${audioWav}\` để nghe kiểm tra nói vấp, ngập ngừng, lặp câu hay giọng yếu (KHÔNG mở video 4K gốc trong \`input/\` để tránh tốn token), sau đó đối chiếu đúng mốc \`onset_s\` / \`onset_e\` trong \`prep_summary.md\` & \`clips.json\` để chọn take trôi chảy nhất và cắt chuẩn xác.`);
+  }
+  const demoMp4 = path.join(outputDir, 'demo.mp4');
+  lines.push(`- TỰ KIỂM DUYỆT THÀNH PHẨM (Multimodal): Sau khi render xong video demo (thường là \`${demoMp4}\`), KHÔNG chỉ xem ảnh \`demo_strip.jpg\` — hãy đọc/xem và nghe trực tiếp file video demo đó (nếu dưới 50 MB) để tự kiểm tra 3 giây đầu có lặp/vấp không, nhạc nền/SFX có át thoại không, chữ có đè mặt/thân người nói hay tràn mép không. Nếu phát hiện lỗi, tự sửa \`plan.json\` (hoặc kịch bản dựng), build lại CapCut và render lại video demo trước khi kết thúc.`);
+  return `\n${lines.join('\n')}`;
 }
 
 export function buildPrompt(order, files, outputDir, options = {}) {
@@ -235,7 +254,7 @@ Quy tắc:
 - Ghi video demo vào thư mục: ${outputDir}
 ${capcutRule(order, outputDir, skill, enabledSkills)}
 ${RENDER_RULE}
-${PROGRESS_RULE}${tokenRule}${clientRule(order)}
+${PROGRESS_RULE}${tokenRule}${multimodalAuditRule(order, outputDir, options)}${clientRule(order)}
 - Kết thúc bằng báo cáo ngắn bằng tiếng Việt: đã làm gì, sản phẩm ở đâu, giả định nào đã dùng, phần nào chưa xong.`;
 }
 
@@ -254,7 +273,7 @@ ${capcutRule(order, outputDir, skill, enabledSkills)}
 - Không dừng lại chờ trả lời trong lúc chạy. Nếu còn phân vân, hãy tự chọn phương án hợp lý rồi nêu câu hỏi ở cuối báo cáo; chủ máy sẽ trả lời ở tin nhắn sau.
 - Vẫn không sửa hay xoá file video nguồn và B-roll.
 ${RENDER_RULE}
-${PROGRESS_RULE}${clientRule(order)}
+${PROGRESS_RULE}${multimodalAuditRule(order, outputDir, options, { includeInputAudio: false })}${clientRule(order)}
 - Kết thúc bằng báo cáo ngắn bằng tiếng Việt: đã sửa gì, project hoặc sản phẩm ở đâu, phần nào chưa xong.`;
   if (order.session_id) return revision;
 

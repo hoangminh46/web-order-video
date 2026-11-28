@@ -258,36 +258,72 @@ export function createApp(config) {
     });
   });
 
-  api.post('/skills/learn', (req, res) => {
+  const learnUpload = multer({
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        const dir = path.join(effectiveConfig.dataDir, 'skill-samples');
+        fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
+      },
+      filename: (req, file, cb) => {
+        file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
+        cb(null, safeFileName(file.originalname));
+      },
+    }),
+    limits: { fileSize: config.maxUploadBytes, files: 1 },
+  });
+
+  api.post('/skills/learn', (req, res, next) => {
+    if (req.is('multipart/form-data')) return learnUpload.single('video')(req, res, next);
+    next();
+  }, (req, res) => {
     const body = req.body ?? {};
-    const projectDir = text(body.projectDir, 'thư mục project CapCut', { required: true, max: 1000 });
-    const skillId = text(body.skillId, 'mã skill', { max: 64 });
-    const label = text(body.label, 'tên hiển thị', { max: 120 });
-    const hint = text(body.hint, 'mô tả ngắn', { max: 500 });
-    const videoPath = text(body.videoPath, 'video mẫu', { max: 1000 });
-    const notes = text(body.notes, 'ghi chú phong cách', { max: 4000 });
-    const fixedRules = text(body.fixedRules, 'quy chuẩn cố định', { max: 4000 });
-    const mode = oneOf(body.mode ?? 'extract', ['extract', 'ai'], 'Chế độ học');
-    const runner = body.runner ? parseRunner(body.runner, defaultRunner) : defaultRunner;
+    const uploadedPath = req.file?.path || '';
+    const cleanupUploaded = () => {
+      if (uploadedPath) fs.rmSync(uploadedPath, { force: true });
+    };
 
-    const { skill, analysis } = learnSkillFromProject({
-      skillsDir: effectiveConfig.skillsDir,
-      pythonBin: effectiveConfig.pythonBin,
-      projectDir,
-      skillId,
-      label,
-      hint,
-      videoPath,
-      notes,
-      fixedRules,
-    });
+    try {
+      const projectDir = text(body.projectDir, 'thư mục project CapCut', { required: true, max: 1000 });
+      const skillId = text(body.skillId, 'mã skill', { max: 64 });
+      const label = text(body.label, 'tên hiển thị', { max: 120 });
+      const hint = text(body.hint, 'mô tả ngắn', { max: 500 });
+      const videoPath = uploadedPath || text(body.videoPath, 'video mẫu', { max: 1000 });
+      const notes = text(body.notes, 'ghi chú phong cách', { max: 4000 });
+      const fixedRules = text(body.fixedRules, 'quy chuẩn cố định', { max: 4000 });
+      const mode = oneOf(body.mode ?? 'extract', ['extract', 'ai'], 'Chế độ học');
+      const runner = body.runner ? parseRunner(body.runner, defaultRunner) : defaultRunner;
 
-    const job = mode === 'ai'
-      ? learner.startAiRefinement(skill, { notes, fixedRules, videoPath, runner })
-      : null;
-    if (effectiveConfig.skillsDir === path.join(APP_ROOT, 'skills')) syncSkillsToHomes(effectiveConfig.skillsDir);
+      const { skill, analysis } = learnSkillFromProject({
+        skillsDir: effectiveConfig.skillsDir,
+        pythonBin: effectiveConfig.pythonBin,
+        projectDir,
+        skillId,
+        label,
+        hint,
+        videoPath,
+        notes,
+        fixedRules,
+      });
 
-    res.status(201).json({ skill, analysis, job });
+      let job = null;
+      if (mode === 'ai') {
+        job = learner.startAiRefinement(skill, {
+          notes,
+          fixedRules,
+          videoPath,
+          runner,
+          onFinish: cleanupUploaded,
+        });
+      } else {
+        cleanupUploaded();
+      }
+      if (effectiveConfig.skillsDir === path.join(APP_ROOT, 'skills')) syncSkillsToHomes(effectiveConfig.skillsDir);
+
+      res.status(201).json({ skill, analysis, job });
+    } catch (err) {
+      cleanupUploaded();
+      throw err;
+    }
   });
 
   // Tasks
@@ -554,7 +590,7 @@ export function createApp(config) {
 
   api.post('/orders/:id/reopen', (req, res) => {
     const order = requireOrder(req.params.id);
-    transition(order.id, ['done', 'failed', 'cancelled'], 'pending', ', session_id = NULL, progress = 0, progress_label = NULL, capcut_retried = 0, approved_at = NULL, started_at = NULL, finished_at = NULL');
+    transition(order.id, ['done', 'failed', 'cancelled'], 'pending', ', session_id = NULL, progress = 0, progress_label = NULL, capcut_seed_hash = NULL, capcut_retried = 0, approved_at = NULL, started_at = NULL, finished_at = NULL');
     db.prepare('DELETE FROM order_messages WHERE order_id = ?').run(order.id);
     db.prepare('DELETE FROM order_marks WHERE order_id = ?').run(order.id);
     res.json(presentOrder(getOrder.get(order.id)));

@@ -56,6 +56,8 @@ const { app, close } = createApp(config);
 const server = app.listen(config.port, config.host, () => {
   console.log(`Web Order Video: http://${config.host}:${config.port}`);
 });
+// Allow slow multi-GB uploads over remote tunnels without hitting Node's 5-minute default request timeout.
+server.requestTimeout = 0;
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

@@ -13,8 +13,11 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 
 sys.stdout.reconfigure(encoding="utf-8")
+
+PX_PER_SIZE = 6.8
 
 BASIC_EXTRAS = (
     "canvases",
@@ -66,7 +69,8 @@ def list_projects(drafts_root):
             if not head.startswith("{"):
                 encrypted = True
             else:
-                d = json.loads(open(draft_file, "r", encoding="utf-8").read())
+                with open(draft_file, "r", encoding="utf-8") as f:
+                    d = json.load(f)
                 duration_s = round((d.get("duration") or tm_duration or 0) / 1e6, 2)
                 cc = d.get("canvas_config") or {}
                 width = cc.get("width") or 0
@@ -88,7 +92,8 @@ def list_projects(drafts_root):
 
     if os.path.isfile(meta_file):
         try:
-            meta = json.load(open(meta_file, "r", encoding="utf-8"))
+            with open(meta_file, "r", encoding="utf-8") as f:
+                meta = json.load(f)
             for entry in meta.get("all_draft_store", []):
                 folder = entry.get("draft_fold_path") or ""
                 if not os.path.isdir(folder):
@@ -122,13 +127,36 @@ def index_materials(d):
     }
 
 
-def walk_segments(d):
+def walk_segments(d, depth=0, offset_us=0, visited=None, include_hidden=False):
+    if visited is None:
+        visited = set()
+    did = d.get("id")
+    if did and did in visited:
+        return
+    if did:
+        visited = visited | {did}
+    drafts_by_id = {
+        m["id"]: m["draft"]
+        for m in d.get("materials", {}).get("drafts", [])
+        if isinstance(m, dict) and "id" in m and isinstance(m.get("draft"), dict)
+    }
     for t in d.get("tracks", []):
         for s in t.get("segments", []):
-            yield d, t, s
-    for m in d.get("materials", {}).get("drafts", []):
-        if isinstance(m.get("draft"), dict):
-            yield from walk_segments(m["draft"])
+            if not include_hidden and s.get("visible", True) is False:
+                continue
+            tr = s.get("target_timerange") or {}
+            abs_start_us = offset_us + tr.get("start", 0)
+            yield d, t, s, depth, abs_start_us
+            mid = s.get("material_id")
+            if mid in drafts_by_id:
+                sub_src_start = (s.get("source_timerange") or {}).get("start", 0)
+                yield from walk_segments(
+                    drafts_by_id[mid],
+                    depth + 1,
+                    abs_start_us - sub_src_start,
+                    visited,
+                    include_hidden=include_hidden,
+                )
 
 
 def collect_extras(idx, seg, kinds):
@@ -157,6 +185,24 @@ def neutralize_voice_separation(obj):
             neutralize_voice_separation(v)
 
 
+def sanitize_effect_paths(tpl):
+    """Strip non-existent OS-specific cache paths from extracted animations, transitions, grade, and beauty."""
+    def _clean(node):
+        if isinstance(node, dict):
+            p = node.get("path")
+            if isinstance(p, str) and p and not os.path.exists(p):
+                node["path"] = ""
+            for v in node.values():
+                _clean(v)
+        elif isinstance(node, list):
+            for v in node:
+                _clean(v)
+
+    for section in ("anim", "trans", "grade", "beauty"):
+        if section in tpl:
+            _clean(tpl[section])
+
+
 def resolve_media_path(raw_path, project_dir):
     if not raw_path:
         return None
@@ -166,16 +212,259 @@ def resolve_media_path(raw_path, project_dir):
     return None
 
 
-def safe_asset_name(src_path, used_names):
-    base = re.sub(r"[^a-zA-Z0-9._-]+", "_", os.path.basename(src_path)).strip("_") or "asset"
-    name = base
+_FONT_INDEX = None
+
+
+def _norm_font_stem(name):
+    return re.sub(r"[^a-z0-9]+", "", os.path.splitext(os.path.basename(name))[0].lower())
+
+
+def _local_font_index():
+    global _FONT_INDEX
+    if _FONT_INDEX is not None:
+        return _FONT_INDEX
+    exact = {}
+    norm = {}
+    search_dirs = []
+    env_dirs = os.environ.get("CAPCUT_FONT_DIRS", "")
+    if env_dirs:
+        search_dirs.extend(p for p in env_dirs.split(os.pathsep) if p)
+    app_skills = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "skills"))
+    if os.path.isdir(app_skills):
+        for entry in os.scandir(app_skills):
+            fdir = os.path.join(entry.path, "assets", "fonts")
+            if entry.is_dir() and os.path.isdir(fdir):
+                search_dirs.append(fdir)
+    if sys.platform == "win32":
+        win_dir = os.environ.get("WINDIR") or r"C:\Windows"
+        search_dirs.append(os.path.join(win_dir, "Fonts"))
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            search_dirs.append(os.path.join(local_app, "Microsoft", "Windows", "Fonts"))
+    elif sys.platform == "darwin":
+        search_dirs.extend(["/Library/Fonts", "/System/Library/Fonts", os.path.expanduser("~/Library/Fonts")])
+    else:
+        search_dirs.extend(["/usr/share/fonts", os.path.expanduser("~/.local/share/fonts")])
+
+    for root in search_dirs:
+        if not root or not os.path.isdir(root):
+            continue
+        for cur, _, files in os.walk(root):
+            for fname in files:
+                if not fname.lower().endswith((".ttf", ".otf")):
+                    continue
+                full = os.path.join(cur, fname)
+                exact.setdefault(fname.lower(), full)
+                stem = _norm_font_stem(fname)
+                if stem:
+                    norm.setdefault(stem, full)
+    _FONT_INDEX = (exact, norm)
+    return _FONT_INDEX
+
+
+def find_fallback_font(raw_font_path):
+    if not raw_font_path:
+        return None
+    base = os.path.basename(raw_font_path.replace("\\", "/"))
+    if not base:
+        return None
+    exact, norm = _local_font_index()
+    hit = exact.get(base.lower())
+    if hit and os.path.isfile(hit):
+        return hit
+    stem = _norm_font_stem(base)
+    if stem and stem != "font":
+        hit = norm.get(stem)
+        if hit and os.path.isfile(hit):
+            return hit
+    return None
+
+
+def inspect_image_alpha(path):
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return im.mode in ("RGBA", "LA", "PA") or ("transparency" in im.info)
+    except Exception:
+        return None
+
+
+def safe_asset_name(src_path, used_names, forced_ext=None, fallback_stem="asset"):
+    base = os.path.basename(src_path)
     stem, ext = os.path.splitext(base)
+    if forced_ext:
+        ext = forced_ext
+    stem_clean = re.sub(r"[^a-zA-Z0-9._-]+", "_", stem).strip("_") or fallback_stem
+    ext_clean = re.sub(r"[^a-zA-Z0-9.]+", "", ext)
+    name = f"{stem_clean}{ext_clean}"
     n = 2
     while name in used_names:
-        name = f"{stem}_{n}{ext}"
+        name = f"{stem_clean}_{n}{ext_clean}"
         n += 1
     used_names.add(name)
     return name
+
+
+def detect_font_ext(path):
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".ttf", ".otf"):
+        return ext
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4)
+        if head in (b"\x00\x01\x00\x00", b"true", b"typ1"):
+            return ".ttf"
+        if head == b"OTTO":
+            return ".otf"
+    except OSError:
+        pass
+    return None
+
+
+def detect_audio_ext(path):
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".mp3", ".wav", ".aac", ".m4a", ".ogg", ".flac"):
+        return ext
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+        if head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+            return ".mp3"
+        if head.startswith(b"RIFF") and head[8:12] == b"WAVE":
+            return ".wav"
+        if head[4:8] == b"ftyp":
+            return ".m4a"
+        if head.startswith(b"OggS"):
+            return ".ogg"
+        if head.startswith(b"fLaC"):
+            return ".flac"
+    except OSError:
+        pass
+    return ".mp3"
+
+
+def rgb_to_hex(rgb_list, fallback="#FFFFFF"):
+    if isinstance(rgb_list, list) and len(rgb_list) >= 3:
+        return "#" + "".join(f"{max(0, min(255, int(round(c * 255)))):02X}" for c in rgb_list[:3])
+    return fallback
+
+
+def to_px_size(capcut_size):
+    return round(float(capcut_size or 0) * PX_PER_SIZE, 1)
+
+
+def to_px_xy(nx, ny, canvas_w, canvas_h):
+    x_px = round((float(nx or 0.0) + 1.0) * canvas_w / 2.0)
+    y_px = round((1.0 - float(ny or 0.0)) * canvas_h / 2.0)
+    return x_px, y_px
+
+
+def expand_video_track_durs(draft_obj, track, start_offset_us=0, acc=None):
+    """Expand compound clips inside a video track to measure actual cutting rhythm."""
+    if acc is None:
+        acc = []
+    idx = index_materials(draft_obj)
+    for s in sorted(track.get("segments", []), key=lambda g: g.get("target_timerange", {}).get("start", 0)):
+        if s.get("visible", True) is False:
+            continue
+        tr = s.get("target_timerange", {})
+        dur_us = tr.get("duration", 0)
+        seg_start = start_offset_us + tr.get("start", 0)
+        kind, mat = idx.get(s.get("material_id"), ("", {}))
+        if kind == "drafts" and isinstance(mat.get("draft"), dict):
+            sub_d = mat["draft"]
+            sub_video_tracks = [st for st in sub_d.get("tracks", []) if st.get("type") == "video"]
+            if sub_video_tracks:
+                expand_video_track_durs(sub_d, sub_video_tracks[0], seg_start, acc)
+                continue
+        if dur_us > 0:
+            acc.append(round(dur_us / 1e6, 2))
+    return acc
+
+
+def build_reference_sheet(video_path, timeline_clips, refs_dir):
+    if not shutil.which("ffmpeg"):
+        return ""
+    sheet_out = os.path.join(refs_dir, "reference_sheet.jpg")
+
+    if video_path and os.path.isfile(video_path):
+        dur = 0.0
+        try:
+            res = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", video_path],
+                capture_output=True, text=True, timeout=15,
+            )
+            dur = float((res.stdout or "0").strip() or 0)
+        except Exception:
+            dur = 0.0
+        fps_expr = f"fps=16/{max(4.0, dur):.2f}" if dur > 0 else "fps=1/2"
+        try:
+            subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-y", "-i", video_path,
+                    "-vf", f"{fps_expr},scale=480:-2,tile=4x4",
+                    "-frames:v", "1", sheet_out,
+                ],
+                check=True,
+                timeout=60,
+            )
+            if os.path.isfile(sheet_out):
+                return sheet_out
+        except Exception:
+            pass
+
+    # Fallback: sample frames directly from timeline source clips when no rendered MP4 was given.
+    if not timeline_clips:
+        return ""
+    timeline_clips.sort(key=lambda item: item[0])
+    max_frames = 12
+    if len(timeline_clips) > max_frames:
+        step = len(timeline_clips) / max_frames
+        picks = [timeline_clips[int(i * step)] for i in range(max_frames)]
+    else:
+        picks = timeline_clips
+
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return ""
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tiles = []
+        for idx, (at_s, src_file, src_s) in enumerate(picks):
+            frame_jpg = os.path.join(tmp, f"{idx:02d}.jpg")
+            try:
+                subprocess.run(
+                    [
+                        "ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, src_s):.2f}",
+                        "-i", src_file, "-frames:v", "1", "-vf", "scale=360:-2", frame_jpg,
+                    ],
+                    check=True,
+                    timeout=15,
+                )
+                if os.path.isfile(frame_jpg):
+                    im = Image.open(frame_jpg).convert("RGB")
+                    dr = ImageDraw.Draw(im)
+                    try:
+                        font = ImageFont.truetype("arial.ttf", 20)
+                    except Exception:
+                        font = ImageFont.load_default()
+                    dr.rectangle((0, 0, 82, 26), fill="black")
+                    dr.text((4, 2), f"{at_s:.1f}s", fill="yellow", font=font)
+                    tiles.append(im)
+            except Exception:
+                continue
+        if not tiles:
+            return ""
+        cols = 4
+        rows = (len(tiles) + cols - 1) // cols
+        tw = max(t.width for t in tiles)
+        th = max(t.height for t in tiles)
+        sheet = Image.new("RGB", (cols * tw, rows * th), "#111111")
+        for i, im in enumerate(tiles):
+            sheet.paste(im, ((i % cols) * tw, (i // cols) * th))
+        sheet.save(sheet_out, quality=85)
+        return sheet_out if os.path.isfile(sheet_out) else ""
 
 
 def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path="", notes="", fixed_rules=""):
@@ -184,11 +473,12 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
 
     assets_dir = os.path.join(out_dir, "assets")
     el_dir = os.path.join(assets_dir, "el")
+    fonts_dir = os.path.join(assets_dir, "fonts")
+    music_dir = os.path.join(assets_dir, "music")
     sfx_dir = os.path.join(assets_dir, "sfx")
     refs_dir = os.path.join(out_dir, "references")
-    os.makedirs(el_dir, exist_ok=True)
-    os.makedirs(sfx_dir, exist_ok=True)
-    os.makedirs(refs_dir, exist_ok=True)
+    for folder in (el_dir, fonts_dir, music_dir, sfx_dir, refs_dir):
+        os.makedirs(folder, exist_ok=True)
 
     cc = d.get("canvas_config") or {}
     canvas_w = int(cc.get("width") or 1080)
@@ -198,56 +488,97 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
 
     tpl = {"anim": {}, "trans": {}, "sfx": {}, "grade": {}, "beauty": []}
     copied_el = {}
+    el_usage = {}
+    copied_fonts = {}
+    copied_music = {}
+    copied_sfx = {}
     used_el_names = set()
+    used_font_names = set()
+    used_music_names = set()
     used_sfx_names = set()
 
     video_tracks_summary = []
     main_cuts_dur = []
     overlay_durs = []
     text_samples = []
+    text_style_buckets = {}
     fonts_used = {}
     anim_counts = {}
     trans_counts = {}
     kf_props = {}
+    effect_counts = {}
+    sticker_names = {}
+    text_template_count = 0
+    hidden_text_count = 0
+    mask_count = 0
     audio_stats = {"music": [], "sfx": [], "voice": []}
+    timeline_clips = []
+    compound_count = len(d.get("materials", {}).get("drafts", []))
 
-    top_idx = index_materials(d)
     for t in d.get("materials", {}).get("transitions", []):
         name = t.get("name")
         if name:
             tpl["trans"].setdefault(name, copy.deepcopy(t))
 
+    seen_main = False
     for track_idx, t in enumerate(d.get("tracks", [])):
         if t.get("type") == "video":
-            segs = sorted(t.get("segments", []), key=lambda s: s.get("target_timerange", {}).get("start", 0))
+            segs = sorted(
+                (s for s in t.get("segments", []) if s.get("visible", True) is not False),
+                key=lambda s: s.get("target_timerange", {}).get("start", 0),
+            )
             durs = [round(s.get("target_timerange", {}).get("duration", 0) / 1e6, 2) for s in segs]
+            expanded_durs = expand_video_track_durs(d, t)
+            is_main_track = (not seen_main and t.get("flag", 0) == 0) or (not seen_main and track_idx == 0)
             video_tracks_summary.append({
                 "trackIndex": track_idx,
                 "flag": t.get("flag", 0),
                 "segmentCount": len(segs),
+                "effectiveSegmentCount": len(expanded_durs),
                 "totalDurationS": round(sum(durs), 2),
+                "isMain": is_main_track,
             })
-            if track_idx == 0:
-                main_cuts_dur = durs
+            if is_main_track:
+                seen_main = True
+                main_cuts_dur = expanded_durs
             else:
-                overlay_durs.extend(durs)
+                overlay_durs.extend(expanded_durs)
 
-    for cur_d, t, s in walk_segments(d):
+    for cur_d, t, s, depth, _ in walk_segments(d, include_hidden=True):
+        if s.get("visible", True) is False:
+            idx_h = index_materials(cur_d)
+            if idx_h.get(s.get("material_id"), ("", {}))[0] == "texts":
+                hidden_text_count += 1
+
+    for cur_d, t, s, depth, abs_start_us in walk_segments(d):
         idx = index_materials(cur_d)
         kind, mat = idx.get(s.get("material_id"), ("", {}))
+        tr = s.get("target_timerange", {})
+        seg_at_s = round(max(0, abs_start_us) / 1e6, 2)
 
         for kf in s.get("common_keyframes", []):
             prop = kf.get("property_type")
             if prop:
                 kf_props[prop] = kf_props.get(prop, 0) + 1
 
+        seg_in_anims = []
+        seg_out_anims = []
+        seg_loop_anims = []
+        seg_has_mask = False
         for ref in s.get("extra_material_refs", []):
             ek, ex = idx.get(ref, ("", {}))
             if ek == "material_animations":
                 for a in ex.get("animations", []):
                     aname = a.get("name")
-                    if aname:
+                    if aname and (kind == "texts" or a.get("material_type") != "video"):
                         anim_counts[aname] = anim_counts.get(aname, 0) + 1
+                        atype = a.get("type", "in")
+                        if atype == "out":
+                            seg_out_anims.append(aname)
+                        elif atype == "loop":
+                            seg_loop_anims.append(aname)
+                        else:
+                            seg_in_anims.append(aname)
                         if aname not in tpl["anim"]:
                             rec = copy.deepcopy(ex)
                             rec["animations"] = [copy.deepcopy(a)]
@@ -257,6 +588,28 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                 if tname:
                     trans_counts[tname] = trans_counts.get(tname, 0) + 1
                     tpl["trans"].setdefault(tname, copy.deepcopy(ex))
+            elif ek == "common_mask":
+                mask_count += 1
+                seg_has_mask = True
+            elif ek == "effects":
+                etype = ex.get("type")
+                ename = ex.get("name") or etype
+                if ename:
+                    effect_counts[ename] = effect_counts.get(ename, 0) + 1
+                if etype in ("contrast", "saturation", "brightness", "sharpen", "temperature"):
+                    tpl["grade"].setdefault(etype, copy.deepcopy(ex))
+                elif etype and len(tpl["beauty"]) < 15:
+                    if not any(b.get("type") == etype and b.get("name") == ex.get("name") for b in tpl["beauty"]):
+                        tpl["beauty"].append(copy.deepcopy(ex))
+
+        if kind == "stickers":
+            sname = mat.get("name") or mat.get("sticker_id") or "sticker"
+            sticker_names[sname] = sticker_names.get(sname, 0) + 1
+            continue
+
+        if kind == "text_templates":
+            text_template_count += 1
+            continue
 
         if kind == "videos":
             mtype = mat.get("type", "video")
@@ -266,15 +619,49 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                     tpl["photo_mat"] = copy.deepcopy(mat)
                     tpl["photo_extras"] = collect_extras(idx, s, BASIC_EXTRAS)
                 src_file = resolve_media_path(mat.get("path"), project_dir)
-                if src_file and src_file not in copied_el and len(copied_el) < 30:
+                asset_rel = copied_el.get(src_file) if src_file else None
+                if src_file and not asset_rel and len(copied_el) < 40:
                     try:
                         if os.path.getsize(src_file) <= 25 * 1024 * 1024:
                             aname = safe_asset_name(src_file, used_el_names)
                             shutil.copy2(src_file, os.path.join(el_dir, aname))
-                            copied_el[src_file] = f"assets/el/{aname}"
+                            asset_rel = f"assets/el/{aname}"
+                            copied_el[src_file] = asset_rel
                     except OSError:
                         pass
+                if asset_rel:
+                    tf = (s.get("clip") or {}).get("transform") or {}
+                    sc = (s.get("clip") or {}).get("scale") or {}
+                    x_px, y_px = to_px_xy(tf.get("x", 0.0), tf.get("y", 0.0), canvas_w, canvas_h)
+                    mw = int(mat.get("width") or 0)
+                    mh = int(mat.get("height") or 0)
+                    fit = min(canvas_w / mw, canvas_h / mh) if mw and mh else 1.0
+                    disp_w = round(mw * fit * float(sc.get("x", 1.0))) if mw else None
+                    dur_s_item = round(tr.get("duration", 0) / 1e6, 2)
+                    has_alpha = inspect_image_alpha(os.path.join(out_dir, asset_rel))
+                    rec = el_usage.setdefault(asset_rel, {
+                        "path": asset_rel,
+                        "count": 0,
+                        "totalDurS": 0.0,
+                        "xPx": x_px,
+                        "yPx": y_px,
+                        "widthPx": disp_w,
+                        "hasAlpha": has_alpha,
+                        "hasMask": seg_has_mask,
+                    })
+                    rec["count"] += 1
+                    rec["totalDurS"] = round(rec["totalDurS"] + dur_s_item, 2)
+                    if seg_has_mask:
+                        rec["hasMask"] = True
             else:
+                src_file = resolve_media_path(mat.get("path"), project_dir)
+                if src_file:
+                    sr = s.get("source_timerange") or {}
+                    timeline_clips.append((
+                        seg_at_s,
+                        src_file,
+                        round(sr.get("start", 0) / 1e6, 2),
+                    ))
                 if "video_seg" not in tpl:
                     seg_copy = copy.deepcopy(s)
                     seg_copy.pop("common_keyframes", None)
@@ -283,12 +670,6 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                     tpl["video_seg"] = seg_copy
                     tpl["video_mat"] = mat_copy
                     tpl["video_extras"] = collect_extras(idx, s, BASIC_EXTRAS)
-                    for _, eff in collect_extras(idx, s, ("effects",)):
-                        etype = eff.get("type")
-                        if etype in ("contrast", "saturation"):
-                            tpl["grade"][etype] = eff
-                        elif etype:
-                            tpl["beauty"].append(eff)
 
         elif kind == "texts":
             if "text_seg" not in tpl:
@@ -309,39 +690,135 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
             font_path = (st0.get("font") or {}).get("path") or mat.get("font_path") or ""
             font_size = st0.get("size") or mat.get("font_size") or 0
             fill_rgb = (((st0.get("fill") or {}).get("content") or {}).get("solid") or {}).get("color") or []
-            hex_color = (
-                "#" + "".join(f"{max(0, min(255, int(round(c * 255)))):02X}" for c in fill_rgb[:3])
-                if len(fill_rgb) >= 3
-                else (mat.get("text_color") or "#FFFFFF")
-            )
+            hex_color = rgb_to_hex(fill_rgb, mat.get("text_color") or "#FFFFFF")
+
+            resolved_font = (resolve_media_path(font_path, project_dir) or find_fallback_font(font_path)) if font_path else None
+            copied_font_rel = None
+            if resolved_font:
+                if resolved_font in copied_fonts:
+                    copied_font_rel = copied_fonts[resolved_font]
+                else:
+                    fext = detect_font_ext(resolved_font)
+                    if fext:
+                        try:
+                            fname = safe_asset_name(resolved_font, used_font_names, forced_ext=fext)
+                            shutil.copy2(resolved_font, os.path.join(fonts_dir, fname))
+                            copied_font_rel = f"assets/fonts/{fname}"
+                            copied_fonts[resolved_font] = copied_font_rel
+                        except OSError:
+                            pass
+
             if font_path:
                 f_info = fonts_used.setdefault(font_path, {
                     "path": font_path,
-                    "name": os.path.basename(font_path),
-                    "exists": os.path.isfile(font_path),
+                    "name": os.path.basename(font_path.replace("\\", "/")),
+                    "exists": bool(resolved_font),
+                    "copiedPath": copied_font_rel,
                     "count": 0,
                     "sizes": [],
                 })
                 f_info["count"] += 1
                 if font_size:
                     f_info["sizes"].append(round(float(font_size), 2))
-            if txt and len(text_samples) < 80:
-                tr = s.get("target_timerange", {})
+
+            if txt:
                 tf = (s.get("clip") or {}).get("transform") or {}
                 sc = (s.get("clip") or {}).get("scale") or {}
-                text_samples.append({
+                scale_x = round(float(sc.get("x", 1.0)), 2)
+                size_px = to_px_size(font_size) if font_size else None
+                eff_size_px = round(size_px * scale_x, 1) if size_px else None
+                x_px, y_px = to_px_xy(tf.get("x", 0.0), tf.get("y", 0.0), canvas_w, canvas_h)
+                has_bg = bool((mat.get("background_style", 0) > 0 or mat.get("background_color")) and mat.get("background_alpha", 0) > 0)
+                bg_color = mat.get("background_color") or ""
+                bg_alpha = round(float(mat.get("background_alpha", 0.0)), 2) if has_bg else 0.0
+                align_val = {0: "left", 1: "center", 2: "right"}.get(mat.get("alignment", 1), "center")
+                strokes = st0.get("strokes") or []
+                stroke_info = None
+                if strokes:
+                    scol = (((strokes[0].get("content") or {}).get("solid") or {}).get("color")) or []
+                    stroke_info = {"color": rgb_to_hex(scol, "#000000"), "width": round(float(strokes[0].get("width", 0.07)), 3)}
+
+                run_summaries = []
+                if len(styles) > 1:
+                    for st in styles[:8]:
+                        rng = st.get("range") or [0, 0]
+                        part = txt[rng[0]:rng[1]]
+                        if not part:
+                            continue
+                        s_rgb = (((st.get("fill") or {}).get("content") or {}).get("solid") or {}).get("color") or []
+                        s_font = (st.get("font") or {}).get("path") or font_path
+                        run_summaries.append({
+                            "text": part[:40],
+                            "color": rgb_to_hex(s_rgb, hex_color),
+                            "sizePx": to_px_size(st.get("size") or font_size) if (st.get("size") or font_size) else None,
+                            "font": os.path.basename(s_font) if s_font else "",
+                        })
+
+                sample = {
                     "text": txt[:120],
-                    "atS": round(tr.get("start", 0) / 1e6, 2),
+                    "atS": seg_at_s,
                     "durS": round(tr.get("duration", 0) / 1e6, 2),
                     "font": os.path.basename(font_path) if font_path else "",
+                    "copiedFont": copied_font_rel,
                     "size": round(float(font_size), 2) if font_size else None,
+                    "sizePx": size_px,
+                    "effectiveSizePx": eff_size_px,
                     "color": hex_color,
                     "x": round(float(tf.get("x", 0.0)), 3),
                     "y": round(float(tf.get("y", 0.0)), 3),
-                    "scale": round(float(sc.get("x", 1.0)), 2),
-                    "hasBg": bool(mat.get("background_alpha", 0) > 0 or mat.get("has_background")),
-                    "letterSpacing": mat.get("letter_spacing", 0),
+                    "xPx": x_px,
+                    "yPx": y_px,
+                    "scale": scale_x,
+                    "align": align_val,
+                    "hasBg": has_bg,
+                    "bgColor": bg_color,
+                    "bgAlpha": bg_alpha,
+                    "shadowAlpha": round(float(mat.get("shadow_alpha", 0.0)), 2) if mat.get("has_shadow") else 0.0,
+                    "letterSpacing": round(float(mat.get("letter_spacing", 0.0)), 3),
+                    "stroke": stroke_info,
+                    "in": seg_in_anims[0] if seg_in_anims else None,
+                    "out": seg_out_anims[0] if seg_out_anims else None,
+                    "loop": seg_loop_anims[0] if seg_loop_anims else None,
+                }
+                if run_summaries:
+                    sample["runs"] = run_summaries
+                if len(text_samples) < 120:
+                    text_samples.append(sample)
+
+                bkey = (
+                    os.path.basename(font_path) if font_path else "(mặc định CapCut)",
+                    copied_font_rel or "",
+                    round(eff_size_px or 0, -1),
+                    hex_color,
+                    has_bg,
+                    align_val,
+                )
+                bucket = text_style_buckets.setdefault(bkey, {
+                    "font": bkey[0],
+                    "copiedFont": copied_font_rel,
+                    "approxSizePx": eff_size_px,
+                    "color": hex_color,
+                    "hasBg": has_bg,
+                    "bgColor": bg_color,
+                    "bgAlpha": bg_alpha,
+                    "align": align_val,
+                    "count": 0,
+                    "yPxList": [],
+                    "inAnims": {},
+                    "outAnims": {},
+                    "loopAnims": {},
+                    "examples": [],
                 })
+                bucket["count"] += 1
+                bucket["yPxList"].append(y_px)
+                for a in seg_in_anims:
+                    bucket["inAnims"][a] = bucket["inAnims"].get(a, 0) + 1
+                for a in seg_out_anims:
+                    bucket["outAnims"][a] = bucket["outAnims"].get(a, 0) + 1
+                for a in seg_loop_anims:
+                    bucket["loopAnims"][a] = bucket["loopAnims"].get(a, 0) + 1
+                if len(bucket["examples"]) < 4:
+                    bucket["examples"].append(txt[:50])
 
         elif kind == "audios":
             mname = (mat.get("name") or os.path.basename(mat.get("path") or "")).split("##")[0]
@@ -353,11 +830,29 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                 audio_stats["voice"].append(vol)
                 tpl.setdefault("voice_seg", copy.deepcopy(s))
             elif mtype in ("music", "extract_music"):
-                audio_stats["music"].append({"name": mname, "volume": vol})
+                copied_m_rel = copied_music.get(resolved_audio) if resolved_audio else None
+                if resolved_audio and not copied_m_rel:
+                    try:
+                        if os.path.getsize(resolved_audio) <= 50 * 1024 * 1024:
+                            mext = detect_audio_ext(resolved_audio)
+                            mfile = safe_asset_name(resolved_audio, used_music_names, forced_ext=mext, fallback_stem="bgm")
+                            shutil.copy2(resolved_audio, os.path.join(music_dir, mfile))
+                            copied_m_rel = f"assets/music/{mfile}"
+                            copied_music[resolved_audio] = copied_m_rel
+                    except OSError:
+                        pass
+                audio_stats["music"].append({
+                    "name": mname,
+                    "volume": vol,
+                    "atS": seg_at_s,
+                    "durS": round(tr.get("duration", 0) / 1e6, 2),
+                    "copiedPath": copied_m_rel,
+                })
                 if "music" not in tpl:
                     tpl["music"] = {
                         "seg": copy.deepcopy(s),
                         "mat": copy.deepcopy(mat),
+                        "assetPath": copied_m_rel,
                         "extras": collect_extras(
                             idx,
                             s,
@@ -365,19 +860,30 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                         ),
                     }
             else:
-                audio_stats["sfx"].append({"name": mname, "volume": vol})
+                copied_s_rel = copied_sfx.get(resolved_audio) if resolved_audio else None
                 stored_path = raw_audio_path
-                if "##_draftpath_placeholder_" in raw_audio_path and resolved_audio:
-                    sname = safe_asset_name(resolved_audio, used_sfx_names)
-                    shutil.copy2(resolved_audio, os.path.join(sfx_dir, sname))
-                    stored_path = f"ASSET:sfx/{sname}"
+                if resolved_audio and not copied_s_rel and len(copied_sfx) < 60:
+                    try:
+                        if os.path.getsize(resolved_audio) <= 15 * 1024 * 1024:
+                            sext = detect_audio_ext(resolved_audio)
+                            sname = safe_asset_name(resolved_audio, used_sfx_names, forced_ext=sext, fallback_stem="sfx")
+                            shutil.copy2(resolved_audio, os.path.join(sfx_dir, sname))
+                            copied_s_rel = f"assets/sfx/{sname}"
+                            copied_sfx[resolved_audio] = copied_s_rel
+                    except OSError:
+                        pass
+                if copied_s_rel:
+                    stored_path = f"ASSET:{copied_s_rel[7:]}"  # strip leading assets/
+                audio_stats["sfx"].append({"name": mname, "volume": vol, "copiedPath": copied_s_rel})
                 if mname:
                     tpl["sfx"].setdefault(
                         mname,
                         {
                             "path": stored_path,
+                            "assetPath": copied_s_rel,
                             "dur": round((s.get("source_timerange") or s.get("target_timerange") or {}).get("duration", 0) / 1e6, 3),
                             "kind": mtype,
+                            "volume": vol,
                         },
                     )
                 tpl.setdefault(
@@ -394,6 +900,7 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                 )
 
     neutralize_voice_separation(tpl)
+    sanitize_effect_paths(tpl)
     with open(os.path.join(assets_dir, "tpl.json"), "w", encoding="utf-8") as f:
         json.dump(tpl, f, ensure_ascii=False, indent=2)
 
@@ -401,37 +908,43 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
         sizes = info.pop("sizes", [])
         info["sizeMin"] = min(sizes) if sizes else None
         info["sizeMax"] = max(sizes) if sizes else None
+        info["sizeMinPx"] = to_px_size(info["sizeMin"]) if info["sizeMin"] else None
+        info["sizeMaxPx"] = to_px_size(info["sizeMax"]) if info["sizeMax"] else None
 
-    sheet_path = ""
-    if video_path and os.path.isfile(video_path) and shutil.which("ffmpeg"):
-        sheet_out = os.path.join(refs_dir, "reference_sheet.jpg")
-        try:
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-v",
-                    "error",
-                    "-y",
-                    "-i",
-                    video_path,
-                    "-vf",
-                    "fps=1/3,scale=320:-2,tile=4x3",
-                    "-frames:v",
-                    "1",
-                    sheet_out,
-                ],
-                check=True,
-                timeout=60,
-            )
-            if os.path.isfile(sheet_out):
-                sheet_path = sheet_out
-        except Exception:
-            pass
+    text_style_groups = []
+    for b in sorted(text_style_buckets.values(), key=lambda item: -item["count"]):
+        y_avg = round(statistics.mean(b.pop("yPxList")))
+        size_est = b["approxSizePx"] or 0
+        if b["count"] >= 4 and y_avg >= canvas_h * 0.58 and size_est <= 115:
+            role_guess = "subtitle (phụ đề)"
+        elif size_est >= 90 or b["inAnims"] or b["loopAnims"]:
+            role_guess = "title / keyword (tiêu đề / từ khoá nhấn)"
+        else:
+            role_guess = "supporting (chữ phụ / nhãn)"
+        b["yPxAvg"] = y_avg
+        b["roleGuess"] = role_guess
+        b["inAnims"] = sorted(b["inAnims"].items(), key=lambda kv: -kv[1])
+        b["outAnims"] = sorted(b["outAnims"].items(), key=lambda kv: -kv[1])
+        b["loopAnims"] = sorted(b["loopAnims"].items(), key=lambda kv: -kv[1])
+        text_style_groups.append(b)
+
+    elements_info = []
+    for rec in sorted(el_usage.values(), key=lambda item: (-item["totalDurS"], -item["count"])):
+        is_logo = duration_s > 0 and rec["totalDurS"] >= duration_s * 0.5 and rec["yPx"] <= canvas_h * 0.35
+        rec["roleGuess"] = "logo / watermark (gần suốt video)" if is_logo else "overlay / sticker"
+        elements_info.append(rec)
+
+    sheet_path = build_reference_sheet(video_path, timeline_clips, refs_dir)
+
+    text_samples.sort(key=lambda item: item["atS"])
 
     analysis = {
         "projectName": os.path.basename(project_dir),
         "projectDir": project_dir,
         "canvas": {"width": canvas_w, "height": canvas_h, "fps": fps, "durationSeconds": duration_s},
+        "hasCompoundClips": compound_count > 0,
+        "compoundClipCount": compound_count,
+        "hiddenTextCount": hidden_text_count,
         "videoTracks": video_tracks_summary,
         "cutting": {
             "mainSegments": len(main_cuts_dur),
@@ -442,14 +955,24 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
             "avgOverlayS": round(statistics.mean(overlay_durs), 2) if overlay_durs else 0,
         },
         "fonts": list(fonts_used.values()),
+        "copiedFonts": sorted(set(copied_fonts.values())),
+        "textStyleGroups": text_style_groups,
         "animations": sorted(anim_counts.items(), key=lambda kv: -kv[1]),
         "transitions": sorted(trans_counts.items(), key=lambda kv: -kv[1]),
         "keyframes": kf_props,
-        "grade": {k: v.get("value") for k, v in tpl.get("grade", {}).items() if isinstance(v, dict)},
+        "effects": sorted(effect_counts.items(), key=lambda kv: -kv[1]),
+        "stickers": sorted(sticker_names.items(), key=lambda kv: -kv[1]),
+        "textTemplateCount": text_template_count,
+        "maskCount": mask_count,
+        "grade": {k: round(float(v.get("value")), 3) for k, v in tpl.get("grade", {}).items() if isinstance(v, dict) and v.get("value") is not None},
         "beautyCount": len(tpl.get("beauty", [])),
         "copiedElements": list(copied_el.values()),
-        "sfxNames": sorted(tpl["sfx"].keys()),
+        "elementsInfo": elements_info,
+        "copiedMusic": sorted(set(copied_music.values())),
         "music": audio_stats["music"][:5],
+        "copiedSfx": sorted(set(copied_sfx.values())),
+        "sfxNames": sorted(tpl["sfx"].keys()),
+        "sfxDetails": tpl["sfx"],
         "sfxCount": len(audio_stats["sfx"]),
         "textSamples": text_samples[:30],
         "referenceSheet": sheet_path,
@@ -469,7 +992,7 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
             "adminLabel": display_label,
             "clientLabel": display_label,
             "hint": style_hint,
-            "capcutMode": "native",
+            "capcutMode": "plan",
             "allowWebImages": False,
             "promptNote": "",
             "learnedFrom": analysis["projectName"],
@@ -478,37 +1001,80 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
             json.dump(meta, f, ensure_ascii=False, indent=2)
 
     font_lines = "\n".join(
-        f"- `{fn['name']}` ({fn['count']} lần, size {fn['sizeMin']}–{fn['sizeMax']}, path `{fn['path']}`)"
+        f"- `{fn['name']}` ({fn['count']} lần, size {fn['sizeMinPx']}–{fn['sizeMaxPx']} px [CapCut {fn['sizeMin']}–{fn['sizeMax']}])"
+        + (f" → đã copy tại `{fn['copiedPath']}`" if fn.get("copiedPath") else f" (path gốc: `{fn['path']}`, chưa copy được .ttf/.otf)")
         for fn in analysis["fonts"]
     ) or "- Chưa phát hiện layer text trong project mẫu."
+
+    style_group_lines = "\n".join(
+        f"- **{g['roleGuess']}** ({g['count']} lần): font `{g['font']}`"
+        + (f" (`{g['copiedFont']}`)" if g.get("copiedFont") else "")
+        + f", cỡ hiệu dụng ~`{g['approxSizePx']} px`, màu `{g['color']}`, căn `{g['align']}`, y trung bình `{g['yPxAvg']} px`"
+        + (f", nền `{g['bgColor'] or '#000000'}` alpha {g['bgAlpha']}" if g["hasBg"] else ", không nền")
+        + (f", anim vào: {', '.join(a for a, _ in g['inAnims'][:3])}" if g["inAnims"] else "")
+        + (f" — VD: {' | '.join(g['examples'][:2])}" if g["examples"] else "")
+        for g in analysis["textStyleGroups"][:8]
+    ) or "- (chưa có nhóm chữ)"
+
     anim_lines = ", ".join(f"{name} ({cnt})" for name, cnt in analysis["animations"]) or "(không có)"
     trans_lines = ", ".join(f"{name} ({cnt})" for name, cnt in analysis["transitions"]) or "(không có)"
-    sfx_lines = ", ".join(analysis["sfxNames"][:25]) or "(không có)"
+    sfx_lines = ", ".join(
+        f"{name}" + (f" [`{info['assetPath']}`]" if info.get("assetPath") else "")
+        for name, info in list(analysis["sfxDetails"].items())[:25]
+    ) or "(không có)"
+    el_lines = "\n".join(
+        f"- `{e['path']}` ({e['roleGuess']}, {e['count']} lần, tổng {e['totalDurS']}s, x={e['xPx']}px, y={e['yPx']}px, rộng={e['widthPx']}px"
+        + (", có alpha" if e.get("hasAlpha") is True else (", KHÔNG alpha (nền đặc)" if e.get("hasAlpha") is False else ""))
+        + (", dùng mask" if e.get("hasMask") else "")
+        + ")"
+        for e in analysis["elementsInfo"][:20]
+    ) or "- (không có ảnh overlay copy được)"
+    music_lines = "\n".join(
+        f"- `{m['name']}` (vol={m['volume']}, từ {m['atS']}s dài {m['durS']}s)"
+        + (f" → đã copy tại `{m['copiedPath']}`" if m.get("copiedPath") else "")
+        for m in analysis["music"]
+    ) or "- (không có nhạc nền)"
+
     sample_lines = "\n".join(
-        f"- `{s['atS']}s` ({s['durS']}s) [{s['font']} size {s['size']} {s['color']} y={s['y']}]: {s['text']}"
+        f"- `{s['atS']}s` ({s['durS']}s) [{s['font']} ~{s['effectiveSizePx']}px {s['color']} x={s['xPx']}px y={s['yPx']}px"
+        + (f" in={s['in']}" if s.get("in") else "")
+        + f"]: {s['text']}"
         for s in analysis["textSamples"][:15]
     ) or "- (không có mẫu chữ)"
 
     style_md = f"""# {display_label} (học từ project `{analysis['projectName']}`)
 
+> **Lưu ý đơn vị cho `plan.json`:** Mọi `size`, `x`, `y` ghi theo `px` bên dưới đã được quy đổi từ đơn vị CapCut (`sizePx = capcutSize * {PX_PER_SIZE}`, gốc toạ độ `(0, 0)` ở góc trên-trái khung `{canvas_w}x{canvas_h}`). Khi viết `plan.json`, dùng trực tiếp giá trị `px` và kèm `"template": "<thư_mục_skill>/assets/tpl.json"` để dùng được animation/transition/grade/beauty của project mẫu.
+
 ## Thông số kỹ thuật đo được từ project mẫu
-- **Khung hình:** {canvas_w}x{canvas_h}, {fps:g} fps, thời lượng gốc {duration_s}s
+- **Khung hình:** {canvas_w}x{canvas_h}, {fps:g} fps, thời lượng gốc {duration_s}s{f' (có {compound_count} compound clip)' if compound_count else ''}
 - **Nhịp cắt A-roll:** {analysis['cutting']['mainSegments']} đoạn, trung bình {analysis['cutting']['avgShotS']}s/đoạn (ngắn nhất {analysis['cutting']['minShotS']}s, dài nhất {analysis['cutting']['maxShotS']}s)
 - **B-roll / Overlay:** {analysis['cutting']['overlaySegments']} đoạn, trung bình {analysis['cutting']['avgOverlayS']}s/đoạn
 - **Color grade:** {json.dumps(analysis['grade'], ensure_ascii=False)}
 - **Beauty filter:** {analysis['beautyCount']} bộ lọc
+- **Keyframes:** {json.dumps(analysis['keyframes'], ensure_ascii=False)}
 - **Animations:** {anim_lines}
 - **Transitions:** {trans_lines}
-- **SFX có sẵn ({len(analysis['sfxNames'])}):** {sfx_lines}
+- **CapCut Stickers / Text templates / Masks:** {len(analysis['stickers'])} loại sticker, {analysis['textTemplateCount']} text template, {analysis['maskCount']} mask
 
 ## Quy chuẩn nhận diện (Fixed)
-{fixed_rules.strip() or '- Giữ đúng hệ font, vị trí chữ, tỷ lệ khung hình và các asset trong `assets/el/` đã trích xuất từ project mẫu.'}
+{fixed_rules.strip() or '- Giữ đúng hệ font đã copy trong `assets/fonts/`, vị trí chữ (theo px), tỷ lệ khung hình, màu nhấn và logo/overlay trong `assets/el/`.'}
 
 ## Ghi chú phong cách (Free / Tuỳ biến theo nội dung)
 {notes.strip() or '- Điều chỉnh nhịp cắt, B-roll và từ khoá nhấn mạnh theo đúng nội dung A-roll thực tế của từng order.'}
 
 ## Font chữ sử dụng
 {font_lines}
+
+## Nhóm style chữ đo được (theo px cho `plan.json`)
+{style_group_lines}
+
+## Đồ hoạ / Logo / Overlay (`assets/el/`)
+{el_lines}
+
+## Nhạc nền (`assets/music/`) & SFX (`assets/sfx/`)
+{music_lines}
+- **SFX ({len(analysis['sfxNames'])}):** {sfx_lines}
 
 ## Một số mẫu chữ tham chiếu
 {sample_lines}
@@ -523,22 +1089,28 @@ description: {style_hint}
 
 # {skill_id}
 
-Skill được trích xuất từ project CapCut mẫu `{analysis['projectName']}`. Xuất video demo xem trước và dựng project CapCut nhiều layer có thể chỉnh sửa từng phần.
+Skill được trích xuất từ project CapCut mẫu `{analysis['projectName']}` (`capcutMode: plan`). Xuất video demo xem trước và dựng project CapCut nhiều layer có thể chỉnh sửa từng phần qua `capcut.mjs` + `plan.json`.
 
-Trước khi dựng timeline, đọc kỹ `references/style.md` và `references/draft_analysis.json` để bám đúng nhịp cắt, font chữ, vị trí layer, hiệu ứng và âm thanh của style này.
+Trước khi dựng timeline, đọc kỹ `references/style.md` và `references/draft_analysis.json` để bám đúng nhịp cắt, font chữ, kích thước `px`, toạ độ `px`, màu sắc, hiệu ứng và âm thanh của style này.
 
 ## Tài nguyên đã có sẵn trong skill
-- `assets/tpl.json`: Template CapCut gốc đã trích xuất sẵn segment mẫu, animations, transitions, grade, beauty và SFX.
-- `assets/el/`: Các file đồ hoạ/ảnh overlay trích từ project mẫu ({len(analysis['copiedElements'])} file).
-- `assets/sfx/`: Các file SFX nội bộ trích từ project mẫu.
+- `assets/tpl.json`: Template CapCut trích xuất từ project mẫu (chứa `anim`, `trans`, `grade`, `beauty`, `sfx`). Luôn khai báo `"template": "<đường_dẫn_tuyệt_đối_tới_skill>/assets/tpl.json"` ở đầu `plan.json`.
+- `assets/fonts/`: Font `.ttf`/`.otf` đã trích xuất ({len(analysis['copiedFonts'])} file). Truyền đường dẫn tuyệt đối tới file font này vào `plan.json` (tuyệt đối không để thiếu font).
+- `assets/el/`: Các file đồ hoạ/logo/overlay trích từ project mẫu ({len(analysis['copiedElements'])} file).
+- `assets/music/`: Nhạc nền đã trích xuất ({len(analysis['copiedMusic'])} file).
+- `assets/sfx/`: Các file SFX nội bộ trích từ project mẫu ({len(analysis['copiedSfx'])} file).
 
 ## Quy trình thực hiện
 0. **Đường chạy nhanh khi đã tiền xử lý:** Kiểm tra `work/prep_summary.md` trước tiên. Nếu file này tồn tại, hệ thống đã seed CapCut, tách `audio.wav`, chạy Whisper (kèm onset -35 dB) và quét B-roll sẵn — **bỏ qua bước 1** bên dưới, chỉ cần đọc `prep_summary.md` và xem các ảnh `sheet_*.jpg` / `broll/strip_*.jpg` để dựng ngay. Không tự tạo `.venv` mới và không đọc mã nguồn backend.
 1. **Phân tích nguồn A-roll & B-roll (chỉ khi chưa có `prep_summary.md`):** Tách âm thanh và chép lời (Whisper / ffmpeg) từ A-roll trong order, kiểm tra nội dung các file B-roll.
-2. **Dựng cấu trúc theo `references/style.md`:** Cắt bỏ khoảng lặng thừa theo đúng nhịp cắt ({analysis['cutting']['avgShotS']}s/đoạn), đặt phụ đề/tiêu đề đúng font, màu sắc & toạ độ trong `references/draft_analysis.json`, chèn B-roll, đồ hoạ và SFX của chính skill này (`assets/el/`, `assets/sfx/`). Chỉ dùng kho dự phòng chung trong `prep_summary.md` nếu thiếu SFX/icon.
+2. **Viết `capcut/plan.json` theo `references/style.md`:**
+   - Chạy `node <capcut.mjs> help "<đường_dẫn_tới_skill>/assets/tpl.json"` nếu cần xem danh sách đầy đủ `in`/`out`/`loop` animation và `transition` khả dụng.
+   - Cắt bỏ khoảng lặng thừa theo đúng nhịp cắt ({analysis['cutting']['avgShotS']}s/đoạn).
+   - Đặt phụ đề/tiêu đề đúng font trong `assets/fonts/`, `size` và `x`/`y` **tính bằng px** theo `references/style.md` (không dùng nhầm đơn vị gốc của CapCut).
+   - Dùng `assets/el/`, `assets/music/`, `assets/sfx/` của chính skill này bằng đường dẫn tuyệt đối; chỉ dùng kho dự phòng chung trong `prep_summary.md` nếu skill thiếu SFX/sticker.
 3. **Xuất project CapCut & Video demo:**
-   - Sử dụng công cụ `capcut.mjs` được chỉ định để ghi toàn bộ track rời vào `capcut/` của order qua `plan.json` (và tham khảo `assets/tpl.json` nếu cần).
-   - Đảm bảo không tự ghi thẳng vào thư mục CapCut của máy, và giữ mọi asset tham chiếu trong thư mục `work/` hoặc `assets/` của skill.
+   - Chạy `node <capcut.mjs> build "<order_dir>/capcut/plan.json"` và sửa hết lỗi (nếu có) đến khi dựng xong `capcut/project/`.
+   - Không tự ghi thẳng vào thư mục CapCut của máy, và giữ mọi asset tham chiếu trong thư mục `work/` hoặc `assets/` của skill.
    - Render video demo nhẹ (tối đa 1280px, H.264) bằng lệnh `render_plan_demo.py` được liệt kê trong `prep_summary.md` vào thư mục `output/` của order.
 """
     with open(os.path.join(out_dir, "SKILL.md"), "w", encoding="utf-8") as f:

@@ -6,7 +6,6 @@ Writes thumbnail.jpg (1080x1920) in the work folder and sets it as the project's
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 

@@ -1,14 +1,22 @@
 """Shared style-independent pre-processing orchestrator run before the AI agent starts.
 Works for every skill (editnamkhanh, newly learned skills, and auto style) without imposing style identity.
 """
+import hashlib
 import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
+VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
+MAX_SHORT_SIDE = 1080
+MAX_LONG_SIDE = 1920
+MAX_FPS = 31.0
+HEAVY_BITRATE_BPS = 20_000_000
+_NVENC_AVAILABLE = None
 
 
 def progress(pct, label):
@@ -37,17 +45,204 @@ def probe_valid_media(path):
 
 
 def expand_sources(paths):
-    video_ext = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mp3", ".wav", ".aac", ".m4a")
+    media_ext = (*VIDEO_EXT, ".mp3", ".wav", ".aac", ".m4a")
     out = []
     for p in paths:
         if os.path.isdir(p):
             for entry in sorted(os.listdir(p)):
                 full = os.path.join(p, entry)
-                if os.path.isfile(full) and entry.lower().endswith(video_ext):
+                if os.path.isfile(full) and entry.lower().endswith(media_ext):
                     out.append(full)
         elif os.path.isfile(p):
             out.append(p)
     return out
+
+
+def _parse_fps(rate_str):
+    if not rate_str or "/" not in str(rate_str):
+        try:
+            return float(rate_str or 0)
+        except ValueError:
+            return 0.0
+    num, den = str(rate_str).split("/", 1)
+    try:
+        d = float(den)
+        return float(num) / d if d > 0 else 0.0
+    except ValueError:
+        return 0.0
+
+
+def probe_video_spec(path):
+    """Return displayed video dimensions, fps, pixel format, bitrate, and audio presence."""
+    if not os.path.isfile(path) or not path.lower().endswith(VIDEO_EXT):
+        return None
+    res = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=bit_rate:stream=codec_type,codec_name,pix_fmt,width,height,bit_rate,r_frame_rate,avg_frame_rate:stream_side_data=rotation:stream_tags=rotate",
+            "-of", "json", path,
+        ],
+        capture_output=True, text=True,
+    )
+    if res.returncode != 0:
+        return None
+    try:
+        info = json.loads(res.stdout or "{}")
+    except json.JSONDecodeError:
+        return None
+    streams = info.get("streams") or []
+    v = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if not v:
+        return None
+    w = int(v.get("width") or 0)
+    h = int(v.get("height") or 0)
+    rot = v.get("tags", {}).get("rotate")
+    if rot is None:
+        rot = next((sd.get("rotation") for sd in (v.get("side_data_list") or []) if "rotation" in sd), 0)
+    try:
+        if abs(int(float(rot or 0))) % 180 == 90:
+            w, h = h, w
+    except ValueError:
+        pass
+    bit_rate = int(v.get("bit_rate") or (info.get("format") or {}).get("bit_rate") or 0)
+    fps = _parse_fps(v.get("avg_frame_rate")) or _parse_fps(v.get("r_frame_rate"))
+    return {
+        "pix_fmt": str(v.get("pix_fmt") or "").lower(),
+        "width": w,
+        "height": h,
+        "fps": fps,
+        "bit_rate": bit_rate,
+        "has_audio": any(s.get("codec_type") == "audio" for s in streams),
+    }
+
+
+def needs_edit_proxy(spec):
+    """True when footage exceeds 1080p/30fps/20Mbps or uses 10-bit/4:2:2/4:4:4 formats."""
+    if not spec or spec["width"] <= 0 or spec["height"] <= 0:
+        return False
+    pix = spec["pix_fmt"]
+    if any(tok in pix for tok in ("422", "444", "10", "12", "16")):
+        return True
+    if min(spec["width"], spec["height"]) > MAX_SHORT_SIDE or max(spec["width"], spec["height"]) > MAX_LONG_SIDE:
+        return True
+    if spec.get("fps", 0) > MAX_FPS:
+        return True
+    return spec["bit_rate"] > HEAVY_BITRATE_BPS
+
+
+def has_nvenc():
+    """Probe NVIDIA NVENC H.264 encoder availability once per process."""
+    global _NVENC_AVAILABLE
+    if _NVENC_AVAILABLE is None:
+        res = subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=128x128:d=0.1", "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-f", "null", "-"],
+            capture_output=True,
+        )
+        _NVENC_AVAILABLE = res.returncode == 0
+    return _NVENC_AVAILABLE
+
+
+def transcode_to_edit_mp4(src_path, out_path, use_nvenc):
+    """Transcode heavy footage to 1080p 30fps 8-bit 4:2:0 H.264/AAC with 1s GOP (no upscaling)."""
+    if os.path.isfile(out_path) and probe_valid_media(out_path):
+        return out_path
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    tmp_path = out_path + ".tmp.mp4"
+    encoders = (
+        [["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"]] if use_nvenc else []
+    ) + [["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]]
+    vf = (
+        f"fps=30,"
+        f"scale='if(gte(ih,iw),min({MAX_SHORT_SIDE},iw),min({MAX_LONG_SIDE},iw))':"
+        f"'if(gte(ih,iw),min({MAX_LONG_SIDE},ih),min({MAX_SHORT_SIDE},ih))':"
+        f"force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1"
+    )
+
+    for vcodec in encoders:
+        cmd = [
+            "ffmpeg", "-v", "error", "-y", "-i", src_path,
+            "-vf", vf,
+            "-pix_fmt", "yuv420p", *vcodec, "-g", "30", "-keyint_min", "30",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+            tmp_path,
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode == 0 and probe_valid_media(tmp_path):
+            os.replace(tmp_path, out_path)
+            return out_path
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    return src_path
+
+
+def _is_uploaded_input(path, order_dir):
+    if not order_dir:
+        return False
+    input_dir = os.path.abspath(os.path.join(order_dir, "input"))
+    abs_p = os.path.abspath(path)
+    try:
+        return os.path.commonpath([input_dir, abs_p]) == input_dir and abs_p != input_dir
+    except ValueError:
+        return False
+
+
+def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None):
+    """Transcode heavy clips to 1080p 30fps in work/edit_media and remove heavy uploaded originals in input/."""
+    broll_items = []
+    for p in b_roll:
+        if os.path.isdir(p):
+            dir_videos = [
+                os.path.join(d, fn)
+                for d, _, fs in sorted(os.walk(p))
+                for fn in sorted(fs)
+                if fn.lower().endswith(VIDEO_EXT)
+            ]
+            broll_items.append((p, dir_videos))
+        else:
+            broll_items.append((p, [p] if os.path.isfile(p) else []))
+
+    candidates = list(dict.fromkeys([*a_roll, *(f for _, fs in broll_items for f in fs)]))
+    specs = {p: probe_video_spec(p) for p in candidates}
+    heavy = [p for p, sp in specs.items() if needs_edit_proxy(sp)]
+    if not heavy:
+        return a_roll, b_roll, 0
+
+    progress(5, f"Chuẩn hoá {len(heavy)} video nặng về 1080p 30fps")
+    edit_dir = os.path.join(work_dir, "edit_media")
+    use_nvenc = has_nvenc()
+    targets = {}
+    for src in heavy:
+        tag = hashlib.sha1(os.path.abspath(src).encode("utf-8")).hexdigest()[:8]
+        stem = os.path.splitext(os.path.basename(src))[0]
+        targets[src] = os.path.join(edit_dir, f"{tag}-{stem}.mp4")
+
+    mapped = {}
+    with ThreadPoolExecutor(max_workers=2 if use_nvenc else 4) as pool:
+        futs = {src: pool.submit(transcode_to_edit_mp4, src, dst, use_nvenc) for src, dst in targets.items()}
+        for src, fut in futs.items():
+            mapped[src] = fut.result()
+
+    replaced_uploads = {}
+    for src, dst in mapped.items():
+        if dst != src and probe_valid_media(dst) and _is_uploaded_input(src, order_dir):
+            try:
+                os.remove(src)
+                replaced_uploads[os.path.abspath(src)] = os.path.abspath(dst)
+            except OSError:
+                pass
+    if replaced_uploads:
+        with open(os.path.join(work_dir, "replaced_uploads.json"), "w", encoding="utf-8") as f:
+            json.dump(replaced_uploads, f, ensure_ascii=False, indent=2)
+
+    norm_a = [mapped.get(p, p) for p in a_roll]
+    norm_b = []
+    for orig, files in broll_items:
+        if any(f in mapped for f in files):
+            norm_b.extend(mapped.get(f, f) for f in files)
+        else:
+            norm_b.append(orig)
+    converted = sum(1 for src, dst in mapped.items() if dst != src)
+    return norm_a, norm_b, converted
 
 
 def main():
@@ -70,6 +265,7 @@ def main():
         print("[SKIP_PREPROCESS] Nguồn không phải file media thực.", flush=True)
         return
 
+    a_roll, b_roll, converted_count = normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir)
     os.environ["CAPCUT_DRAFTS"] = capcut_dir
 
     progress(8, "Tạo project CapCut mẫu")
@@ -107,7 +303,6 @@ def main():
             run_cmd([PY, os.path.join(HERE, "quality_media.py"), *b_roll], cwd=broll_dir)
 
     if need_whisper and b_roll:
-        from concurrent.futures import ThreadPoolExecutor
         progress(22, "Phân tích lời thoại (Whisper) & quét B-roll")
         with ThreadPoolExecutor(max_workers=2) as pool:
             f_whisper = pool.submit(run_whisper)
@@ -136,7 +331,7 @@ def main():
                 run_cmd([PY, os.path.join(HERE, "catalog_media.py"), "--strips", *(str(i) for i in picks)], cwd=broll_dir)
 
     progress(44, "Tổng hợp dữ liệu tiền xử lý")
-    write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir)
+    write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir, converted_count)
     print("PREPROCESS_DONE", flush=True)
 
 
@@ -150,7 +345,7 @@ def list_dir_files(d):
     return out
 
 
-def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir):
+def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir, converted_count=0):
     clips = json.load(open(os.path.join(work_dir, "clips.json"), encoding="utf-8"))
     transcript = json.load(open(os.path.join(work_dir, "transcript.json"), encoding="utf-8"))
 
@@ -160,6 +355,7 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
     lines = [
         f"# Tóm tắt tiền xử lý — Style: `{skill_id}`",
         "_(Hệ thống đã tiền xử lý xong: KHÔNG chạy lại seed, prepare, transcribe, catalog, footage_quality)_",
+        *( [f"_(Đã chuẩn hoá {converted_count} video nguồn nặng về chuẩn 1080p 30fps H.264 8-bit trong `work/edit_media/` để CapCut dựng mượt.)_"] if converted_count else [] ),
         "",
         "## 1. Danh sách A-roll (`clips.json`)",
     ]
@@ -178,7 +374,8 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
             gap = os_s - prev_end
             if gap >= 0.35 and prev_end > 0:
                 lines.append(f"  [NGẮT {gap:.2f}s]")
-            lines.append(f"- `{os_s:.2f} -> {os_e:.2f}` (whisper {seg['s']:.2f}-{seg['e']:.2f}): {seg['t']}")
+            warn = " [NGHI VẤP/NÓI LẠI — kiểm tra & bỏ take dở]" if seg.get("suspect_retake") else ""
+            lines.append(f"- `{os_s:.2f} -> {os_e:.2f}` (whisper {seg['s']:.2f}-{seg['e']:.2f}){warn}: {seg['t']}")
             prev_end = os_e
 
     cat_file = os.path.join(broll_dir, "catalog.json")

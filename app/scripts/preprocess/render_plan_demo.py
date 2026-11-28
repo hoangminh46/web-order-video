@@ -1,4 +1,4 @@
-"""Universal lightweight preview demo renderer from capcut/plan.json (max long side <= 1280px, H.264 CRF 28).
+"""Preview demo renderer from capcut/plan.json (max long side <= 1280px, H.264 CRF 28).
 
     PYTHONUTF8=1 python render_plan_demo.py <capcut/plan.json> <output/demo.mp4>
 """
@@ -9,8 +9,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 sys.stdout.reconfigure(encoding="utf-8")
 FPS = 30
@@ -45,6 +46,63 @@ def interp(pts, t, default=1.0):
     return pts[-1][1]
 
 
+def load_template_meta(plan):
+    """Load grade values and transition durations from plan['template'] (tpl.json) when present."""
+    tpl_path = plan.get("template")
+    if not tpl_path or not os.path.exists(tpl_path):
+        return {}, {}
+    try:
+        tpl = json.load(open(tpl_path, encoding="utf-8"))
+    except Exception:
+        return {}, {}
+    grade = {
+        k: float(eff["value"])
+        for k, eff in (tpl.get("grade") or {}).items()
+        if isinstance(eff, dict) and isinstance(eff.get("value"), (int, float))
+    }
+    trans = {
+        name: round(float(tr.get("duration", 450000)) / 1_000_000.0, 3)
+        for name, tr in (tpl.get("trans") or {}).items()
+        if isinstance(tr, dict)
+    }
+    return grade, trans
+
+
+def resolve_grade(chosen, plan, tpl_grade):
+    spec = chosen.get("grade") if "grade" in chosen else plan.get("grade")
+    if not spec:
+        return None
+    if spec is True:
+        return dict(tpl_grade) if tpl_grade else None
+    if isinstance(spec, dict):
+        merged = dict(tpl_grade)
+        for k, v in spec.items():
+            if isinstance(v, (int, float)):
+                merged[k] = float(v)
+        return merged or None
+    return None
+
+
+def grade_filters(grade):
+    if not grade:
+        return []
+    filters = []
+    b_val = max(-0.4, min(0.4, float(grade.get("brightness") or 0.0) * 0.35))
+    c_val = max(0.2, min(2.5, 1.0 + float(grade.get("contrast") or 0.0)))
+    s_val = max(0.0, min(3.0, 1.0 + float(grade.get("saturation") or 0.0)))
+    if abs(b_val) > 1e-3 or abs(c_val - 1.0) > 1e-3 or abs(s_val - 1.0) > 1e-3:
+        filters.append(f"eq=brightness={b_val:.3f}:contrast={c_val:.3f}:saturation={s_val:.3f}")
+    temp = float(grade.get("temperature") or 0.0)
+    if abs(temp) > 1e-3:
+        t_shift = max(-0.35, min(0.35, temp * 0.22))
+        filters.append(f"colorbalance=rs={t_shift:.3f}:gs={t_shift * 0.2:.3f}:bs={-t_shift:.3f}")
+    sharp = float(grade.get("sharpen") or 0.0)
+    if sharp > 1e-3:
+        amt = max(0.05, min(1.5, sharp * 3.2))
+        filters.append(f"unsharp=5:5:{amt:.3f}:5:5:0.0")
+    return filters
+
+
 def probe_audio(path):
     res = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path],
@@ -53,7 +111,67 @@ def probe_audio(path):
     return bool(res.stdout.strip())
 
 
-def build_base_video(plan, out_w, out_h, total, tmp_dir):
+def _render_affine_segment(chosen, src, chunk_dur, seg_off, spd, out_w, out_h, cw, ch, grade_vf, out_ts):
+    """Render a keyframed zoom/pan video chunk with floating-point subpixel sampling (no integer crop jitter)."""
+    kf = chosen.get("keyframes") or {}
+    kf_sc = kf.get("scale")
+    kf_x = kf.get("x")
+    kf_y = kf.get("y")
+
+    chain = []
+    if abs(spd - 1.0) > 1e-3:
+        chain.append(f"setpts=PTS/{spd}")
+    chain.extend([
+        f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase",
+        f"crop={out_w}:{out_h}",
+        "setsar=1",
+    ])
+    chain.extend(grade_vf)
+    chain.extend([f"fps={FPS}", "format=rgb24"])
+
+    dec = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-ss", f"{src:.4f}", "-t", f"{chunk_dur * spd:.4f}",
+         "-i", chosen["file"], "-an", "-vf", ",".join(chain), "-t", f"{chunk_dur:.4f}",
+         "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        stdout=subprocess.PIPE,
+    )
+    enc = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+         "-s", f"{out_w}x{out_h}", "-r", str(FPS), "-i", "-",
+         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p", "-f", "mpegts", out_ts],
+        stdin=subprocess.PIPE,
+    )
+
+    frame_bytes = out_w * out_h * 3
+    base_sc = float(chosen.get("scale") or 1.0)
+    base_x = float(chosen.get("x") if "x" in chosen else cw / 2.0)
+    base_y = float(chosen.get("y") if "y" in chosen else ch / 2.0)
+    sx, sy = out_w / float(cw), out_h / float(ch)
+    cx, cy = out_w / 2.0, out_h / 2.0
+    fidx = 0
+    while True:
+        raw = dec.stdout.read(frame_bytes)
+        if len(raw) < frame_bytes:
+            break
+        lt = seg_off + fidx / FPS
+        sc = max(0.05, float(interp(kf_sc, lt, base_sc)) if kf_sc else base_sc)
+        tx = (float(interp(kf_x, lt, base_x)) - cw / 2.0) * sx if kf_x else (base_x - cw / 2.0) * sx
+        ty = (float(interp(kf_y, lt, base_y)) - ch / 2.0) * sy if kf_y else (base_y - ch / 2.0) * sy
+        inv = 1.0 / sc
+        coeffs = (inv, 0.0, cx - (cx + tx) * inv, 0.0, inv, cy - (cy + ty) * inv)
+        im = Image.frombytes("RGB", (out_w, out_h), raw).transform(
+            (out_w, out_h), Image.Transform.AFFINE, coeffs, resample=Image.Resampling.BILINEAR,
+        )
+        enc.stdin.write(im.tobytes())
+        fidx += 1
+
+    dec.stdout.close()
+    enc.stdin.close()
+    if dec.wait() != 0 or enc.wait() != 0:
+        raise subprocess.CalledProcessError(1, "ffmpeg affine segment render")
+
+
+def build_base_video(plan, out_w, out_h, total, tmp_dir, tpl_grade):
     """Build contiguous base video layer from video tracks (upper video track wins)."""
     v_tracks = [t for t in plan.get("tracks", []) if t.get("type") == "video"]
     cuts = {0.0, round(total, 4)}
@@ -63,6 +181,7 @@ def build_base_video(plan, out_w, out_h, total, tmp_dir):
             cuts.add(round(min(total, it["at"] + it["dur"]), 4))
     pts = sorted(t for t in cuts if 0.0 <= t <= total + 1e-4)
 
+    cw, ch = plan["canvas"]
     seg_files = []
     for i, (a, b) in enumerate(zip(pts, pts[1:])):
         if b - a < 1e-3:
@@ -84,14 +203,25 @@ def build_base_video(plan, out_w, out_h, total, tmp_dir):
             continue
 
         spd = float(chosen.get("speed") or 1.0)
-        src = float(chosen.get("from") or 0.0) + (a - chosen["at"]) * spd
-        sc = float(chosen.get("scale") or 1.0)
-        kf_sc = chosen.get("keyframes", {}).get("scale")
-        if kf_sc:
-            sc = sum(p[1] for p in kf_sc) / len(kf_sc)
+        seg_off = a - float(chosen["at"])
+        src = float(chosen.get("from") or 0.0) + seg_off * spd
+        kf = chosen.get("keyframes") or {}
+        grade_vf = grade_filters(resolve_grade(chosen, plan, tpl_grade))
+
+        if kf.get("scale") or kf.get("x") or kf.get("y"):
+            _render_affine_segment(chosen, src, b - a, seg_off, spd, out_w, out_h, cw, ch, grade_vf, out)
+            continue
+
+        chain = []
+        if abs(spd - 1.0) > 1e-3:
+            chain.append(f"setpts=PTS/{spd}")
+        sc = max(1.0, float(chosen.get("scale") or 1.0))
         sw, sh = max(out_w, int(round(out_w * sc))), max(out_h, int(round(out_h * sc)))
-        setpts = f"setpts=PTS/{spd}," if abs(spd - 1.0) > 1e-3 else ""
-        vf = f"{setpts}scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},fps={FPS},format=yuv420p"
+        chain.append(f"scale={sw}:{sh}:force_original_aspect_ratio=increase")
+        chain.append(f"crop={out_w}:{out_h}")
+        chain.extend(grade_vf)
+        chain.extend([f"fps={FPS}", "format=yuv420p"])
+        vf = ",".join(chain)
         subprocess.run([
             "ffmpeg", "-v", "error", "-y", "-ss", f"{src:.4f}", "-t", f"{(b - a) * spd:.4f}",
             "-i", chosen["file"], "-an", "-vf", vf, "-t", f"{b - a:.4f}",
@@ -109,7 +239,7 @@ def build_base_video(plan, out_w, out_h, total, tmp_dir):
 
 def build_audio_mix(plan, total, tmp_dir):
     """Mix video audio (where volume > 0) + audio tracks."""
-    inputs = ["-f", "lavfi", "-i", f"anullsrc=r=44100:cl=stereo"]
+    inputs = ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
     filters = [f"[0:a]atrim=0:{total:.4f}[a0]"]
     labels = ["[a0]"]
     idx = 1
@@ -148,6 +278,41 @@ def build_audio_mix(plan, total, tmp_dir):
     return mix_wav
 
 
+def _measure_part(font_obj, text_part, tracking_px):
+    if not text_part:
+        return 0.0
+    if abs(tracking_px) < 0.05:
+        return font_obj.getlength(text_part)
+    nfc = unicodedata.normalize("NFC", text_part)
+    return sum(font_obj.getlength(ch) + tracking_px for ch in nfc) - tracking_px
+
+
+def _draw_part(draw_ctx, x, y, text_part, font_obj, fill, sw, scol, tracking_px):
+    if not text_part:
+        return
+    kwargs = {"font": font_obj, "fill": fill, "anchor": "lm"}
+    if sw and scol:
+        kwargs["stroke_width"] = sw
+        kwargs["stroke_fill"] = scol
+    if abs(tracking_px) < 0.05:
+        draw_ctx.text((x, y), text_part, **kwargs)
+        return
+    cx = x
+    for ch in unicodedata.normalize("NFC", text_part):
+        draw_ctx.text((cx, y), ch, **kwargs)
+        cx += font_obj.getlength(ch) + tracking_px
+
+
+def _resolve_shadow(shadow_spec):
+    if shadow_spec is False or shadow_spec is None or shadow_spec == 0:
+        return None
+    if isinstance(shadow_spec, (int, float)):
+        return max(0.0, min(1.0, float(shadow_spec))), "#000000"
+    if isinstance(shadow_spec, dict):
+        return max(0.0, min(1.0, float(shadow_spec.get("alpha", 0.45)))), shadow_spec.get("color", "#000000")
+    return None
+
+
 def prepare_overlays(plan, out_w, out_h):
     cw, ch = plan["canvas"]
     scale = out_w / float(cw)
@@ -160,59 +325,243 @@ def prepare_overlays(plan, out_w, out_h):
                 if not os.path.exists(it.get("file", "")):
                     continue
                 im = Image.open(it["file"]).convert("RGBA")
-                w_px = (it.get("width") or im.width) * float(it.get("scale") or 1.0) * scale
+                base_sc = float(it.get("scale") or 1.0)
+                w_px = (it.get("width") or im.width) * base_sc * scale
                 nw = max(1, int(round(w_px)))
                 nh = max(1, int(round(im.height * nw / max(1, im.width))))
                 im = im.resize((nw, nh), Image.LANCZOS)
-                cx = int(round((it.get("x", cw / 2)) * scale))
-                cy = int(round((it.get("y", ch / 2)) * scale))
-                items.append((it["at"], it["at"] + it["dur"], im, cx - nw // 2, cy - nh // 2, it.get("keyframes", {})))
+                cx = float(it.get("x", cw / 2)) * scale
+                cy = float(it.get("y", ch / 2)) * scale
+                items.append({
+                    "a": it["at"],
+                    "b": it["at"] + it["dur"],
+                    "dur": it["dur"],
+                    "im": im,
+                    "cx": cx,
+                    "cy": cy,
+                    "base_sc": base_sc,
+                    "raw_x": float(it.get("x", cw / 2)),
+                    "raw_y": float(it.get("y", ch / 2)),
+                    "scale": scale,
+                    "opacity": float(it.get("opacity", 1.0)),
+                    "kf": it.get("keyframes", {}),
+                    "in": it.get("in"),
+                    "out": it.get("out"),
+                    "loop": it.get("loop"),
+                })
 
         elif tr.get("type") == "text":
             for it in tr.get("items", []):
                 font_path = it.get("font") or default_font
                 if not font_path or not os.path.exists(font_path):
                     continue
-                size_px = max(8, int(round((it.get("size") or 80) * scale)))
-                f = ImageFont.truetype(font_path, size_px)
+                base_size_px = max(8, int(round((it.get("size") or 80) * scale)))
                 runs = it.get("runs") or [{"text": it.get("text", ""), "color": it.get("color", "#FFFFFF")}]
+                tracking_ratio = float(it.get("tracking") or 0.0)
+
+                def run_font(r):
+                    rf = r.get("font") or font_path
+                    rs = max(8, int(round((r.get("size") or it.get("size") or 80) * scale)))
+                    return ImageFont.truetype(rf if os.path.exists(rf) else font_path, rs), rs
+
                 full_text = "".join(r.get("text", "") for r in runs)
                 lines_txt = full_text.split("\n")
-                pad = 16
-                line_h = size_px * 1.2
-                max_w = max((f.getlength(ln) for ln in lines_txt), default=20)
-                pw = max(16, int(math.ceil(max_w)) + pad * 2)
-                ph = max(16, int(math.ceil(len(lines_txt) * line_h)) + pad * 2)
-                patch = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-                d = ImageDraw.Draw(patch)
-                stroke = it.get("stroke")
-                sw = max(1, int(round((stroke.get("width") or 2) * scale))) if stroke else 0
-                scol = hex_rgba(stroke.get("color")) if stroke else None
+                max_run_px = max((run_font(r)[1] for r in runs), default=base_size_px)
+                line_h = max_run_px * 1.22
 
-                # Render line by line preserving runs colors
-                cur_line = 0
-                x_cursor = pad if it.get("align") == "left" else (pw - f.getlength(lines_txt[0])) / 2
+                stroke = it.get("stroke")
+                raw_sw = float(stroke.get("width") or 0.06) if stroke else 0.0
+                if stroke:
+                    sw = max(1, int(round(max_run_px * raw_sw * 0.55))) if raw_sw <= 1.0 else max(1, int(round(raw_sw * scale)))
+                else:
+                    sw = 0
+                scol = hex_rgba(stroke.get("color")) if stroke else None
+                shadow = _resolve_shadow(it.get("shadow"))
+
+                pad_x = max(14, int(round(max_run_px * 0.32))) + sw + (8 if shadow else 0)
+                pad_y = max(10, int(round(max_run_px * 0.16))) + sw + (8 if shadow else 0)
+
+                line_widths = [0.0] * len(lines_txt)
+                li = 0
                 for r in runs:
+                    rf, rs = run_font(r)
+                    tr_px = tracking_ratio * rs
+                    for idx_p, part in enumerate(r.get("text", "").split("\n")):
+                        if idx_p > 0:
+                            li += 1
+                        if li < len(line_widths) and part:
+                            line_widths[li] += _measure_part(rf, part, tr_px)
+                max_w = max(line_widths, default=20)
+                pw = max(16, int(math.ceil(max_w)) + pad_x * 2)
+                ph = max(16, int(math.ceil(len(lines_txt) * line_h)) + pad_y * 2)
+
+                patch = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+                bg = it.get("bg")
+                if bg:
+                    bg_obj = bg if isinstance(bg, dict) else {}
+                    bg_alpha = max(0, min(255, int(round(float(bg_obj.get("alpha", 0.4)) * 255))))
+                    bg_col = hex_rgba(bg_obj.get("color", "#000000"), bg_alpha)
+                    bg_pad = 6
+                    box_h = ph - bg_pad * 2
+                    radius_ratio = float(bg_obj.get("radius", 0.15))
+                    rad = max(2, int(round(min(pw - bg_pad * 2, box_h) * 0.5 * min(1.0, radius_ratio * 2.2))))
+                    ImageDraw.Draw(patch).rounded_rectangle((bg_pad, bg_pad, pw - bg_pad, ph - bg_pad), radius=rad, fill=bg_col)
+
+                text_layer = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+                d = ImageDraw.Draw(text_layer)
+                cur_line = 0
+                align = it.get("align", "center")
+                x_cursor = pad_x if align == "left" else (pw - pad_x - line_widths[0] if align == "right" else (pw - line_widths[0]) / 2)
+                for r in runs:
+                    rf, rs = run_font(r)
+                    tr_px = tracking_ratio * rs
                     col = hex_rgba(r.get("color") or it.get("color") or "#FFFFFF")
                     parts = r.get("text", "").split("\n")
                     for p_idx, part in enumerate(parts):
                         if p_idx > 0:
                             cur_line += 1
-                            ln_w = f.getlength(lines_txt[cur_line]) if cur_line < len(lines_txt) else 0
-                            x_cursor = pad if it.get("align") == "left" else (pw - ln_w) / 2
-                        y_pos = pad + cur_line * line_h + line_h * 0.5
+                            ln_w = line_widths[cur_line] if cur_line < len(line_widths) else 0
+                            x_cursor = pad_x if align == "left" else (pw - pad_x - ln_w if align == "right" else (pw - ln_w) / 2)
+                        y_pos = pad_y + cur_line * line_h + line_h * 0.5
                         if part:
-                            if sw and scol:
-                                d.text((x_cursor, y_pos), part, font=f, fill=col, stroke_width=sw, stroke_fill=scol, anchor="lm")
-                            else:
-                                d.text((x_cursor + 2, y_pos + 2), part, font=f, fill=(0, 0, 0, 120), anchor="lm")
-                                d.text((x_cursor, y_pos), part, font=f, fill=col, anchor="lm")
-                            x_cursor += f.getlength(part)
+                            _draw_part(d, x_cursor, y_pos, part, rf, col, sw, scol, tr_px)
+                            x_cursor += _measure_part(rf, part, tr_px)
 
-                cx = int(round((it.get("x", cw / 2)) * scale))
-                cy = int(round((it.get("y", ch / 2)) * scale))
-                items.append((it["at"], it["at"] + it["dur"], patch, cx - pw // 2, cy - ph // 2, it.get("keyframes", {})))
+                if shadow:
+                    sh_alpha, sh_hex = shadow
+                    alpha_mask = text_layer.getchannel("A").point(lambda v: int(v * sh_alpha))
+                    sh_rgb = hex_rgba(sh_hex)[:3]
+                    sh_img = Image.new("RGBA", (pw, ph), (*sh_rgb, 0))
+                    sh_img.putalpha(alpha_mask)
+                    blur_r = max(1.2, max_run_px * 0.038)
+                    sh_img = sh_img.filter(ImageFilter.GaussianBlur(radius=blur_r))
+                    dx_sh = max(2, int(round(3 * scale)))
+                    dy_sh = max(2, int(round(4 * scale)))
+                    patch.alpha_composite(sh_img, (dx_sh, dy_sh))
+
+                patch.alpha_composite(text_layer)
+                cx = float(it.get("x", cw / 2)) * scale
+                cy = float(it.get("y", ch / 2)) * scale
+                items.append({
+                    "a": it["at"],
+                    "b": it["at"] + it["dur"],
+                    "dur": it["dur"],
+                    "im": patch,
+                    "cx": cx,
+                    "cy": cy,
+                    "base_sc": 1.0,
+                    "raw_x": float(it.get("x", cw / 2)),
+                    "raw_y": float(it.get("y", ch / 2)),
+                    "scale": scale,
+                    "opacity": float(it.get("opacity", 1.0)),
+                    "kf": it.get("keyframes", {}),
+                    "in": it.get("in"),
+                    "out": it.get("out"),
+                    "loop": it.get("loop"),
+                })
     return items
+
+
+def collect_transitions(plan, tpl_trans):
+    """Collect video transition cut points [(cut_t, dur, kind), ...]."""
+    out = []
+    for tr in plan.get("tracks", []):
+        if tr.get("type") != "video":
+            continue
+        for it in tr.get("items", []):
+            spec = it.get("transition")
+            if not spec:
+                continue
+            name = spec if isinstance(spec, str) else spec.get("name", "")
+            dur = float(spec.get("dur")) if isinstance(spec, dict) and spec.get("dur") else tpl_trans.get(name, 0.45)
+            cut_t = float(it["at"]) + float(it["dur"])
+            low = name.lower()
+            kind = "flash" if any(k in low for k in ("chói", "lòa", "flash", "glare", "sáng")) else "fade"
+            out.append((cut_t, max(0.1, dur), kind))
+    return out
+
+
+def _ease_out_cubic(p):
+    return 1.0 - (1.0 - max(0.0, min(1.0, p))) ** 3
+
+
+def _ease_out_back(p):
+    p = max(0.0, min(1.0, p))
+    c1 = 1.70158
+    c3 = c1 + 1.0
+    return 1.0 + c3 * ((p - 1.0) ** 3) + c1 * ((p - 1.0) ** 2)
+
+
+def eval_overlay_anim(ov, lt, scale):
+    """Approximate CapCut in/out/loop animations: returns (scale_mul, dx_px, dy_px, alpha_mul)."""
+    sc = 1.0
+    dx = 0.0
+    dy = 0.0
+    alpha = 1.0
+    dur = max(0.05, ov["dur"])
+
+    in_name = (ov.get("in") or "").lower()
+    if in_name:
+        in_dur = min(0.45, dur * 0.45)
+        if lt < in_dur:
+            p = lt / max(1e-4, in_dur)
+            e = _ease_out_cubic(p)
+            alpha *= min(1.0, p / 0.55)
+            if any(k in in_name for k in ("burbujeante", "bật", "nhảy ra")):
+                sc *= max(0.25, 0.35 + 0.65 * _ease_out_back(p))
+            elif any(k in in_name for k in ("thu phóng nhỏ", "thu nhỏ")):
+                sc *= 1.32 - 0.32 * e
+            elif any(k in in_name for k in ("phóng to",)):
+                sc *= 0.72 + 0.28 * e
+            elif any(k in in_name for k in ("rebote a la izquierda", "sang phải", "vào phải", "bên phải", "vuốt")):
+                dx += -110.0 * scale * (1.0 - _ease_out_back(p))
+            elif any(k in in_name for k in ("hacia abajo", "tiếp xúc xuống", "rơi")):
+                dy += -70.0 * scale * (1.0 - e)
+            elif any(k in in_name for k in ("lên trên", "trượt lên", "hacia arriba", "cartel", "hiện ra")):
+                dy += 70.0 * scale * (1.0 - e)
+            elif "jogar" in in_name:
+                sc *= 1.35 - 0.35 * e
+                dy += -30.0 * scale * (1.0 - e)
+            elif any(k in in_name for k in ("fade", "mờ", "rõ dần")):
+                alpha *= e
+            else:
+                sc *= 0.88 + 0.12 * e
+
+    out_name = (ov.get("out") or "").lower()
+    if out_name:
+        out_dur = min(0.30, dur * 0.30)
+        rem = dur - lt
+        if rem < out_dur:
+            p = max(0.0, rem / max(1e-4, out_dur))
+            alpha *= p
+            if "thu" in out_name or "nhỏ" in out_name:
+                sc *= 0.75 + 0.25 * p
+
+    loop_name = (ov.get("loop") or "").lower()
+    if loop_name:
+        if "lắc" in loop_name:
+            dx += 5.0 * scale * math.sin(2 * math.pi * lt * 2.2)
+        elif "nhảy" in loop_name or "nhịp" in loop_name:
+            sc *= 1.0 + 0.03 * math.sin(2 * math.pi * lt * 2.0)
+
+    return sc, dx, dy, alpha
+
+
+def apply_transition_flash(canvas, transitions, t):
+    for cut_t, tdur, kind in transitions:
+        half = tdur * 0.5
+        if abs(t - cut_t) <= half:
+            u = 1.0 - abs(t - cut_t) / max(1e-4, half)
+            if kind == "flash":
+                alpha = int(round((u ** 1.6) * 225))
+                if alpha > 2:
+                    flash = Image.new("RGBA", canvas.size, (255, 255, 255, alpha))
+                    canvas.alpha_composite(flash)
+            else:
+                alpha = int(round((u ** 1.4) * 90))
+                if alpha > 2:
+                    veil = Image.new("RGBA", canvas.size, (0, 0, 0, alpha))
+                    canvas.alpha_composite(veil)
 
 
 def main():
@@ -222,6 +571,7 @@ def main():
     args = ap.parse_args()
 
     plan = json.load(open(args.plan_json, encoding="utf-8"))
+    tpl_grade, tpl_trans = load_template_meta(plan)
     cw, ch = plan["canvas"]
     scale = min(1.0, 1280.0 / max(cw, ch))
     out_w = max(2, int(round(cw * scale)) & ~1)
@@ -233,9 +583,10 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(args.out_mp4)), exist_ok=True)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        base_vid = build_base_video(plan, out_w, out_h, total, tmp_dir)
+        base_vid = build_base_video(plan, out_w, out_h, total, tmp_dir, tpl_grade)
         mix_wav = build_audio_mix(plan, total, tmp_dir)
         overlays = prepare_overlays(plan, out_w, out_h)
+        transitions = collect_transitions(plan, tpl_trans)
 
         dec = subprocess.Popen(
             ["ffmpeg", "-v", "error", "-i", base_vid, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
@@ -257,11 +608,29 @@ def main():
             if len(raw) < frame_bytes:
                 break
             t = fidx / FPS
-            active = [(im, x0, y0, kf) for a, b, im, x0, y0, kf in overlays if a <= t < b]
-            if active:
+            active = [ov for ov in overlays if ov["a"] <= t < ov["b"]]
+            has_trans = any(abs(t - cut_t) <= tdur * 0.5 for cut_t, tdur, _ in transitions)
+            if active or has_trans:
                 canvas = Image.frombytes("RGB", (out_w, out_h), raw).convert("RGBA")
-                for im, x0, y0, kf in active:
-                    paste_rgba(canvas, im, x0, y0)
+                if has_trans:
+                    apply_transition_flash(canvas, transitions, t)
+                for ov in active:
+                    lt = t - ov["a"]
+                    kf = ov["kf"]
+                    im = ov["im"]
+                    anim_sc, anim_dx, anim_dy, anim_alpha = eval_overlay_anim(ov, lt, scale)
+                    cx = (interp(kf.get("x"), lt, ov["raw_x"]) * ov["scale"] if kf.get("x") else ov["cx"]) + anim_dx
+                    cy = (interp(kf.get("y"), lt, ov["raw_y"]) * ov["scale"] if kf.get("y") else ov["cy"]) + anim_dy
+                    kf_sc = (float(interp(kf.get("scale"), lt, ov["base_sc"])) / max(1e-6, ov["base_sc"])) if kf.get("scale") else 1.0
+                    rel_sc = max(0.05, kf_sc * anim_sc)
+                    if abs(rel_sc - 1.0) > 0.015:
+                        im = im.resize((max(1, int(round(im.width * rel_sc))), max(1, int(round(im.height * rel_sc)))), Image.BILINEAR)
+                    op = (float(interp(kf.get("opacity"), lt, ov["opacity"])) if kf.get("opacity") else ov["opacity"]) * anim_alpha
+                    if op < 0.99:
+                        im = im.copy()
+                        alpha_ch = im.getchannel("A").point(lambda v: int(v * max(0.0, min(1.0, op))))
+                        im.putalpha(alpha_ch)
+                    paste_rgba(canvas, im, int(round(cx - im.width / 2)), int(round(cy - im.height / 2)))
                 enc.stdin.write(canvas.convert("RGB").tobytes())
             else:
                 enc.stdin.write(raw)

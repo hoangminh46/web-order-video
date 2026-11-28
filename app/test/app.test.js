@@ -706,6 +706,25 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
     assert.match(gemLost.error, /không còn/);
     assert.equal(gemLost.session_id, null);
 
+    // 1b. Gemini exits 0 with empty response / missing demo video
+    const { data: gemEmpty } = await reqJson('/orders', 'POST', { title: 'Gemini Empty', runner: 'gemini', brief: 'MODE_EMPTY', source_paths: [source] });
+    await reqJson(`/orders/${gemEmpty.id}/approve`, 'POST', {});
+    const gemEmptyFailed = await wait(gemEmpty.id, 'failed');
+    assert.match(gemEmptyFailed.error, /không tạo video demo và câu trả lời/);
+    assert.equal(gemEmptyFailed.session_id, 'agy-conv-1');
+    assert.equal(gemEmptyFailed.capcut_status, null);
+
+    await reqJson(`/orders/${gemEmpty.id}/messages`, 'POST', { text: 'làm nốt đi' });
+    const gemRecovered = await wait(gemEmpty.id, 'done');
+    assert.equal(gemRecovered.outputs[0].path, 'ket-qua.mp4');
+    assert.equal(gemRecovered.messages.at(-1).text, 'Đã sửa bằng agy');
+
+    const { data: gemNoVid } = await reqJson('/orders', 'POST', { title: 'Gemini No Video', runner: 'gemini', brief: 'MODE_NO_VIDEO', source_paths: [source] });
+    await reqJson(`/orders/${gemNoVid.id}/approve`, 'POST', {});
+    const gemNoVidFailed = await wait(gemNoVid.id, 'failed');
+    assert.match(gemNoVidFailed.error, /không tạo video demo/);
+    assert.equal(gemNoVidFailed.result_text, 'Chưa render video demo');
+
     // 2. Codex order (created with claude, switched to codex before approve)
     const { data: codexOrder } = await reqJson('/orders', 'POST', { title: 'Codex Order', runner: 'claude', brief: 'dựng video', source_paths: [source] });
     const patched = await reqJson(`/orders/${codexOrder.id}`, 'PATCH', { runner: 'codex' });

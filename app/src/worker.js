@@ -41,6 +41,24 @@ function killTree(child) {
 }
 
 const MEDIA_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.mp3', '.wav', '.aac', '.m4a']);
+const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi']);
+
+function hasOutputVideo(dir) {
+  if (!fs.existsSync(dir)) return false;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (hasOutputVideo(full)) return true;
+      } else if (entry.isFile() && VIDEO_EXT.has(path.extname(entry.name).toLowerCase()) && fs.statSync(full).size > 0) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
 
 function hasRealMedia(paths) {
   for (const p of paths) {
@@ -107,6 +125,7 @@ export function createWorker(db, config) {
   }
   const finish = db.prepare(`UPDATE orders SET status = ?, result_text = ?, error = ?, denials = ?, finished_at = datetime('now') WHERE id = ?`);
   const filesOf = db.prepare('SELECT * FROM order_files WHERE order_id = ?');
+  const updateFileStored = db.prepare('UPDATE order_files SET stored_path = ?, size = ? WHERE id = ?');
   const saveSession = db.prepare('UPDATE orders SET session_id = ? WHERE id = ?');
   const addRun = db.prepare('INSERT INTO order_runs (order_id, kind, request, session_id, runner) VALUES (?, ?, ?, ?, ?)');
   const describeRun = db.prepare('UPDATE order_runs SET session_id = COALESCE(?, session_id), model = COALESCE(?, model) WHERE id = ?');
@@ -114,6 +133,7 @@ export function createWorker(db, config) {
   const addReply = db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'claude', ?)`);
 
   const saveCapcut = db.prepare('UPDATE orders SET capcut_status = ?, capcut_name = ?, capcut_stage_hash = ?, capcut_installed_hash = ? WHERE id = ?');
+  const saveCapcutSeed = db.prepare('UPDATE orders SET capcut_seed_hash = ? WHERE id = ?');
   const retryForCapcut = db.prepare(`UPDATE orders SET status = 'queued', pending_revision = ?, capcut_retried = 1, approved_at = datetime('now'), finished_at = NULL WHERE id = ?`);
   const waitingCapcut = db.prepare(`SELECT * FROM orders WHERE capcut_status = 'waiting' AND status NOT IN ('queued', 'running')`);
   const getOrder = db.prepare('SELECT * FROM orders WHERE id = ?');
@@ -146,7 +166,10 @@ export function createWorker(db, config) {
     if (!config.capcutDrafts) return false;
     const order = getOrder.get(orderId);
     const staged = stagedDraftFile(stageOf(orderId));
-    if (!fs.existsSync(staged)) {
+    const hash = fs.existsSync(staged) ? sha256File(staged) : null;
+    // Preprocess seeds a raw draft before the agent starts; an unchanged hash means the real edit was never built.
+    const unbuilt = !hash || (order.capcut_seed_hash && hash === order.capcut_seed_hash);
+    if (unbuilt) {
       if (!order.capcut_retried) {
         retryForCapcut.run(CAPCUT_RETRY_REQUEST, orderId);
         return true;
@@ -154,7 +177,6 @@ export function createWorker(db, config) {
       saveCapcut.run('missing', order.capcut_name, order.capcut_stage_hash, order.capcut_installed_hash, orderId);
       return false;
     }
-    const hash = sha256File(staged);
     if (hash !== order.capcut_stage_hash) saveCapcut.run('waiting', order.capcut_name, hash, order.capcut_installed_hash, orderId);
     installWaitingCapcut();
     return false;
@@ -188,7 +210,7 @@ export function createWorker(db, config) {
     fs.mkdirSync(outputDir, { recursive: true });
     fs.mkdirSync(path.join(dir, 'capcut'), { recursive: true });
     const log = fs.createWriteStream(path.join(dir, 'run.log'), { flags: isRevision ? 'a' : 'w' });
-    const files = filesOf.all(order.id);
+    let files = filesOf.all(order.id);
 
     const state = { id: order.id, cancelled: false, timedOut: false, sessionId: order.session_id, tokens: null, costUsd: null, resultText: null, resultError: null, denials: [] };
     current = state;
@@ -208,6 +230,7 @@ export function createWorker(db, config) {
       clearInterval(progressTicker);
       let status = 'done';
       let error = null;
+      const missingFirstVideo = !isRevision && !hasOutputVideo(outputDir);
       if (state.cancelled) {
         status = 'cancelled';
       } else if (state.timedOut) {
@@ -219,6 +242,14 @@ export function createWorker(db, config) {
       } else if (state.resultError || code !== 0) {
         status = 'failed';
         error = state.resultError || (runner === 'codex' ? codexLastError : null) || `${runnerLabel} kết thúc với mã lỗi ${code}.`;
+      } else if (!state.resultText) {
+        status = 'failed';
+        error = missingFirstVideo
+          ? `${runnerLabel} kết thúc đột ngột mà không tạo video demo và câu trả lời.`
+          : `${runnerLabel} kết thúc đột ngột mà không trả về câu trả lời.`;
+      } else if (missingFirstVideo && !state.denials.length) {
+        status = 'failed';
+        error = `${runnerLabel} không tạo video demo trong thư mục sản phẩm.`;
       }
       // After stop() the database is closed; the next start marks this row as interrupted.
       if (!stopped) {
@@ -253,6 +284,12 @@ export function createWorker(db, config) {
     const launchAgent = () => {
       if (state.cancelled || state.timedOut || stopped) return done(null, 1);
 
+      if (!isRevision) {
+        const staged = stagedDraftFile(stageOf(order.id));
+        const seedHash = fs.existsSync(staged) ? sha256File(staged) : null;
+        saveCapcutSeed.run(seedHash && seedHash !== order.capcut_stage_hash ? seedHash : null, order.id);
+      }
+
       const args = buildArgs(order, files, config, dir, isRevision, runner);
       const isScript = bin.endsWith('.js');
       const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
@@ -270,8 +307,8 @@ export function createWorker(db, config) {
       state.child = child;
 
       const promptText = isRevision
-        ? buildRevisionPrompt(order, files, outputDir, revision, { skillsDir: config.skillsDir })
-        : buildPrompt(order, files, outputDir, { skillsDir: config.skillsDir, pythonBin: config.pythonBin });
+        ? buildRevisionPrompt(order, files, outputDir, revision, { skillsDir: config.skillsDir, runner })
+        : buildPrompt(order, files, outputDir, { skillsDir: config.skillsDir, pythonBin: config.pythonBin, runner });
       child.on('error', (err) => done(err));
       child.on('close', (code) => done(null, code));
       child.stdin.on('error', () => {});
@@ -502,6 +539,22 @@ export function createWorker(db, config) {
       prepChild.on('close', (code) => {
         if (code !== 0 && !state.cancelled && !state.timedOut) {
           log.write(`[prep] Tiền xử lý kết thúc với mã ${code}, chuyển cho AI xử lý tiếp.\n`);
+        }
+        const replacedPath = path.join(workDir, 'replaced_uploads.json');
+        if (fs.existsSync(replacedPath)) {
+          try {
+            const replaced = JSON.parse(fs.readFileSync(replacedPath, 'utf8'));
+            const byPath = new Map(Object.entries(replaced).map(([k, v]) => [path.resolve(k).toLowerCase(), v]));
+            for (const file of files) {
+              const nextPath = byPath.get(path.resolve(file.stored_path).toLowerCase());
+              if (nextPath && fs.existsSync(nextPath)) {
+                updateFileStored.run(nextPath, fs.statSync(nextPath).size, file.id);
+              }
+            }
+            files = filesOf.all(order.id);
+          } catch (err) {
+            log.write(`[prep] Không cập nhật được đường dẫn file sau nén: ${err.message}\n`);
+          }
         }
         launchAgent();
       });

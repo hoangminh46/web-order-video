@@ -152,26 +152,34 @@ export function learnFromOrderDiff({
 function buildLearnPrompt(skill, { notes = '', fixedRules = '', videoPath = '' } = {}) {
   const sheetPath = path.join(skill.dir, 'references', 'reference_sheet.jpg');
   const hasSheet = fs.existsSync(sheetPath);
+  const tplPath = skill.tplPath.replaceAll('\\', '/');
+  const skillDirSlash = skill.dir.replaceAll('\\', '/');
   return `Bạn đang giúp tạo một skill biên tập video hoàn chỉnh trong hệ thống Web Order Video.
 
 Thư mục skill mới: ${skill.dir}
-Hãy đọc toàn bộ các file đã được trích xuất tự động từ project CapCut mẫu:
-- \`${skill.analysisPath}\`: Số liệu đo được từ \`draft_content.json\` (nhịp cắt, font chữ, kích thước, màu sắc, toạ độ chữ, animations, transitions, grade, beauty, nhạc, SFX).
-- \`${skill.tplPath}\`: Template CapCut đã trích xuất.
+Hãy đọc toàn bộ các dữ liệu đã được trích xuất tự động từ project CapCut mẫu:
+- \`${skill.analysisPath}\`: Số liệu đo được từ \`draft_content.json\` (nhịp cắt xuyên compound clip, nhóm style chữ \`textStyleGroups\` đã quy đổi sang \`px\`, font chữ đã copy vào \`assets/fonts/\`, ảnh/logo \`assets/el/\`, nhạc \`assets/music/\`, SFX \`assets/sfx/\`, animations, transitions, grade, beauty, keyframes).
+- \`${skill.tplPath}\`: Template CapCut đã trích xuất (\`anim\`, \`trans\`, \`grade\`, \`beauty\`, \`sfx\`).
 - \`${skill.styleMdPath}\` và \`${skill.skillMdPath}\`: Bản nháp ban đầu.
-${hasSheet ? `- \`${sheetPath}\`: Ảnh contact-sheet của video mẫu để quan sát trực quan bố cục.\n` : ''}${videoPath ? `- Video mẫu tham chiếu: \`${videoPath}\`\n` : ''}
+${hasSheet ? `- \`${sheetPath}\`: Ảnh contact-sheet của video/project mẫu — HÃY ĐỌC ẢNH NÀY để quan sát trực quan bố cục khung hình, vị trí chủ thể, kích thước & màu sắc chữ.\n` : ''}${videoPath ? `- Video mẫu tham chiếu: \`${videoPath}\`\n` : ''}
 Yêu cầu bổ sung từ chủ máy:
 - Quy chuẩn cố định (Fixed): ${fixedRules || '(suy luận hợp lý từ phân tích project mẫu)'}
 - Ghi chú phong cách (Free): ${notes || '(mô tả linh hoạt theo từng nội dung video)'}
 
+Lưu ý kỹ thuật quan trọng (bắt buộc tuân thủ):
+- Skill này chạy theo chế độ \`capcutMode: "plan"\` (dùng \`capcut.mjs build <order>/capcut/plan.json\` + \`render_plan_demo.py\`). Không giả định các script Python riêng như \`build.py\` hay \`planlib.py\` của skill khác.
+- Trong \`plan.json\`, luôn khai báo \`"template": "${tplPath}"\` để sử dụng được toàn bộ \`anim\` (\`in\`/\`out\`/\`loop\`), \`transition\`, \`grade\`, \`beauty\` trích từ project mẫu.
+- Mọi toạ độ \`x\`, \`y\` và kích thước chữ \`size\` trong \`plan.json\` đều tính bằng **px** trên canvas (tuyệt đối dùng \`sizePx\`, \`xPx\`, \`yPx\` trong \`draft_analysis.json\`, KHÔNG dùng đơn vị gốc của CapCut).
+- Font chữ, đồ hoạ, nhạc nền và SFX đã được copy vào \`${skillDirSlash}/assets/fonts/\`, \`assets/el/\`, \`assets/music/\`, \`assets/sfx/\` — hãy ghi rõ tên file và đường dẫn tuyệt đối tương ứng vào \`style.md\` và \`SKILL.md\` để Agent dựng order dùng trực tiếp.
+
 Nhiệm vụ của bạn:
 1. Viết lại \`${skill.styleMdPath}\` thật chi tiết, mạch lạc theo cấu trúc:
-   - Thông số kỹ thuật đo được từ project mẫu
-   - Quy chuẩn nhận diện thương hiệu / style (Fixed)
+   - Thông số kỹ thuật đo được từ project mẫu (khung hình, fps, nhịp cắt A-roll/B-roll, grade, beauty, keyframe zoom/chuyển động)
+   - Quy chuẩn nhận diện thương hiệu / style (Fixed): font cụ thể trong \`assets/fonts/\`, bảng role chữ (phụ đề / tiêu đề / nhấn mạnh kèm \`sizePx\`, \`xPx\`, \`yPx\`, màu hex, nền \`bg\`, shadow, animation), logo/overlay trong \`assets/el/\`
    - Phần linh hoạt theo từng video (Free)
-   - Quy tắc cắt A-roll, chèn B-roll, đặt chữ/phụ đề, hiệu ứng, âm thanh
-2. Viết lại \`${skill.skillMdPath}\` rõ ràng, thực tế, không để placeholder mơ hồ, hướng dẫn AI agent từng bước dựng video và xuất project CapCut theo đúng style này. Nhớ giữ lại bước kiểm tra \`work/prep_summary.md\` (để bỏ qua bước tách audio/Whisper/quét B-roll khi hệ thống đã tiền xử lý sẵn) và dùng lệnh \`render_plan_demo.py\` (nếu có trong \`prep_summary.md\`) để xuất video demo nhanh.
-3. Không sửa \`skill.json\` (chủ máy sẽ kiểm tra và bật trên web) và không xoá \`assets/tpl.json\` hay \`references/draft_analysis.json\`.
+   - Quy tắc cắt A-roll, chèn B-roll, đặt chữ/phụ đề, transition, SFX và nhạc nền
+2. Viết lại \`${skill.skillMdPath}\` rõ ràng, thực tế, không để placeholder mơ hồ, hướng dẫn AI agent từng bước dựng \`capcut/plan.json\` và xuất project CapCut + demo theo đúng style này. Nhớ giữ lại bước kiểm tra \`work/prep_summary.md\` (để bỏ qua bước tách audio/Whisper/quét B-roll khi hệ thống đã tiền xử lý sẵn) và dùng lệnh \`node <capcut.mjs> build\` + \`render_plan_demo.py\` (trong \`prep_summary.md\`).
+3. Không sửa \`skill.json\` (chủ máy sẽ kiểm tra và bật trên web) và không xoá \`assets/tpl.json\`, \`assets/fonts/\`, \`assets/el/\`, \`assets/music/\`, \`assets/sfx/\`, hay \`references/draft_analysis.json\`.
 4. Trả lời ngắn gọn bằng tiếng Việt về những quy luật chính đã tổng hợp được.`;
 }
 
@@ -181,7 +189,7 @@ export function createSkillLearner(config) {
   let stopped = false;
   const activeChildren = new Set();
 
-  function startAiRefinement(skill, { notes = '', fixedRules = '', videoPath = '', runner: requestedRunner } = {}) {
+  function startAiRefinement(skill, { notes = '', fixedRules = '', videoPath = '', runner: requestedRunner, onFinish } = {}) {
     const runner = normalizeRunner(requestedRunner || config.runner, 'claude');
     const id = nextJobId++;
     const job = {
@@ -213,11 +221,13 @@ export function createSkillLearner(config) {
 
     let lastText = '';
     let lastError = '';
+    let stderrTail = '';
     let finished = false;
     const finish = (err, code) => {
       if (finished) return;
       finished = true;
       activeChildren.delete(child);
+      try { onFinish?.(); } catch { /* ignore cleanup error */ }
       if (stopped) return;
       job.finishedAt = new Date().toISOString();
       if (err) {
@@ -225,7 +235,7 @@ export function createSkillLearner(config) {
         job.error = err.message;
       } else if (code !== 0) {
         job.status = 'failed';
-        job.error = lastError || `AI kết thúc với mã lỗi ${code}.`;
+        job.error = lastError || stderrTail.trim() || `AI kết thúc với mã lỗi ${code}.`;
       } else {
         job.status = 'done';
         job.summary = lastText || 'Đã hoàn thiện SKILL.md và references/style.md.';
@@ -234,6 +244,9 @@ export function createSkillLearner(config) {
 
     child.on('error', (err) => finish(err));
     child.on('close', (code) => finish(null, code));
+    child.stderr.on('data', (chunk) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1000);
+    });
     child.stdin.on('error', () => {});
     child.stdin.end(formatRunnerInput(prompt, config, runner));
 

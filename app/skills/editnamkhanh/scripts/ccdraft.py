@@ -1,4 +1,4 @@
-"""CapCut draft helpers shared by build.py and patch_text.py."""
+"""CapCut draft helpers shared by build.py."""
 import json
 import os
 import shutil
@@ -71,7 +71,7 @@ def check(d, root=None):
     paths = {}
     for m in d["materials"].get("videos", []):
         paths.setdefault(m["id"], set()).add(m["path"])
-    for i, p in paths.items():
+    for p in paths.values():
         if len(p) > 1:
             bad.append(f"one material id for different files: {sorted(os.path.basename(x) for x in p)}")
     for t in d["tracks"]:

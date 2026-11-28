@@ -50,3 +50,58 @@ print(json.dumps(hw))
   const res = spawnSync(PYTHON_BIN, ['-c', code], { encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stderr || res.stdout);
 });
+
+test('compute_aligned_segments splits Whisper segments across internal silence gaps to isolate stumbles', () => {
+  const code = `
+import json, sys, numpy as np
+sys.path.insert(0, ${JSON.stringify(path.dirname(TRANSCRIBE_MEDIA))})
+import transcribe_media as tm
+
+sr = 16000
+audio = np.zeros(int(6.0 * sr), dtype=np.float32)
+# Active speech at 0.50-1.60s (stumble) and 2.50-4.80s (clean take), silent 0.90s gap in between.
+t1 = np.arange(int(1.10 * sr)) / sr
+t2 = np.arange(int(2.30 * sr)) / sr
+audio[int(0.50 * sr):int(1.60 * sr)] = 0.2 * np.sin(2 * np.pi * 220 * t1)
+audio[int(2.50 * sr):int(4.80 * sr)] = 0.2 * np.sin(2 * np.pi * 220 * t2)
+
+segs = [{
+    "s": 0.45,
+    "e": 4.80,
+    "t": "Khi làm thì mình nên chọn gạch trước",
+    "w": [
+        {"w": "Khi", "s": 0.50, "e": 0.70},
+        {"w": "làm", "s": 0.70, "e": 0.95},
+        {"w": "thì", "s": 0.95, "e": 1.20},
+        {"w": "mình", "s": 1.20, "e": 1.45},
+        {"w": "nên", "s": 1.45, "e": 1.60},
+        {"w": "chọn", "s": 1.60, "e": 2.85},
+        {"w": "gạch", "s": 2.85, "e": 3.50},
+        {"w": "trước", "s": 3.50, "e": 4.75},
+    ],
+}]
+out = tm.compute_aligned_segments(segs, audio, sr)
+assert len(out) == 2, f"Expected 2 split islands, got {len(out)}: {out}"
+assert out[0]["suspect_retake"] is True
+assert out[1]["suspect_retake"] is True
+assert out[0]["onset_e"] < 1.80
+assert out[1]["onset_s"] >= 2.40
+assert "chọn" in out[1]["t"]
+
+# Verify retranscribe_fn populates accurate clean-take text when provided.
+calls = []
+def fake_retranscribe(a, b):
+    calls.append((a, b))
+    if a < 1.0:
+        return {"s": a, "e": b, "t": "Khi làm thì mình nên là...", "w": []}
+    return {"s": a, "e": b, "t": "Khi làm thì mình nên chọn gạch trước", "w": []}
+
+out2 = tm.compute_aligned_segments(segs, audio, sr, retranscribe_fn=fake_retranscribe)
+assert len(calls) == 2
+assert out2[0]["t"] == "Khi làm thì mình nên là..."
+assert out2[1]["t"] == "Khi làm thì mình nên chọn gạch trước"
+print(json.dumps(out, ensure_ascii=False))
+`;
+  const res = spawnSync(PYTHON_BIN, ['-c', code], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+});

@@ -552,7 +552,7 @@ function syncGlobalOrders(orders) {
   applySidebarStats();
 }
 
-function shell(content, { title = 'Web Order Video', navKey = 'edit', subKey = 'orders', back = null, titleExtra = null, subnavExtra = null } = {}) {
+function shell(content, { title = 'Web Order Video', navKey = 'edit', subKey = 'orders', back = null, subnavExtra = null } = {}) {
   const inEdit = navKey === 'edit';
   const navEditBadge = h('span', { class: 'nav-badge', hidden: true });
   const subOrdersBadge = !CLIENT && inEdit ? h('span', { class: 'subnav-badge', hidden: true }) : null;
@@ -602,8 +602,7 @@ function shell(content, { title = 'Web Order Video', navKey = 'edit', subKey = '
       h('header', { class: 'topbar' },
         h('div', { class: 'topbar-left' },
           back ? h('a', { class: 'topbar-back', href: back.href }, icon('back'), back.label) : null,
-          h('div', { class: 'topbar-title' }, title),
-          titleExtra),
+          h('div', { class: 'topbar-title' }, title)),
         h('div', { class: 'topbar-right' },
           renderNotifyButton(),
           h('span', { class: 'topbar-user' }, 'Xin chào, ', h('b', {}, userName), ' ·'),
@@ -2157,11 +2156,7 @@ function updateOrder(order) {
 // Skills
 
 async function refreshStyleCache() {
-  if (CLIENT) {
-    [state.styles, state.styleHints] = await Promise.all([api('/styles'), api('/style-hints')]);
-  } else {
-    [state.styles, state.styleHints] = await Promise.all([api('/styles'), api('/style-hints')]);
-  }
+  [state.styles, state.styleHints] = await Promise.all([api('/styles'), api('/style-hints')]);
 }
 
 function renderSkillEditor(detail, onSaved, onCancel) {
@@ -2227,9 +2222,113 @@ function renderSkillEditor(detail, onSaved, onCancel) {
     saveBtn));
 }
 
+function postLearnForm(fields, file, onProgress) {
+  if (!file) return api('/skills/learn', { method: 'POST', body: fields });
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) {
+      if (value !== undefined && value !== null && value !== '') form.append(key, value);
+    }
+    form.append('video', file);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}/skills/learn`);
+    xhr.setRequestHeader('x-app-request', '1');
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch { /* non-JSON error body */ }
+      if (xhr.status < 300) resolve(data);
+      else reject(new Error(data.error || 'Học skill thất bại.'));
+    };
+    xhr.onerror = () => reject(new Error('Mất kết nối khi upload video mẫu.'));
+    xhr.send(form);
+  });
+}
+
+function sampleVideoInput() {
+  let pickedFile = null;
+  const list = h('div', { class: 'roll-file-list' });
+  const wrap = h('div', { class: 'roll-picked' }, list);
+  wrap.hidden = true;
+
+  const renderPicked = () => {
+    if (!pickedFile) {
+      wrap.hidden = true;
+      list.replaceChildren();
+      return;
+    }
+    wrap.hidden = false;
+    list.replaceChildren(h('div', { class: 'file-row' },
+      h('span', { class: 'file-name', title: pickedFile.name }, pickedFile.name),
+      h('span', { class: 'muted small nowrap' }, formatSize(pickedFile.size)),
+      h('button', {
+        type: 'button',
+        class: 'ghost small',
+        title: 'Bỏ file này',
+        onclick: () => {
+          pickedFile = null;
+          renderPicked();
+        },
+      }, 'Bỏ')));
+  };
+
+  const setFile = (files) => {
+    const first = [...files].find(Boolean);
+    if (!first) return;
+    pickedFile = first;
+    renderPicked();
+  };
+
+  const fileInput = h('input', {
+    type: 'file',
+    accept: 'video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi',
+    class: 'visually-hidden',
+    onchange: () => {
+      setFile(fileInput.files);
+      fileInput.value = '';
+    },
+  });
+  const drop = h('label', {
+    class: 'dropzone',
+    ondragover: (e) => {
+      e.preventDefault();
+      drop.classList.add('over');
+    },
+    ondragleave: () => drop.classList.remove('over'),
+    ondrop: (e) => {
+      e.preventDefault();
+      drop.classList.remove('over');
+      setFile(e.dataTransfer.files);
+    },
+  }, fileInput, icon('upload'), 'Kéo video mẫu hoặc bấm để chọn');
+
+  const pathInput = h('input', { placeholder: 'D:\\Video\\thanh-pham-mau.mp4' });
+  const section = h('section', { class: 'roll' },
+    h('h3', {},
+      'Video thành phẩm mẫu',
+      h('span', { class: 'muted' }, 'tuỳ chọn — giúp AI nhìn bố cục chữ & màu')),
+    drop,
+    wrap,
+    h('details', { class: 'path-fold' },
+      h('summary', {}, 'Hoặc dán đường dẫn trên máy'),
+      pathInput));
+
+  return {
+    section,
+    file: () => pickedFile,
+    path: () => pathInput.value.trim(),
+    clear: () => {
+      pickedFile = null;
+      pathInput.value = '';
+      renderPicked();
+    },
+  };
+}
+
 function renderLearnCard(projectsData, onLearned) {
   const errBox = errorBox();
   const okBox = h('p', { class: 'ok-msg', hidden: true });
+  const uploadProgress = h('progress', { max: 1, value: 0, hidden: true });
   const projects = projectsData.projects ?? [];
   const projectSelect = h('select', {},
     h('option', { value: '' }, projects.length ? '-- Chọn project CapCut trên máy --' : '-- Không tìm thấy project trong thư mục CapCut --'),
@@ -2242,7 +2341,7 @@ function renderLearnCard(projectsData, onLearned) {
   const skillId = h('input', { placeholder: 'Ví dụ: editshopabc (để trống sẽ tự tạo từ tên)' });
   const label = h('input', { placeholder: 'Ví dụ: Shop ABC (review nhanh)' });
   const hint = h('input', { placeholder: 'Mô tả ngắn hiện dưới nút chọn style' });
-  const videoPath = h('input', { placeholder: 'Tuỳ chọn: đường dẫn file video thành phẩm mẫu (.mp4)' });
+  const sampleVideo = sampleVideoInput();
   const fixedRules = h('textarea', { rows: 2, placeholder: 'Ví dụ: Giữ nguyên font SVN-Product Sans, logo góc trên, màu nhấn vàng.' });
   const notes = h('textarea', { rows: 2, placeholder: 'Ví dụ: Mở đầu bằng câu hỏi sốc, B-roll phủ kín đoạn giữa, nhịp cắt nhanh.' });
   const mode = h('select', {},
@@ -2269,20 +2368,20 @@ function renderLearnCard(projectsData, onLearned) {
         errBox.hidden = true;
         okBox.hidden = true;
         submitBtn.disabled = true;
+        const pickedFile = sampleVideo.file();
+        uploadProgress.hidden = !pickedFile;
+        uploadProgress.value = 0;
         try {
-          const res = await api('/skills/learn', {
-            method: 'POST',
-            body: {
-              projectDir: projectDir.value,
-              skillId: skillId.value,
-              label: label.value,
-              hint: hint.value,
-              videoPath: videoPath.value,
-              fixedRules: fixedRules.value,
-              notes: notes.value,
-              mode: mode.value,
-            },
-          });
+          const res = await postLearnForm({
+            projectDir: projectDir.value,
+            skillId: skillId.value,
+            label: label.value,
+            hint: hint.value,
+            videoPath: sampleVideo.path(),
+            fixedRules: fixedRules.value,
+            notes: notes.value,
+            mode: mode.value,
+          }, pickedFile, (ratio) => { uploadProgress.value = ratio; });
           okBox.textContent = res.job
             ? `Đã trích xuất skill "${res.skill.id}" và đang cho ${runnerName(res.job.runner)} hoàn thiện SKILL.md & style.md ở nền.`
             : `Đã trích xuất xong skill "${res.skill.id}" (đang ở trạng thái Tắt để anh kiểm tra trước khi bật).`;
@@ -2291,7 +2390,7 @@ function renderLearnCard(projectsData, onLearned) {
           skillId.value = '';
           label.value = '';
           hint.value = '';
-          videoPath.value = '';
+          sampleVideo.clear();
           fixedRules.value = '';
           notes.value = '';
           projectSelect.value = '';
@@ -2299,6 +2398,7 @@ function renderLearnCard(projectsData, onLearned) {
         } catch (err) {
           showError(errBox, err);
         } finally {
+          uploadProgress.hidden = true;
           submitBtn.disabled = false;
         }
       },
@@ -2310,13 +2410,13 @@ function renderLearnCard(projectsData, onLearned) {
       h('label', { class: 'field' }, h('span', {}, 'Đường dẫn project CapCut'), projectDir),
       h('label', { class: 'field' }, h('span', {}, 'Tên hiển thị'), label)),
     h('label', { class: 'field' }, h('span', {}, 'Cách học'), mode),
+    sampleVideo.section,
+    uploadProgress,
     h('details', { class: 'skill-adv' },
-      h('summary', {}, 'Tuỳ chọn nâng cao (mã skill, video mẫu, quy tắc cố định…)'),
+      h('summary', {}, 'Tuỳ chọn nâng cao (mã skill, mô tả ngắn, quy tắc cố định…)'),
       h('div', { class: 'skill-editor-grid' },
         h('label', { class: 'field' }, h('span', {}, 'Mã skill (ID)'), skillId),
-        h('label', { class: 'field' }, h('span', {}, 'Mô tả ngắn'), hint),
-        h('label', { class: 'field' }, h('span', {}, 'Video thành phẩm mẫu (tuỳ chọn)'), videoPath),
-        h('span', {})),
+        h('label', { class: 'field' }, h('span', {}, 'Mô tả ngắn'), hint)),
       h('div', { class: 'skill-editor-grid' },
         h('label', { class: 'field' }, h('span', {}, 'Điểm cố định (Fixed)'), fixedRules),
         h('label', { class: 'field' }, h('span', {}, 'Ghi chú phong cách (Free)'), notes))),

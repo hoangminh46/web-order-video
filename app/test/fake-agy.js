@@ -32,6 +32,10 @@ emit({ event: 'step_update', step_update: { conversation_id, step_index: 2, stat
 if (prompt.includes('MODE_ERROR')) {
   emit({ event: 'result', result: { conversation_id, status: 'ERROR', response: '', error: 'agy lỗi thử nghiệm', usage } });
   process.exit(1);
+} else if (prompt.includes('MODE_EMPTY')) {
+  emit({ event: 'result', result: { conversation_id, status: 'SUCCESS', response: '', usage } });
+} else if (prompt.includes('MODE_NO_VIDEO')) {
+  emit({ event: 'result', result: { conversation_id, status: 'SUCCESS', response: 'Chưa render video demo', usage } });
 } else if (resumed) {
   fs.writeFileSync('output/ket-qua.mp4', 'agy video v2');
   emit({ event: 'result', result: { conversation_id, status: 'SUCCESS', response: 'Đã sửa bằng agy', usage } });

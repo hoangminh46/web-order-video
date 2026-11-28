@@ -6,21 +6,66 @@ import { fileURLToPath } from 'node:url';
 
 const TEMPLATE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'capcut-template.json');
 export const CAPCUT_TOOL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'capcut.mjs');
-export const STAGE_PROJECT = 'project';
+const STAGE_PROJECT = 'project';
 export const STAGE_NAME = 'order';
 
 const PHOTO_DURATION = 10_800_000_000;
 const DEFAULT_TEXT_SIZE = 80;
 const OVERLAP_TOLERANCE = 1000;
 const TEXT_RENDER_BASE = 14000;
-// Measured by the dailychitrang skill: 1 CapCut size unit is 5.05 px on a 1080 wide canvas at scale 1.
-const PX_PER_SIZE = 5.05;
+// Calibrated against CapCut Windows vs Pillow render_plan_demo.py: 1 CapCut size unit renders ~6.8 px at scale 1 on 1080px width.
+const PX_PER_SIZE = 6.8;
 // Average glyph width as a share of font size: only good enough to catch a line that plainly runs off the frame.
 const AVERAGE_GLYPH_WIDTH = 0.55;
-const KF = { x: 'KFTypePositionX', y: 'KFTypePositionY', scale: 'KFTypeScaleX', opacity: 'KFTypeGlobalAlpha' };
+const KF = { x: 'KFTypePositionX', y: 'KFTypePositionY', scale: 'KFTypeScaleX', opacity: 'KFTypeAlpha' };
+const TEXT_BG_FLAG = 16;
 
-const loadTemplate = () => JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8'));
-export const animationNames = () => Object.keys(loadTemplate().anim);
+// Dead cache paths from another OS (e.g. /Users/... on Windows) trigger CapCut "Couldn't apply feature" errors.
+const clearMissingCachePath = (obj) => {
+  if (obj && typeof obj === 'object' && typeof obj.path === 'string' && obj.path && !fs.existsSync(obj.path)) {
+    obj.path = '';
+  }
+  return obj;
+};
+
+const loadTemplate = (templatePath = null) => {
+  const base = JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8'));
+  base.trans ??= {};
+  base.grade ??= {};
+  base.beauty ??= [];
+  if (templatePath && fs.existsSync(templatePath)) {
+    const extra = JSON.parse(fs.readFileSync(templatePath, 'utf8'));
+    for (const [name, entry] of Object.entries(extra.anim ?? {})) {
+      const animObj = Array.isArray(entry?.animations) ? entry.animations[0] : entry;
+      if (animObj && typeof animObj === 'object' && animObj.name) {
+        base.anim[name] = animObj;
+      }
+    }
+    if (extra.trans && typeof extra.trans === 'object') {
+      Object.assign(base.trans, extra.trans);
+    }
+    if (extra.grade && typeof extra.grade === 'object') {
+      base.grade = extra.grade;
+    }
+    if (Array.isArray(extra.beauty)) {
+      base.beauty = extra.beauty;
+    }
+  }
+  for (const entry of Object.values(base.anim ?? {})) clearMissingCachePath(entry);
+  for (const entry of Object.values(base.trans ?? {})) clearMissingCachePath(entry);
+  for (const entry of Object.values(base.grade ?? {})) clearMissingCachePath(entry);
+  for (const entry of base.beauty ?? []) clearMissingCachePath(entry);
+  return base;
+};
+export const templateCapabilities = (templatePath = null) => {
+  const tpl = loadTemplate(templatePath);
+  return {
+    animations: Object.keys(tpl.anim),
+    transitions: Object.keys(tpl.trans),
+    grade: Object.keys(tpl.grade),
+    beautyCount: tpl.beauty.length,
+  };
+};
 const clone = (value) => structuredClone(value);
 const us = (seconds) => Math.round(seconds * 1_000_000);
 // CapCut's id shape: upper case head, lower case tail.
@@ -38,17 +83,23 @@ export function sha256File(file) {
 
 // Rotated phone footage reports its stored size, while CapCut needs the size it is displayed at.
 export function probeMedia(file) {
-  const result = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height:stream_side_data=rotation:stream_tags=rotate', '-of', 'json', file], { encoding: 'utf8', windowsHide: true });
+  const result = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate:stream_side_data=rotation:stream_tags=rotate', '-of', 'json', file], { encoding: 'utf8', windowsHide: true });
   if (result.status !== 0) throw new Error(`ffprobe không đọc được ${file}`);
   const info = JSON.parse(result.stdout);
   const video = info.streams.find((s) => s.codec_type === 'video');
   const rotation = Number(video?.tags?.rotate ?? video?.side_data_list?.find((d) => 'rotation' in d)?.rotation ?? 0);
   const swap = Math.abs(rotation) % 180 === 90;
+  const parseRate = (rate) => {
+    if (!rate || typeof rate !== 'string') return 0;
+    const [num, den] = rate.split('/').map(Number);
+    return den ? num / den : (Number.isFinite(num) ? num : 0);
+  };
   return {
     duration: Number(info.format.duration) || 0,
     width: (swap ? video?.height : video?.width) ?? 0,
     height: (swap ? video?.width : video?.height) ?? 0,
     hasAudio: info.streams.some((s) => s.codec_type === 'audio'),
+    fps: parseRate(video?.avg_frame_rate) || parseRate(video?.r_frame_rate) || 0,
   };
 }
 
@@ -81,7 +132,21 @@ export function validatePlan(plan, probe = probeMedia, exists = fs.existsSync) {
   const errors = [];
   if (!Array.isArray(plan?.canvas) || plan.canvas.length !== 2 || !plan.canvas.every((n) => n > 0)) errors.push('canvas phải là [rộng, cao]');
   if (!Array.isArray(plan?.tracks) || !plan.tracks.length) return [...errors, 'plan chưa có track nào'];
-  const known = animationNames();
+  let tplPath = null;
+  if (plan.template !== undefined && plan.template !== null && plan.template !== '') {
+    if (typeof plan.template !== 'string' || !path.isAbsolute(plan.template)) errors.push('template phải là đường dẫn tuyệt đối tới tpl.json');
+    else if (!exists(plan.template)) errors.push(`không thấy template ${plan.template}`);
+    else tplPath = plan.template;
+  }
+  let caps;
+  try {
+    caps = templateCapabilities(tplPath && fs.existsSync(tplPath) ? tplPath : null);
+  } catch {
+    errors.push(`template không hợp lệ: ${tplPath}`);
+    caps = templateCapabilities(null);
+  }
+  const known = caps.animations;
+  const knownTrans = caps.transitions;
   const durations = new Map();
   const durationOf = (file) => {
     if (!durations.has(file)) durations.set(file, probe(file));
@@ -105,15 +170,25 @@ export function validatePlan(plan, probe = probeMedia, exists = fs.existsSync) {
       checkKeyframes(item, where, errors);
       if (track.type === 'text') {
         if (!textOf(item)) errors.push(`${where}: thiếu text`);
-        for (const color of [item.color, ...(item.runs ?? []).map((r) => r.color)]) {
+        for (const color of [item.color, item.bg?.color, item.stroke?.color, ...(item.runs ?? []).map((r) => r.color)]) {
           if (color !== undefined && !isHex(color)) errors.push(`${where}: màu phải dạng #RRGGBB`);
         }
         // No silent fallback: a default font is how the project ends up looking different from the demo.
-        const font = item.font ?? plan.font;
-        if (!font) errors.push(`${where}: thiếu font, hãy dùng đúng file font của video demo`);
-        else if (!/\.(ttf|otf)$/i.test(font)) errors.push(`${where}: CapCut chỉ đọc font .ttf hoặc .otf (${font})`);
-        else if (!path.isAbsolute(font) || !exists(font)) errors.push(`${where}: không thấy font ${font}`);
-        for (const name of [item.in, item.out]) {
+        const defaultFont = item.font ?? plan.font;
+        const fontsToCheck = item.runs?.length
+          ? item.runs.map((r) => r.font ?? defaultFont)
+          : [defaultFont];
+        for (const font of fontsToCheck) {
+          if (!font) errors.push(`${where}: thiếu font, hãy dùng đúng file font của video demo`);
+          else if (!/\.(ttf|otf)$/i.test(font)) errors.push(`${where}: CapCut chỉ đọc font .ttf hoặc .otf (${font})`);
+          else if (!path.isAbsolute(font) || !exists(font)) errors.push(`${where}: không thấy font ${font}`);
+        }
+        for (const run of item.runs ?? []) {
+          if (run.size !== undefined && (!isNumber(run.size) || run.size <= 0)) {
+            errors.push(`${where}: run.size phải lớn hơn 0`);
+          }
+        }
+        for (const name of [item.in, item.out, item.loop]) {
           if (name && !known.includes(name)) errors.push(`${where}: không có animation "${name}"`);
         }
         return;
@@ -127,6 +202,12 @@ export function validatePlan(plan, probe = probeMedia, exists = fs.existsSync) {
         return;
       }
       if (track.type === 'image') return;
+      if (track.type === 'video' && item.transition) {
+        const tName = typeof item.transition === 'string' ? item.transition : item.transition.name;
+        const tDur = typeof item.transition === 'object' ? item.transition.dur : undefined;
+        if (!tName || !knownTrans.includes(tName)) errors.push(`${where}: không có transition "${tName}"`);
+        if (tDur !== undefined && (!isNumber(tDur) || tDur <= 0)) errors.push(`${where}: transition.dur phải lớn hơn 0`);
+      }
       const available = durationOf(item.file).duration;
       if ((item.from ?? 0) + item.dur * (item.speed ?? 1) > available + 0.05) {
         errors.push(`${where}: vượt quá độ dài file (${available.toFixed(2)}s)`);
@@ -176,7 +257,7 @@ function keyframeList(prop, points, base, speed, convert) {
 
 // Turns a plan into CapCut's own draft format. Every plan item becomes one segment the user can select by itself.
 export function buildDraft(plan, probe = probeMedia) {
-  const tpl = loadTemplate();
+  const tpl = loadTemplate(plan.template || null);
   const [W, H] = plan.canvas;
   const nx = (x) => (x - W / 2) / (W / 2);
   const ny = (y) => (H / 2 - y) / (H / 2);
@@ -200,9 +281,11 @@ export function buildDraft(plan, probe = probeMedia) {
     return added;
   };
 
+  let maxVideoFps = 0;
   const visualMaterial = (file, kind) => {
     if (media.has(file)) return media.get(file);
     const info = probe(file);
+    if (kind === 'video' && isNumber(info.fps) && info.fps > maxVideoFps) maxVideoFps = info.fps;
     const material = clone(kind === 'image' ? tpl.photoMat : tpl.video.mat);
     Object.assign(material, {
       id: newId(),
@@ -236,7 +319,34 @@ export function buildDraft(plan, probe = probeMedia) {
     return material;
   };
 
-  const visualSegment = (item, kind, render, isMain) => {
+  const isItemCovered = (trackIndex, item) => {
+    const start = item.at;
+    const end = item.at + item.dur;
+    const spans = [];
+    for (let j = trackIndex + 1; j < plan.tracks.length; j += 1) {
+      const upper = plan.tracks[j];
+      if (upper.type !== 'video') continue;
+      for (const up of upper.items ?? []) {
+        const upScale = up.keyframes?.scale?.[0]?.[1] ?? up.scale ?? 1;
+        const upOpacity = up.opacity ?? 1;
+        const fades = up.keyframes?.opacity?.some(([, v]) => v < 0.99);
+        if (upScale < 0.99 || upOpacity < 0.99 || fades) continue;
+        if (up.at < end && up.at + up.dur > start) {
+          spans.push([Math.max(start, up.at), Math.min(end, up.at + up.dur)]);
+        }
+      }
+    }
+    if (!spans.length) return false;
+    spans.sort((a, b) => a[0] - b[0]);
+    let cursor = start;
+    for (const [s, e] of spans) {
+      if (s > cursor + 0.002) return false;
+      if (e > cursor) cursor = e;
+    }
+    return cursor >= end - 0.002;
+  };
+
+  const visualSegment = (item, kind, render, isMain, trackIndex) => {
     const material = visualMaterial(item.file, kind);
     const speed = kind === 'image' ? 1 : item.speed ?? 1;
     const from = kind === 'image' ? 0 : item.from ?? 0;
@@ -268,6 +378,41 @@ export function buildDraft(plan, probe = probeMedia) {
     const convert = { x: nx, y: ny, scale: scaleOf, opacity: (v) => v };
     segment.common_keyframes = Object.entries(item.keyframes ?? {})
       .map(([prop, points]) => keyframeList(prop, points, from, kind === 'image' ? 1 : speed, convert[prop]));
+    if (kind === 'video') {
+      const gradeSpec = item.grade ?? plan.grade;
+      if (gradeSpec && Object.keys(tpl.grade).length) {
+        const entries = gradeSpec === true
+          ? Object.entries(tpl.grade).map(([k, eff]) => [k, eff?.value])
+          : Object.entries(gradeSpec);
+        for (const [etype, val] of entries) {
+          if (!tpl.grade[etype] || !isNumber(val)) continue;
+          const eff = clone(tpl.grade[etype]);
+          eff.id = newId();
+          eff.value = val;
+          (store.effects ??= []).push(eff);
+          segment.extra_material_refs.push(eff.id);
+        }
+      }
+      if (item.beauty === true && tpl.beauty.length && !isItemCovered(trackIndex, item)) {
+        for (const proto of tpl.beauty) {
+          const eff = clone(proto);
+          eff.id = newId();
+          (store.effects ??= []).push(eff);
+          segment.extra_material_refs.push(eff.id);
+        }
+      }
+      if (item.transition) {
+        const tName = typeof item.transition === 'string' ? item.transition : item.transition.name;
+        const tDur = typeof item.transition === 'object' ? item.transition.dur : undefined;
+        if (tpl.trans[tName]) {
+          const tr = clone(tpl.trans[tName]);
+          tr.id = newId();
+          if (isNumber(tDur)) tr.duration = us(tDur);
+          (store.transitions ??= []).push(tr);
+          segment.extra_material_refs.push(tr.id);
+        }
+      }
+    }
     return segment;
   };
 
@@ -279,39 +424,92 @@ export function buildDraft(plan, probe = probeMedia) {
     const px = item.size ?? DEFAULT_TEXT_SIZE;
     const size = Math.round((px / PX_PER_SIZE) * 100) / 100;
     const alpha = item.opacity ?? 1;
+    const bgSpec = item.bg ? (item.bg === true ? {} : item.bg) : null;
+    const shadowSpec = item.shadow;
+    const hasShadow = shadowSpec === false
+      ? false
+      : typeof shadowSpec === 'number'
+        ? shadowSpec > 0
+        : shadowSpec && typeof shadowSpec === 'object'
+          ? (shadowSpec.alpha ?? 0.45) > 0
+          : Boolean(material.has_shadow);
+    const shadowAlpha = hasShadow
+      ? (typeof shadowSpec === 'number'
+        ? shadowSpec
+        : shadowSpec && typeof shadowSpec === 'object'
+          ? (shadowSpec.alpha ?? 0.45)
+          : (material.shadow_alpha ?? 0.45))
+      : 0;
+    const shadowColor = shadowSpec && typeof shadowSpec === 'object'
+      ? (shadowSpec.color ?? '#000000')
+      : (material.shadow_color ?? '#000000');
+
     const base = JSON.parse(material.content).styles[0];
     let cursor = 0;
+    const seenFonts = [];
     const styles = runs.map((run) => {
       const style = clone(base);
       const color = rgb(run.color ?? item.color ?? '#FFFFFF');
+      const runFont = (run.font ?? font).replaceAll('\\', '/');
+      const runSize = run.size ? Math.round((run.size / PX_PER_SIZE) * 100) / 100 : size;
       style.range = [cursor, cursor + run.text.length];
       cursor += run.text.length;
-      style.size = size;
-      style.font.path = font;
+      style.size = runSize;
+      style.font.path = runFont;
+      if (runFont && !seenFonts.includes(runFont)) seenFonts.push(runFont);
       // Opacity lives in the fill: CapCut resets clip.alpha on text to 1 when it saves.
       style.fill = { alpha, content: { render_type: 'solid', solid: { color, alpha } } };
       if (item.stroke) style.strokes = [{ content: { render_type: 'solid', solid: { color: rgb(item.stroke.color) } }, mode: 0, width: item.stroke.width ?? 0.07 }];
+      if (hasShadow) {
+        style.shadows = [{
+          thickness_projection_distance: 0,
+          diffuse: 0.025,
+          angle: -45,
+          thickness_projection_enable: false,
+          content: { render_type: 'solid', solid: { color: rgb(shadowColor) } },
+          distance: 5,
+          thickness_projection_angle: -45,
+          alpha: shadowAlpha,
+        }];
+      } else {
+        delete style.shadows;
+      }
       return style;
     });
     material.content = JSON.stringify({ styles, text: runs.map((run) => run.text).join('') });
+    const baseCheckFlag = Number.isInteger(material.check_flag) ? material.check_flag : 39;
     Object.assign(material, {
       type: 'text',
-      font_size: size,
+      words: { start_time: [], end_time: [], text: [] },
+      font_size: styles[0]?.size ?? size,
       font_path: font,
       text_color: item.color ?? '#FFFFFF',
       text_alpha: alpha,
       alignment: { left: 0, center: 1, right: 2 }[item.align ?? 'center'] ?? 1,
       letter_spacing: item.tracking ?? 0,
+      is_rich_text: seenFonts.length > 1 || runs.length > 1,
+      fonts: seenFonts.length > 1
+        ? seenFonts.map((fp) => ({ id: '', path: fp, resource_id: '', title: path.basename(fp, path.extname(fp)) }))
+        : material.fonts,
+      check_flag: bgSpec ? (baseCheckFlag | TEXT_BG_FLAG) : (baseCheckFlag & ~TEXT_BG_FLAG),
+      background_style: bgSpec ? (bgSpec.style ?? 1) : 0,
+      background_color: bgSpec ? (bgSpec.color ?? '#000000') : '',
+      background_alpha: bgSpec ? (bgSpec.alpha ?? 0.4) : 1.0,
+      background_round_radius: bgSpec ? (bgSpec.radius ?? 0.15) : 0.0,
+      background_fill: '',
+      has_shadow: hasShadow,
+      shadow_alpha: shadowAlpha,
+      shadow_color: shadowColor,
     });
     (store.texts ??= []).push(material);
     const segment = clone(tpl.text.seg);
     segment.id = newId();
     segment.material_id = material.id;
     segment.extra_material_refs = [];
-    const animations = [[item.in, 0.5], [item.out, 0.3]].filter(([name]) => name).map(([name, share]) => {
+    const animations = [[item.in, 0.5], [item.out, 0.3], [item.loop, 1.0]].filter(([name]) => name).map(([name, share]) => {
       const animation = clone(tpl.anim[name]);
       animation.start = 0;
-      animation.duration = Math.floor(Math.min(animation.duration, us(item.dur) * share));
+      animation.duration = share >= 1 ? us(item.dur) : Math.floor(Math.min(animation.duration, us(item.dur) * share));
       return animation;
     });
     if (animations.length) {
@@ -361,7 +559,8 @@ export function buildDraft(plan, probe = probeMedia) {
   let render = 0;
   let hasMain = false;
   let total = 0;
-  for (const track of plan.tracks) {
+  for (let trackIndex = 0; trackIndex < plan.tracks.length; trackIndex += 1) {
+    const track = plan.tracks[trackIndex];
     const type = track.type === 'image' ? 'video' : track.type;
     const isMain = type === 'video' && !hasMain;
     if (isMain) hasMain = true;
@@ -385,7 +584,7 @@ export function buildDraft(plan, probe = probeMedia) {
     for (const item of [...track.items].sort((a, b) => a.at - b.at)) {
       const segment = track.type === 'text' ? textSegment(item, trackRender)
         : track.type === 'audio' ? audioSegment(item, audioKind)
-          : visualSegment(item, track.type, trackRender, isMain);
+          : visualSegment(item, track.type, trackRender, isMain, trackIndex);
       segment.track_render_index = draft.tracks.length;
       out.segments.push(segment);
       total = Math.max(total, us(item.at) + us(item.dur));
@@ -393,6 +592,11 @@ export function buildDraft(plan, probe = probeMedia) {
     draft.tracks.push(out);
   }
   draft.duration = total;
+  if (isNumber(plan.fps) && plan.fps > 0) {
+    draft.fps = plan.fps;
+  } else if (maxVideoFps > 0 && maxVideoFps <= 35) {
+    draft.fps = 30;
+  }
   return draft;
 }
 
