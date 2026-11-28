@@ -89,11 +89,15 @@ def draw_text(bg, it, default_font):
     for n, ln in enumerate(lines):
         x = it["x"] - widths[n] / 2
         y = y0 + n * line_h
+        stroke = it.get("stroke") if isinstance(it.get("stroke"), dict) else None
         for s, rs, rf, rc in ln:
             f = ImageFont.truetype(rf, max(8, int(rs)))
+            sw = int(round(float(stroke.get("width", 0)) * rs * 0.5)) if stroke else 0
+            sc = hex_rgba(stroke.get("color", "#1A1A1A")) if stroke else None
             for ch in s:
-                d.text((x + 3, y + 4), ch, font=f, fill=(0, 0, 0, 150), anchor="lm")
-                d.text((x, y), ch, font=f, fill=rc, anchor="lm")
+                if it.get("shadow") is not False:
+                    d.text((x + 3, y + 4), ch, font=f, fill=(0, 0, 0, 150), anchor="lm")
+                d.text((x, y), ch, font=f, fill=rc, anchor="lm", stroke_width=sw, stroke_fill=sc)
                 x += f.getlength(ch) + tr_ratio * rs
 
 
@@ -112,9 +116,13 @@ def still(i_t):
         sec = float(chosen.get("from") or 0.0) + lt * float(chosen.get("speed") or 1.0)
         bg = grab(chosen["file"], sec, f"{tmp}/{i}.png")
         sc = interp((chosen.get("keyframes") or {}).get("scale"), lt, float(chosen.get("scale") or 1.0))
-        if sc > 1.01:
-            big = bg.resize((int(W * sc), int(H * sc)))
-            bg = big.crop(((big.width - W) // 2, (big.height - H) // 2, (big.width + W) // 2, (big.height + H) // 2))
+        dx = int(round(float(chosen.get("x", W / 2)) - W / 2))
+        dy = int(round(float(chosen.get("y", H / 2)) - H / 2))
+        if abs(sc - 1.0) > 0.01 or dx or dy:
+            big = bg.resize((max(1, int(W * sc)), max(1, int(H * sc))))
+            canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+            canvas.paste(big, ((W - big.width) // 2 + dx, (H - big.height) // 2 + dy))
+            bg = canvas
 
     for tr in i_tracks:
         for it in tr.get("items", []):
@@ -152,7 +160,16 @@ if not times:
 with ThreadPoolExecutor(6) as ex:
     frames = list(ex.map(still, enumerate(times)))
 
-font = ImageFont.truetype("arial.ttf", 20)
+def _label_font():
+    for name in ("arial.ttf", "Arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf", "DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(name, 20)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+font = _label_font()
 PER, COLS = 16, 8
 for n in range(0, len(frames), PER):
     part = frames[n:n + PER]

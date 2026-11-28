@@ -227,9 +227,12 @@ export function buildPrompt(order, files, outputDir, options = {}) {
     ? `\n- Dùng sẵn Python tại \`${options.pythonBin}\` (đã cài đủ thư viện); KHÔNG tạo \`.venv\` mới hay chạy \`pip install\`.`
     : '';
   const hasPlanlib = skill && fs.existsSync(path.join(skill.dir, 'scripts', 'planlib.py'));
+  const hasPlanTemplate = skill && fs.existsSync(path.join(skill.dir, 'scripts', 'plan_template.py'));
   const readList = hasPlanlib
     ? '`SKILL.md`, `references/style.md` và chữ ký hàm của `planlib.py` / `plan_template.py`'
-    : '`SKILL.md`, `references/style.md` và `references/draft_analysis.json`';
+    : hasPlanTemplate
+      ? '`SKILL.md`, `references/style.md` và `scripts/plan_template.py` của skill'
+      : '`SKILL.md`, `references/style.md` và `references/draft_analysis.json`';
   const tokenRule = `\n- Đọc gọn để tiết kiệm token: chỉ đọc ${readList}; KHÔNG đọc mã nguồn backend (\`worker.js\`, \`capcut.js\`, \`claude.js\`, \`build.py\`, \`tpl.json\`).${pythonNote}${prepNote}`;
 
   return `Bạn nhận một order edit video từ web quản lý cá nhân của chủ máy. Chủ máy đã xem và duyệt order này.

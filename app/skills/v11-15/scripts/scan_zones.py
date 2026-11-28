@@ -1,30 +1,82 @@
-"""Analyze real video frames (1080x1920) to locate clean negative space, bright/cluttered areas, and speaker position.
+"""Analyze real video frames (1080x1920) to locate clean negative space, bright/red/cluttered areas, and speaker position.
 
 Can be run standalone inside an order's `work/` folder:
-    PYTHONUTF8=1 python scan_zones.py
+    python scan_zones.py
 
 Or imported by `v11lib.py` for automated contrast, person-overlap, and smart `best_y()` placement.
+
+Speaker detection uses OpenCV face detection (head + body region below the face). Skin colour alone is only a
+fallback together with motion, because wood, cotto/terracotta tiles and beige marble sit inside the skin range
+and would otherwise be flagged as a person on every showroom shot.
 """
 import json
 import os
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
 
 sys.stdout.reconfigure(encoding="utf-8")
+try:  # silence OpenCV's internal "[ WARN:0@...]" backend notices so they are not mistaken for plan warnings
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+except AttributeError:
+    pass
 SW, SH = 540, 960  # half-res 1080x1920 for fast analysis
 _FRAME_CACHE = {}
+_MASK_CACHE = {}
 
+# Full-res px bands. "Upper" is the main kinetic title zone (y 460-680) used by pair()/compare_hook().
 BANDS = [
-    ("Top",    220, 400),
-    ("Upper",  400, 640),
-    ("Center", 640, 1080),
+    ("Top",    220, 460),
+    ("Upper",  460, 680),
+    ("Center", 680, 1080),
     ("Lower",  1080, 1360),
     ("Bottom", 1360, 1580),
 ]
+TITLE_X0, TITLE_X1 = 240, 840  # central title column (full-res px)
+
+_YUNET_MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "models", "face_detection_yunet_2023mar.onnx")
+
+
+def _load_face_detectors():
+    """YuNet (OpenCV >= 4.8, incl. 5.x) when the bundled model exists, else Haar cascades (OpenCV 4.x), else none."""
+    if hasattr(cv2, "FaceDetectorYN_create") and os.path.exists(_YUNET_MODEL):
+        try:
+            return "yunet", cv2.FaceDetectorYN_create(_YUNET_MODEL, "", (SW, SH), 0.6, 0.3, 50)
+        except cv2.error:
+            pass
+    if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data"):
+        names = ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml")
+        cascades = [c for c in (cv2.CascadeClassifier(os.path.join(cv2.data.haarcascades, n)) for n in names) if not c.empty()]
+        if cascades:
+            return "haar", cascades
+    print("[scan_zones] no face detector available — speaker detection falls back to motion + skin.", file=sys.stderr)
+    return None, None
+
+
+_DET_KIND, _DET = _load_face_detectors()
+_DET_LOCK = threading.Lock()
+
+
+def _detect_faces(img):
+    """Return [(x, y, w, h)] face boxes on a half-res BGR frame."""
+    if _DET_KIND == "yunet":
+        with _DET_LOCK:
+            _, res = _DET.detect(np.ascontiguousarray(img))
+        return [] if res is None else [tuple(int(v) for v in r[:4]) for r in res]
+    if _DET_KIND == "haar":
+        gray = cv2.equalizeHist(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+        faces = []
+        for casc in _DET:
+            for flip in (False, True):
+                g = cv2.flip(gray, 1) if flip else gray
+                for (x, y, w, h) in casc.detectMultiScale(g, scaleFactor=1.1, minNeighbors=6, minSize=(18, 18)):
+                    faces.append((int(SW - x - w) if flip else int(x), int(y), int(w), int(h)))
+        return faces
+    return []
 
 
 def grab_frame(path, sec):
@@ -47,8 +99,41 @@ def grab_frame(path, sec):
     return img
 
 
+def _skin_mask(img):
+    ycrcb = cv2.cvtColor(img, cv2.COLOR_BGR2YCrCb)
+    return (ycrcb[:, :, 1] >= 133) & (ycrcb[:, :, 1] <= 173) & (ycrcb[:, :, 2] >= 77) & (ycrcb[:, :, 2] <= 127)
+
+
+def _red_mask(img):
+    """Saturated red/orange/brick pixels: where #FF3000 / #B83A1B text loses contrast."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    return ((h <= 14) | (h >= 168)) & (s >= 90) & (v >= 60)
+
+
+def person_mask(img):
+    """Boolean half-res mask of the speaker (head + torso below each detected face), or None if no face found."""
+    key = id(img)
+    if key in _MASK_CACHE:
+        return _MASK_CACHE[key]
+    faces = [f for f in _detect_faces(img) if f[2] >= 12 and f[3] >= 12]
+    if not faces:
+        _MASK_CACHE[key] = None
+        return None
+    mask = np.zeros((SH, SW), bool)
+    for x, y, w, h in faces:
+        # head (with hair) + shoulders/torso widening below the face down to the frame bottom
+        mask[max(0, y - int(0.45 * h)):min(SH, y + h), max(0, x - int(0.25 * w)):min(SW, x + w + int(0.25 * w))] = True
+        mask[min(SH, y + h):, max(0, x - int(1.1 * w)):min(SW, x + w + int(1.1 * w))] = True
+    _MASK_CACHE[key] = mask
+    return mask
+
+
 def analyze_crop(path, sec, x0, y0, x1, y1):
-    """Measure background luma, bright ratio, edge busyness, and skin ratio inside a 1080x1920 box."""
+    """Measure background luma, bright/red ratio, edge busyness, skin ratio and speaker coverage inside a 1080x1920 box.
+
+    `person_pct` is the share of the box covered by a detected speaker (None when no face detector is available).
+    """
     img = grab_frame(path, sec)
     if img is None:
         return None
@@ -60,13 +145,15 @@ def analyze_crop(path, sec, x0, y0, x1, y1):
     crop = img[sy0:sy1, sx0:sx1]
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F))
-    ycrcb = cv2.cvtColor(crop, cv2.COLOR_BGR2YCrCb)
-    skin = (ycrcb[:, :, 1] >= 133) & (ycrcb[:, :, 1] <= 173) & (ycrcb[:, :, 2] >= 77) & (ycrcb[:, :, 2] <= 127)
+    pm = person_mask(img)
     return {
         "luma": float(gray.mean()),
         "bright_pct": float((gray > 190).mean()),
         "busy": float(lap.mean()),
-        "skin_pct": float(skin.mean()),
+        "skin_pct": float(_skin_mask(crop).mean()),
+        "red_pct": float(_red_mask(crop).mean()),
+        # None only when no face detector is installed (callers then fall back to skin); no face found -> 0.0
+        "person_pct": float(pm[sy0:sy1, sx0:sx1].mean()) if pm is not None else (0.0 if _DET_KIND else None),
     }
 
 
@@ -77,27 +164,33 @@ def analyze_frame_bands(path, sec, with_motion=False):
         return []
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F))
-    ycrcb = cv2.cvtColor(img, cv2.COLOR_BGR2YCrCb)
-    skin = (ycrcb[:, :, 1] >= 133) & (ycrcb[:, :, 1] <= 173) & (ycrcb[:, :, 2] >= 77) & (ycrcb[:, :, 2] <= 127)
+    skin = _skin_mask(img)
+    pm = person_mask(img)
     diff = None
-    if with_motion:
+    if with_motion and pm is None:
         img2 = grab_frame(path, max(0.0, sec + 0.55))
         if img2 is not None:
             diff = np.abs(img.astype(np.float32) - img2.astype(np.float32)).mean(axis=2) > 14
 
+    cx0, cx1 = TITLE_X0 // 2, TITLE_X1 // 2
     out = []
     for name, y0, y1 in BANDS:
         sy0, sy1 = y0 // 2, y1 // 2
-        # Central title zone (x=240..840 px -> 120..420 at half-res)
-        g_band = gray[sy0:sy1, 120:420]
-        l_band = lap[sy0:sy1, 120:420]
-        sk = float(skin[sy0:sy1, 135:405].mean())
-        mot = float(diff[sy0:sy1, 135:405].mean()) if diff is not None else 0.0
+        g_band = gray[sy0:sy1, cx0:cx1]
+        l_band = lap[sy0:sy1, cx0:cx1]
+        sk = float(skin[sy0:sy1, cx0:cx1].mean())
+        mot = float(diff[sy0:sy1, cx0:cx1].mean()) if diff is not None else 0.0
+        if pm is not None:
+            pers = float(pm[sy0:sy1, cx0:cx1].mean())
+            person_risk = pers > 0.12
+        else:
+            pers = 0.0
+            # No face found: only a moving skin-coloured area counts (static wood/tiles never do).
+            person_risk = mot > 0.14 and sk > 0.05
         luma = float(g_band.mean())
         bright = float((g_band > 190).mean())
         busy = float(l_band.mean())
-        person_risk = (mot > 0.14 and sk > 0.03) or (sk > 0.09)
-        # Higher score = darker/cleaner/more stable for white+gold text
+        # Higher score = darker/cleaner/more stable for white + red text
         score = 100.0 - (luma * 0.35 + bright * 90.0 + busy * 1.4 + (85.0 if person_risk else 0.0))
         out.append({
             "name": name,
@@ -109,6 +202,7 @@ def analyze_frame_bands(path, sec, with_motion=False):
             "busy": round(busy, 1),
             "motion_pct": round(mot * 100, 1),
             "skin_pct": round(sk * 100, 1),
+            "person_pct": round(pers * 100, 1),
             "person": person_risk,
             "score": round(score, 1),
             "needs_pill": bool(luma > 155 or bright > 0.32 or busy > 18),
@@ -117,12 +211,12 @@ def analyze_frame_bands(path, sec, with_motion=False):
 
 
 def best_y_for(path, sec, region="above_head", with_motion=True):
-    """Recommend best center `y` (px) and whether a #FF3000 pill/dark text is needed for contrast."""
+    """Recommend best center `y` (px) and whether a #FF3000 pill is needed for contrast."""
     bands = analyze_frame_bands(path, sec, with_motion=with_motion)
     if not bands:
-        return 440, False
+        return 570, False
     if region == "above_head":
-        # Prefer Upper (400-640) right above the speaker over Top (220-400) so text sits clear of ceiling lights & top UI
+        # Prefer Upper (460-680) right above the speaker over Top (220-460) so text sits clear of ceiling lights & top UI
         cands = [b for b in bands if b["y1"] <= 680 and not b["person"]]
         if not cands:
             cands = [b for b in bands if b["y1"] <= 680]
@@ -133,8 +227,8 @@ def best_y_for(path, sec, region="above_head", with_motion=True):
     elif region == "mid":
         cands = [b for b in bands if 640 <= b["cy"] <= 1150 and not b["person"]]
     else:
-        cands = [b for b in bands if not b["person"]] or bands
-    best = max(cands, key=lambda b: b["score"])
+        cands = [b for b in bands if not b["person"]]
+    best = max(cands or bands, key=lambda b: b["score"])
     return best["cy"], best["needs_pill"]
 
 
@@ -160,12 +254,11 @@ def main():
         if not bands:
             continue
         if kind == "B-ROLL":
-            # Keep kinetic titles consistently in Upper (400-640) on B-roll
+            # Keep kinetic titles consistently in Upper (460-680) on B-roll
             clean = [b for b in bands if b["name"] == "Upper" and not b["person"]] or [b for b in bands if b["name"] == "Upper"] or bands
-            best = max(clean, key=lambda b: b["score"])
         else:
             clean = [b for b in bands if b["name"] == "Upper" and not b["person"]] or [b for b in bands if not b["person"]] or bands
-            best = max(clean, key=lambda b: b["score"])
+        best = max(clean, key=lambda b: b["score"])
         flag = " [PILL_RECOMMENDED]" if best["needs_pill"] else ""
         summary = " | ".join(
             f"{b['name']}({b['y0']}-{b['y1']}):L={b['luma']:.0f},B={b['bright_pct']:.0f}%"

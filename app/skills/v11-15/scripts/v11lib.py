@@ -35,6 +35,11 @@ SAFE_TOP = 210
 SAFE_BOT = 1650
 SAFE_RIGHT_X = 945
 SAFE_RIGHT_Y = 880
+SUB_MAX_W = 2 * (SAFE_RIGHT_X - W / 2) - 40  # widest subtitle line that stays clear of the right UI column
+SFX_MAX_TAIL = 1.6  # seconds; longer SFX are trimmed with a fade-out so they never ride over the voice
+SFX_TAIL_FADE = 0.45
+
+WARN = []
 
 
 def _find_font(candidates):
@@ -47,23 +52,32 @@ def _find_font(candidates):
         "/Library/Fonts",
     ]
     for cand in candidates:
+        found = None
         if os.path.isabs(cand) and os.path.exists(cand):
-            return cand.replace("\\", "/")
+            found = cand
         low = cand.lower()
         for d in dirs:
-            if not d or not os.path.isdir(d):
+            if found or not d or not os.path.isdir(d):
                 continue
             direct = os.path.join(d, cand)
             if os.path.exists(direct):
-                return direct.replace("\\", "/")
+                found = direct
+                break
             for entry in os.listdir(d):
                 if entry.lower() == low:
-                    return os.path.join(d, entry).replace("\\", "/")
+                    found = os.path.join(d, entry)
+                    break
+        if found:
+            norm = lambda n: "".join(ch for ch in os.path.basename(n).lower() if ch.isalnum())  # noqa: E731
+            if norm(cand) != norm(candidates[0]):
+                WARN.append(f"FONT FALLBACK: '{candidates[0]}' not installed, using '{os.path.basename(found)}' — install the brand font.")
+            return found.replace("\\", "/")
+    WARN.append(f"MISSING FONT: '{candidates[0]}' not found in {[d for d in dirs if d]} — install it before building.")
     return candidates[0]
 
 
 FONTS = {
-    "P": _find_font(["SVN-Product Sans Bold.otf", "svn-product-sans-bold.otf", "arialbd.ttf"]),
+    "P": _find_font(["SVN-Product Sans Bold.otf", "svn-product-sans-bold.otf", "arialbd.ttf", "Arial Bold.ttf"]),
     "BB": _find_font(["UTM Bebas.ttf"]),
 }
 
@@ -98,7 +112,7 @@ _SFX_MAP = {
 S = {k: f"{_SFX_DIR}/{v}" for k, v in _SFX_MAP.items() if os.path.exists(f"{_SFX_DIR}/{v}")}
 
 CLIPS = json.load(open("clips.json", encoding="utf-8")) if os.path.exists("clips.json") else []
-AROLL, BROLL, IMAGES, TEXTS, SFXS, WARN = [], [], [], [], [], []
+AROLL, BROLL, IMAGES, TEXTS, SFXS = [], [], [], [], []
 MUSIC = {}
 _DUR_CACHE = {}
 _POP_IDX = [0]
@@ -148,7 +162,7 @@ def C(name, sec):
 def T(raw):
     """Map a raw second to the edited timeline second (raises if the raw time was cut out)."""
     for p in AROLL:
-        if p["a"] - 1e-3 <= raw <= p["b"] + 1e-3 and not p.get("mute"):
+        if p["a"] - 1e-3 <= raw <= p["b"] + 1e-3 and not p["opts"].get("mute"):
             return round(p["t"] + raw - p["a"], 4)
     raise SystemExit(f"Raw {raw:.3f}s is not in kept AROLL.")
 
@@ -210,7 +224,7 @@ def set_aroll(rows):
 
 
 def broll(file, src, a, b, push=None, zoom=1.0, ox=0.0, oy=0.0, transition=None):
-    """Add a B-roll shot over [a, b]. Automatically alternates zoom-in / zoom-out when push is None."""
+    """Add a B-roll shot over [a, b] (aim for 1.1-1.8s per shot). Automatically alternates zoom-in / zoom-out when push is None."""
     path = file.replace("\\", "/")
     if not os.path.exists(path):
         WARN.append(f"MISSING BROLL: {path}")
@@ -267,6 +281,28 @@ def _measure_runs(runs, default_font, default_size, tracking=TRACKING_DEFAULT):
                 w += len(part) * sz * 0.55
         max_w = max(max_w, w)
     return max_w, max_sz, len(lines)
+
+
+def stack_gap(size_a, size_b, margin=10):
+    """Centre-to-centre distance (px) so two stacked lines of these sizes never touch (room for Vietnamese stacked accents)."""
+    return round(0.59 * (size_a + size_b) + margin)
+
+
+def _wrap_two_lines(text, font, size, max_w):
+    """Split `text` into 2 balanced lines when it is wider than `max_w`. Returns (text, widest_line_px)."""
+    full, _, _ = _measure_runs([{"text": text, "size": size, "font": font}], font, size)
+    words = text.split()
+    if full <= max_w or len(words) < 2:
+        return text, full
+    best = None
+    for i in range(1, len(words)):
+        l1, l2 = " ".join(words[:i]), " ".join(words[i:])
+        w1, _, _ = _measure_runs([{"text": l1, "size": size, "font": font}], font, size)
+        w2, _, _ = _measure_runs([{"text": l2, "size": size, "font": font}], font, size)
+        cand = (max(w1, w2), f"{l1}\n{l2}")
+        if best is None or cand[0] < best[0]:
+            best = cand
+    return best[1], best[0]
 
 
 def runs_text(*parts):
@@ -363,12 +399,17 @@ def title(
 
 
 def sub(a, b, text, y=SUB_Y, size=44):
-    """Clean bottom subtitle for spoken lines (keeps mute viewers engaged without clutter)."""
+    """Clean bottom subtitle for spoken lines. Wider than the right-UI safe width -> auto-wrapped into 2 balanced lines."""
     words = len(text.split())
     if words > SUB_MAX_WORDS:
         WARN.append(f"LONG SUB ({words} words): {text}")
+    wrapped, widest = _wrap_two_lines(text, FONTS["P"], size, SUB_MAX_W)
+    if widest > SUB_MAX_W:
+        WARN.append(f"LONG SUB ({widest:.0f}px > {SUB_MAX_W:.0f}px even on 2 lines): {text} — split the sentence into 2 subs.")
+    if "\n" in wrapped and y + size * 1.18 + 9 > SAFE_BOT:
+        y = SAFE_BOT - size * 1.18 - 9
     return title(
-        text,
+        wrapped,
         a,
         b,
         x=W / 2,
@@ -391,7 +432,7 @@ def pair(
     b,
     x=540,
     y_top=490,
-    y_bot=585,
+    y_bot=None,
     stagger=0.38,
     top_font="P",
     top_size=62,
@@ -407,7 +448,12 @@ def pair(
     stroke=0.07,
     shadow=0.85,
 ):
-    """Signature V11.15 contrasting 2-line kinetic pair (P white lead + BB #FF3000 red display) with built-in stagger."""
+    """Signature V11.15 contrasting 2-line kinetic pair (P white lead + BB #FF3000 red display) with built-in stagger.
+
+    `y_bot=None` places the second line `stack_gap(top_size, bot_size)` below the first (490 -> ~594 by default).
+    """
+    if y_bot is None:
+        y_bot = y_top + stack_gap(top_size, bot_size)
     grp = _next_group()
     t1 = title(top_text, a, b, x=x, y=y_top, font=top_font, size=top_size, color=top_color, anim=top_anim, stroke=stroke, shadow=shadow, sfx=top_sfx, _group=grp)
     b_start = min(a + stagger, b - 0.35)
@@ -466,7 +512,7 @@ def label_2tier(
     stagger=0.25,
     top_anim="Lên trên",
     red_anim="Thu phóng nhỏ",
-    red_loop=None,
+    red_loop="Rung",
     top_sfx=None,
     red_sfx="BELL",
 ):
@@ -506,8 +552,8 @@ def compare_hook(
                 cands = sorted({max(460, min(565, int(base_y))), 520, 555})
                 scored = []
                 for cy in cands:
-                    st = analyze_crop(vp, vs, 280, cy - 135, 800, cy + 135)
-                    if st and st["skin_pct"] < 0.08:
+                    st = analyze_crop(vp, vs, 280, cy - 170, 800, cy + 150)
+                    if st and _person_share(st) < 0.08:
                         scored.append((st["bright_pct"] * 120.0 + st["luma"] * 0.4, cy))
                 y_center = min(scored)[1] if scored else max(480, min(565, int(base_y)))
             else:
@@ -525,11 +571,14 @@ def compare_hook(
         return
 
     title(lead_text, t_lead, t_left, x=540, y=y_center, font="P", size=62, color="#FFFFFF", anim="Mờ hiện ra", sfx="WOOSH", _group=grp)
-    y1, y2, y3 = y_center - 92, y_center, y_center + 92
-    title(left_text, t_left, end_t, x=540, y=y1, font="BB", size=112, color="#FF3000", stroke=0.08, shadow=0.9, anim="Chân trời hy vọng", sfx="POP1", pop=True, _group=grp)
-    title(mid_text, t_mid, end_t, x=540, y=y2, font="P", size=54, color="#FFFFFF", stroke=0.07, shadow=0.85, anim="Mờ hiện ra", _group=grp)
+    l_size, m_size = 112, 54
     r_clean = right_text.replace("\n", " ") if len(right_text.replace("\n", " ")) <= 18 else right_text
     r_size = 92 if len(r_clean) <= 18 else 72
+    r_lines = r_clean.count("\n") + 1
+    y1 = y_center - stack_gap(l_size, m_size)
+    y3 = y_center + stack_gap(m_size, r_size * r_lines)
+    title(left_text, t_left, end_t, x=540, y=y1, font="BB", size=l_size, color="#FF3000", stroke=0.08, shadow=0.9, anim="Chân trời hy vọng", sfx="POP1", pop=True, _group=grp)
+    title(mid_text, t_mid, end_t, x=540, y=y_center, font="P", size=m_size, color="#FFFFFF", stroke=0.07, shadow=0.85, anim="Mờ hiện ra", _group=grp)
     title(r_clean, t_right, end_t, x=540, y=y3, font="BB", size=r_size, color="#FFFFFF", stroke=0.08, shadow=0.9, anim="Tiếng nhảy lên xuống", sfx="POP2", pop=True, _group=grp)
 
 
@@ -551,15 +600,25 @@ def logo(path=None, a=0.0, b=None, x=110, y=240, width=92, fade=True):
     return item
 
 
-def add_sfx(t, name_or_path, vol=0.52, dur=None):
-    """Place an SFX at `t` using its full natural duration (never truncated to 0.3s)."""
+def add_sfx(t, name_or_path, vol=0.52, dur=None, full=False):
+    """Place an SFX at `t`.
+
+    Short SFX (<= SFX_MAX_TAIL = 1.6s) keep their full natural tail. Longer ones (TADA/RIGHT 3.0s, BELL 2.2s,
+    PENCIL 2.8s, REMEMBER 4.9s, BALL 5.8s) are trimmed to 1.6s with a 0.45s fade-out so the tail never rides
+    over the next spoken line. Pass `full=True` to keep a long SFX whole (e.g. over a silent B-roll beat).
+    """
     path = S.get(name_or_path, name_or_path).replace("\\", "/")
     if not os.path.exists(path):
         raise SystemExit(f"Unknown or missing SFX {name_or_path}. Available keys: {sorted(S)}")
     nat_dur = _probe_dur(path)
-    use_dur = round(nat_dur if dur is None else min(dur, nat_dur), 3)
-    use_dur = max(0.05, min(use_dur, nat_dur))
-    SFXS.append({"file": path, "at": round(max(0.0, t), 4), "dur": use_dur, "volume": float(vol), "_nat": nat_dur})
+    want = nat_dur if dur is None else min(dur, nat_dur)
+    if dur is None and not full and nat_dur > SFX_MAX_TAIL:
+        want = SFX_MAX_TAIL
+    use_dur = round(max(0.05, min(want, nat_dur)), 3)
+    item = {"file": path, "at": round(max(0.0, t), 4), "dur": use_dur, "volume": float(vol), "_nat": nat_dur}
+    if use_dur < nat_dur - 0.05:
+        item["fadeOut"] = round(min(SFX_TAIL_FADE, use_dur * 0.5), 3)
+    SFXS.append(item)
 
 
 def prelap_sfx(cut_t, name="ZOOM", lead=0.26, vol=0.48):
@@ -575,7 +634,11 @@ def music(src=0.0, end=None, vol=0.18, fade_in=0.3, fade_out=0.8, path=None):
     avail = _probe_dur(resolved)
     end_t = total() if end is None else float(end)
     if avail > 1.0 and src + end_t > avail:
-        src = max(0.0, src % max(1.0, avail - end_t))
+        if end_t > avail:
+            WARN.append(f"BGM TOO SHORT ({avail:.1f}s < video {end_t:.1f}s): music stops early — pick a longer track or add a 2nd music() item.")
+            src = 0.0
+        else:
+            src = max(0.0, avail - end_t)
     MUSIC.update({"file": resolved, "at": 0.0, "dur": round(end_t, 4), "from": round(src, 4), "volume": float(vol), "fadeIn": fade_in, "fadeOut": fade_out})
 
 
@@ -627,6 +690,14 @@ def _boxes_collide(b1, b2, pad=18.0):
     return not (b1[2] + pad <= b2[0] or b2[2] + pad <= b1[0] or b1[3] + pad <= b2[1] or b2[3] + pad <= b1[1])
 
 
+def _person_share(stats):
+    """Share of a crop covered by the speaker: face-based when a detector exists, else a strict skin fallback."""
+    if stats.get("person_pct") is not None:
+        return stats["person_pct"]
+    # No face detected: wood / cotto tiles / beige marble fall in the skin range, so only very skin-heavy crops count.
+    return stats["skin_pct"] if stats["skin_pct"] > 0.30 else 0.0
+
+
 def _visible_source_at(t_sec):
     """Return (video_path, source_sec, is_aroll) visible on screen at timeline `t_sec`."""
     br = next((b for b in BROLL if b["at"] <= t_sec < b["at"] + b["dur"]), None)
@@ -667,7 +738,7 @@ def _audit_visual_layout():
 
     for idx, it in enumerate(boxes):
         x0, y0, x1, y1 = it["box"]
-        if it["kind"] not in ("subtitle", "logo"):
+        if it["kind"] != "logo":
             if y0 < SAFE_TOP:
                 WARN.append(f"SAFE_ZONE TOP (y0={y0:.0f} < {SAFE_TOP}) at {it['a']:.2f}s: {it['label']}")
             if y1 > SAFE_BOT:
@@ -679,6 +750,9 @@ def _audit_visual_layout():
             if min(it["b"], other["b"]) - max(it["a"], other["a"]) <= 0.05:
                 continue
             if it["group"] and it["group"] == other["group"]:
+                # Lines of one pair/hook/label are meant to sit close, but must not touch.
+                if _boxes_collide(it["box"], other["box"], pad=0.0):
+                    WARN.append(f"TIGHT STACK at {max(it['a'], other['a']):.2f}s: '{it['label']}' <-> '{other['label']}' — use stack_gap(size_a, size_b) for the y spacing.")
                 continue
             if _boxes_collide(it["box"], other["box"], pad=16.0):
                 WARN.append(f"COLLISION at {max(it['a'], other['a']):.2f}s: '{it['label']}' <-> '{other['label']}'")
@@ -699,6 +773,7 @@ def _audit_visual_layout():
             continue
         col = (it["color"] or "#FFFFFF").upper()
         is_light = col == "#FFFFFF"
+        is_red = col in ("#FF3000", "#B83A1B")
         t_sample = min(it["a"] + 0.45, (it["a"] + it["b"]) * 0.5)
         vpath, vsec, is_ar = _visible_source_at(t_sample)
         if not vpath or not os.path.exists(vpath):
@@ -708,9 +783,12 @@ def _audit_visual_layout():
         if not stats:
             continue
         if is_light and (stats["luma"] > 165 or stats["bright_pct"] > 0.40):
-            WARN.append(f"LOW_CONTRAST at {it['a']:.2f}s (luma={stats['luma']:.0f}, bright={stats['bright_pct']*100:.0f}%): '{it['label']}' — move to darker y, use dark text (#262626/#B83A1B), or use #FF3000 pill().")
-        if is_ar and y0 < 1360 and stats["skin_pct"] > 0.10:
-            WARN.append(f"PERSON_OVERLAP at {it['a']:.2f}s (skin={stats['skin_pct']*100:.0f}%): '{it['label']}' — keep above speaker head.")
+            WARN.append(f"LOW_CONTRAST at {it['a']:.2f}s (luma={stats['luma']:.0f}, bright={stats['bright_pct']*100:.0f}%): '{it['label']}' — move to a darker y (best_y), use #B83A1B text, or a #FF3000 pill().")
+        if is_red and (stats["red_pct"] > 0.30 or (95 <= stats["luma"] <= 120 and stats["busy"] > 14)):
+            WARN.append(f"LOW_CONTRAST RED at {it['a']:.2f}s (red={stats['red_pct']*100:.0f}%, luma={stats['luma']:.0f}): '{it['label']}' — red text on brick/wood/red background; move y (best_y) or switch this line to white.")
+        share = _person_share(stats)
+        if is_ar and y0 < 1360 and share > 0.10:
+            WARN.append(f"PERSON_OVERLAP at {it['a']:.2f}s (speaker={share*100:.0f}%): '{it['label']}' — keep above speaker head.")
 
 
 def variety():
@@ -771,7 +849,7 @@ def variety():
             WARN.append(f"NO SNAP ZOOM: visible A-roll segment #{idx} ({ar['t']:.2f}s, {ar['d']:.2f}s) has no keyframes.")
 
     for s in SFXS:
-        if s["_nat"] > 0.35 and s["dur"] < s["_nat"] * 0.7:
+        if s["_nat"] > 0.35 and s["dur"] < s["_nat"] * 0.7 and not s.get("fadeOut"):
             WARN.append(f"TRUNCATED SFX at {s['at']:.2f}s ({os.path.basename(s['file'])}: {s['dur']:.2f}s < {s['_nat']:.2f}s)")
 
     # Guard against mixing #FF3000 pills into single answer/body beats alongside #FF3000/#B83A1B hero text
