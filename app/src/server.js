@@ -26,7 +26,6 @@ PORT=3210
 # CODEX_BIN=C:\\duong\\dan\\codex.exe
 # CODEX_MODEL=gpt-5.4
 # CLAUDE_BIN=C:\\duong\\dan\\claude.exe
-# CLAUDE_ALLOWED_TOOLS=Read,Write,Edit,Bash(ffmpeg:*)
 # ORDER_TIMEOUT_MIN=240
 # MAX_UPLOAD_MB=20480
 # ZALO_PHONE=0912345678

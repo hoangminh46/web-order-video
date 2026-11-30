@@ -311,8 +311,7 @@ function buildLearnArgs(runner, config, skillDir, videoPath) {
     '-p',
     '--output-format', 'stream-json',
     '--verbose',
-    '--permission-mode', 'acceptEdits',
-    '--allowedTools', config.allowedTools || 'Read,Write,Edit,Glob,Grep',
+    '--dangerously-skip-permissions',
     ...extraDirs.flatMap((d) => ['--add-dir', d]),
   ];
 }

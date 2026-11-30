@@ -1,9 +1,9 @@
 ---
-name: v11-15
+name: bltk-style2
 description: Edit video ngắn bán hàng / showroom / vật liệu xây dựng & nội thất (9:16 dọc 1080x1920) theo bản "sạch" đỏ–trắng phát triển từ project V11.15, chạy ở capcutMode "plan". Nhịp cắt nhanh ~1.1–1.8s/đoạn, snap zoom A-roll ở Hook & CTA, B-roll cận cảnh đổi chiều push luân phiên phủ thân bài, color grade dịu mát & tăng nét + beauty A-roll, 2 nhóm màu chữ (trắng #FFFFFF + đỏ thương hiệu #FF3000, đỏ gạch #B83A1B cho nền sáng), đúng 2 font theo vai trò (SVN-Product Sans Bold + UTM Bebas), phụ đề sạch + chữ stagger theo lời nói, 1 kiểu pill đỏ #FF3000 & nhãn CTA 2 tầng, transition đa dạng, SFX ngắn giữ trọn đuôi âm, SFX dài tự fade, pre-lap dẫn chuyển cảnh. Không dùng sticker/emoji, chữ gold/script hay scrim.
 ---
 
-# v11-15
+# bltk-style2
 
 Skill biên tập video showroom theo **bản sạch đỏ–trắng** phát triển từ project `V11.15`, chạy ở chế độ **`capcutMode: "plan"`** (`capcut.mjs build` + `render_plan_demo.py`).
 

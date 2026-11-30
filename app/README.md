@@ -119,9 +119,15 @@ Xoá order chỉ xoá dữ liệu trong `data/orders/<id>`, không xoá file g�
 
 ## Quyền của Claude
 
-Order chạy bằng `claude -p` với `--permission-mode acceptEdits` và danh sách công cụ trong `CLAUDE_ALLOWED_TOOLS` (mặc định ở `src/config.js`). Lệnh ngoài danh sách bị chặn và hiện trong mục **Claude bị chặn quyền** của order.
+Cả ba runner đều chạy không giới hạn quyền, vì các skill edit cần tự chạy Python, Node và ffmpeg dưới nhiều dạng lệnh:
 
-Danh sách mặc định có `python`, `node` và `npx`, vì các skill edit cần chạy script của chúng. Các lệnh này đủ mạnh để chạy mã tuỳ ý trên máy, nên hãy giữ mật khẩu cẩn thận và chỉ duyệt order bạn đã đọc.
+- Claude: `claude -p --dangerously-skip-permissions`
+- Gemini: `--dangerously-skip-permissions`
+- Codex: `--dangerously-bypass-approvals-and-sandbox`
+
+Ngoại lệ duy nhất: Claude chỉ được dùng `WebSearch`/`WebFetch` ở order của chủ máy với skill bật tìm ảnh web; các order khác bị chặn hai công cụ này bằng `--disallowedTools`.
+
+Agent có thể chạy mã tuỳ ý trên máy, nên hãy giữ mật khẩu cẩn thận và chỉ duyệt order bạn đã đọc.
 
 ## Truy cập từ điện thoại
 
@@ -139,7 +145,7 @@ tailscale serve --bg 3210
 |---|---|---|
 | `PORT` | `3210` | Cổng web |
 | `CLAUDE_BIN` | Tự tìm | Đường dẫn tới `claude.exe` |
-| `CLAUDE_ALLOWED_TOOLS` | Xem `src/config.js` | Công cụ Claude được dùng || `ORDER_TIMEOUT_MIN` | `240` | Thời gian tối đa cho một order |
+| `ORDER_TIMEOUT_MIN` | `240` | Thời gian tối đa cho một order |
 | `MAX_UPLOAD_MB` | `20480` | Dung lượng tối đa mỗi file upload |
 | `ZALO_PHONE` | Không có | Số Zalo hoặc link `https://zalo.me/...` cho nút **Liên hệ qua Zalo**. Để trống thì nút không hiện |
 

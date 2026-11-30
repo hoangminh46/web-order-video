@@ -140,22 +140,23 @@ test('only the owner’s web-image-enabled orders may search the web for images'
 
     const run = (style, client_id) => {
       const order = { id: 9, title: 'X', style, client_id, brief: '', source_paths: '[]', broll_paths: '[]' };
-      const args = buildArgs(order, [], { allowedTools: 'Read', skillsDir: tempSkills }, 'C:/data/orders/9');
+      const args = buildArgs(order, [], { skillsDir: tempSkills }, 'C:/data/orders/9');
       return {
         args,
-        tools: args[args.indexOf('--allowedTools') + 1],
+        blocked: args.includes('--disallowedTools') ? args[args.indexOf('--disallowedTools') + 1] : '',
         prompt: buildPrompt(order, [], 'C:/data/orders/9/output', { skillsDir: tempSkills }),
       };
     };
     const owner = run('web-on', null);
-    assert.equal(owner.tools, 'Read,WebSearch,WebFetch');
+    assert.equal(owner.blocked, '');
+    assert.ok(owner.args.includes('--dangerously-skip-permissions'));
     assert.ok(owner.args.includes(tempSkills));
     assert.ok(owner.prompt.includes('Được tìm ảnh'));
     const client = run('web-on', 3);
-    assert.equal(client.tools, 'Read');
+    assert.equal(client.blocked, 'WebSearch,WebFetch');
     assert.ok(client.prompt.includes('không được tải ảnh'));
     const other = run('web-off', null);
-    assert.equal(other.tools, 'Read');
+    assert.equal(other.blocked, 'WebSearch,WebFetch');
     assert.ok(!other.prompt.includes('fetch_asset.py'));
   } finally {
     fs.rmSync(tempSkills, { recursive: true, force: true });

@@ -142,9 +142,9 @@ test('an order does not run until approved, then produces downloadable output', 
   assert.ok(prompt.includes(path.join(dir, 'output')));
   assert.ok(prompt.includes('--workers 1'));
   const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
-  assert.ok(args.includes('Read,Write'));
   assert.ok(args.includes(dataDir));
-  assert.ok(!args.includes('--dangerously-skip-permissions'));
+  assert.ok(args.includes('--dangerously-skip-permissions'));
+  assert.ok(!args.includes('--allowedTools'));
 
   const download = await call(`/api/orders/${order.id}/output?path=${encodeURIComponent('sub/ket-qua.mp4')}`);
   assert.equal(download.data, 'fake video');
@@ -274,7 +274,7 @@ test('a chat message continues the same Claude session and keeps the first repor
 
   const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
   assert.equal(args[args.indexOf('--resume') + 1], 'fake-session-1');
-  assert.ok(args.includes('Read,Write'));
+  assert.ok(args.includes('--dangerously-skip-permissions'));
   const prompt = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
   assert.ok(prompt.includes('phụ đề to hơn'));
   assert.ok(!prompt.includes('bản đầu'));

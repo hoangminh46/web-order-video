@@ -329,8 +329,10 @@ export function buildArgs(order, files, config, orderDir, resume = false, runner
     '-p',
     '--output-format', 'stream-json',
     '--verbose',
-    '--permission-mode', 'acceptEdits',
-    '--allowedTools', usesWebImages(order, skill) ? `${config.allowedTools},WebSearch,WebFetch` : config.allowedTools,
+    // Same freedom as gemini/codex: the edit skills run their own Python, Node and ffmpeg in any form.
+    '--dangerously-skip-permissions',
+    // Web image search stays limited to the owner's orders on skills that allow it.
+    ...(usesWebImages(order, skill) ? [] : ['--disallowedTools', 'WebSearch,WebFetch']),
     ...(resume && order.session_id ? ['--resume', order.session_id] : []),
     '--add-dir', orderDir, ...addDirs,
   ];

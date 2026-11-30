@@ -1,8 +1,8 @@
 {
-  "id": "v11-15",
+  "id": "bltk-style1",
   "enabled": true,
-  "adminLabel": "V11.15",
-  "clientLabel": "V11.15",
+  "adminLabel": "bltk-style1",
+  "clientLabel": "bltk-style1",
   "hint": "Bản sạch đỏ–trắng phát triển từ project CapCut V11.15 (showroom, vật liệu xây dựng & nội thất).",
   "capcutMode": "plan",
   "allowWebImages": false,
