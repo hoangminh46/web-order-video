@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -72,6 +73,13 @@ test('every plan item becomes its own segment in CapCut draft format', () => {
 
   const fade = draft.materials.audio_fades.find((f) => draft.tracks[4].segments[0].extra_material_refs.includes(f.id));
   assert.equal(fade.fade_out_duration, 1_000_000);
+});
+
+test('gaps on the magnetic main track are filled so CapCut cannot pull the CTA left', () => {
+  const plan = samplePlan();
+  plan.tracks[0].items = [{ file: anyFile, at: 0, dur: 5 }, { file: anyFile, at: 28, dur: 6 }, { file: anyFile, at: 34, dur: 2 }];
+  const main = buildDraft(plan, probe).tracks[0].segments.map((s) => [s.target_timerange.start, s.target_timerange.duration]);
+  assert.deepEqual(main, [[0, 5_000_000], [5_000_000, 23_000_000], [28_000_000, 6_000_000], [34_000_000, 2_000_000]]);
 });
 
 test('italic text slants every run the way CapCut stores it, and plain text stays upright', () => {
@@ -436,6 +444,43 @@ test('text background sets check_flag bit 16, writes style shadows, clears missi
     const beautyIds = new Set(draft.materials.effects.filter((e) => e.type === 'figure').map((e) => e.id));
     assert.equal(aRollSeg0.extra_material_refs.filter((id) => beautyIds.has(id)).length, 0);
     assert.equal(aRollSeg1.extra_material_refs.filter((id) => beautyIds.has(id)).length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('audio_master levels a quiet A-roll voice, the music bed and an SFX over speech to the house standard', (t) => {
+  const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? 'python';
+  const ff = (...args) => spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]);
+  if (ff('-version').error) return t.skip('ffmpeg not installed');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-master-'));
+  try {
+    const [aroll, sfx, music] = ['aroll.mp4', 'sfx.wav', 'music.wav'].map((f) => path.join(tmp, f).replaceAll('\\', '/'));
+    ff('-f', 'lavfi', '-i', 'color=black:s=64x64:d=4', '-f', 'lavfi', '-i', 'sine=f=300:d=4,volume=0.03', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', aroll);
+    ff('-f', 'lavfi', '-i', 'sine=f=1000:d=0.6,volume=7', sfx);
+    ff('-f', 'lavfi', '-i', 'sine=f=200:d=4,volume=7', music);
+    const plan = { canvas: [1080, 1920], tracks: [
+      { type: 'video', name: 'A-roll', items: [{ file: aroll, at: 0, dur: 4, from: 0, volume: 1 }] },
+      { type: 'audio', name: 'SFX', items: [{ file: sfx, at: 1, dur: 0.6, volume: 1 }] },
+      { type: 'audio', name: 'BGM', music: true, items: [{ file: music, at: 0, dur: 4, volume: 0.3 }] },
+    ] };
+    const code = `import json, sys
+sys.path.insert(0, sys.argv[1])
+from audio_master import master_plan, loudness, VOICE_LUFS
+p = json.load(sys.stdin)
+master_plan(p, sys.argv[2])
+voice = next(t for t in p["tracks"] if t["name"] == "Giọng A-roll")["items"][0]["file"]
+print(json.dumps({"plan": p, "voice_i": loudness(voice)[0], "target": VOICE_LUFS}))`;
+    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'scripts', 'preprocess'), path.join(tmp, 'audio')],
+      { input: JSON.stringify(plan), encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout.trim().split('\n').pop());
+    const byName = Object.fromEntries(out.plan.tracks.map((tr) => [tr.name, tr]));
+    assert.equal(byName['A-roll'].items[0].volume, 0, 'camera sound is replaced by the processed voice');
+    assert.ok(Math.abs(out.voice_i - out.target) < 0.6, `voice at ${out.voice_i} LUFS`);
+    assert.ok(byName.SFX.items[0].volume < 0.3, 'a full-scale SFX over speech is turned down');
+    assert.ok(byName.BGM.items[0].volume < 0.1, 'the music bed sits far under the voice');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

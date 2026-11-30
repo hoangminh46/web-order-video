@@ -424,7 +424,7 @@ test('learns compound clips, custom animations, transitions, grade, music and bu
     canvas: [1080, 1920],
     font: fontFile,
     tracks: [
-      { type: 'video', name: 'Main', items: [{ file: videoFile, at: 2.0, dur: 3.5, from: 0 }] },
+      { type: 'video', name: 'Main', items: [{ file: videoFile, at: 0, dur: 3.5, from: 0 }] },
       { type: 'audio', name: 'Music', music: true, items: [{ file: musicFile, at: 0, dur: 3.5, volume: 0.25 }] },
     ],
   }, probe);
@@ -477,7 +477,7 @@ test('learns compound clips, custom animations, transitions, grade, music and bu
   assert.equal(res.data.analysis.grade.contrast, 0.14);
   assert.equal(res.data.analysis.beautyCount, 1);
   assert.equal(res.data.analysis.textSamples.length, 1);
-  assert.equal(res.data.analysis.textSamples[0].atS, 2.5);
+  assert.equal(res.data.analysis.textSamples[0].atS, 0.5);
   assert.equal(res.data.analysis.textSamples[0].hasBg, true);
   assert.equal(res.data.analysis.textSamples[0].yPx, 1450);
 

@@ -177,6 +177,26 @@ function autoStyleInstruction(enabledSkills) {
   return `Tự chọn skill edit video phù hợp nhất trong các skill đang có của hệ thống:\n${lines.join('\n')}`;
 }
 
+const STORYBOARD_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'storyboard.py');
+
+const STORYBOARD_STOP = '- DỪNG SAU KỊCH BẢN: order này cần chủ máy duyệt kịch bản trước khi dựng. Lượt này chỉ làm tới khi `storyboard.py` báo `STORYBOARD OK`; KHÔNG viết `plan.py`, KHÔNG dựng CapCut, KHÔNG render demo (các quy tắc về demo và CapCut ở trên dành cho lượt dựng sau khi được duyệt). Báo cáo cuối thay bằng: thông điệp chính, danh sách nhịp (vai trò, lời, cảnh chọn và lý do), các giả định và chỗ còn phân vân.';
+
+// The agent writes down what it understood (every B-roll clip, then the edit beat by beat) and storyboard.py checks it in code.
+function understandRule(order, outputDir, options = {}) {
+  const workDir = path.join(path.dirname(outputDir), 'work');
+  const python = options.pythonBin ? `"${options.pythonBin}"` : 'python';
+  const glossary = order.glossary?.trim()
+    ? `\n  - Tên riêng, mã sản phẩm, giá phải viết đúng như danh sách sau (Whisper có thể nghe sai) trong \`line\`, chữ trên video và phụ đề: ${order.glossary.trim()}`
+    : '';
+  const stop = options.stopAtStoryboard ?? Boolean(order.storyboard_review);
+  return `
+- HIỂU NỘI DUNG TRƯỚC KHI DỰNG (bắt buộc, làm trong \`${workDir}\` trước khi viết \`plan.py\`):
+  1. Lập chỉ mục B-roll (nếu có B-roll): xem LẦN LƯỢT TỪNG ảnh \`broll/grids/clip_NNN.jpg\` (mỗi ảnh 8 khung có ghi giây; chưa có thì tự trích khung hình) rồi ghi \`broll_index.json\`: \`[{"clip": 3, "summary": "clip này quay gì", "segments": [{"s": 0, "e": 2.5, "desc": "cận cảnh vòi sen mạ vàng, tay mở nước", "ok": true}, {"s": 2.5, "e": 4.0, "desc": "rung, lia nhanh", "ok": false}]}]\`. \`clip\` là số \`#\` trong \`broll/catalog.json\`. Mô tả cụ thể sản phẩm, hành động, cỡ cảnh; \`ok: false\` cho đoạn rung, mờ, lộ thứ không nên lên hình.
+  2. Viết kịch bản dựng \`storyboard.json\`: \`{"message": "điều người xem phải nhớ", "audience": "ai xem, họ cần gì", "beats": [{"role": "hook", "s": 0.3, "e": 2.9, "line": "lời nói đúng như transcript", "intent": "vì sao nhịp này có mặt, người xem phải cảm thấy gì", "on_screen": ["chữ sẽ hiện"], "shots": [{"clip": 3, "s": 0.5, "e": 2.0, "why": "lời đang nói về vòi sen, cảnh cho thấy đúng vòi sen"}]}]}\`. \`role\` thuộc hook, problem, solution, proof, detail, recap, offer, cta, other; nhịp cuối là cta, \`recap\` (câu tóm lại/kết luận) đứng sau các nhịp solution/proof/detail mà nó nhắc tới. Nhịp xếp theo đúng thứ tự sẽ phát; \`s\`/\`e\` của nhịp tính theo giây trên trục của \`transcript.json\` (giọng đọc nằm sau A-roll trên trục này nên giờ có thể lùi lại), chỉ gồm take tốt, không dùng lại cùng một đoạn tiếng. Không chắc thứ tự thì giữ thứ tự quay của A-roll; đảo thì ghi lý do vào \`intent\`. \`shots\` lấy từ đoạn \`ok: true\` của \`broll_index.json\`; để trống nếu muốn thấy người nói. Đoạn giọng đọc luôn phải có \`shots\`.${glossary}
+  3. Chạy \`${python} "${STORYBOARD_TOOL}"\` trong \`${workDir}\` và sửa đến khi in \`STORYBOARD OK\`. Cân nhắc cả các \`[WARN]\`.
+  4. Khi dựng, bám đúng \`storyboard.json\`: thứ tự nhịp, đoạn cắt, B-roll và chữ. Chỗ nào phải lệch thì nêu lý do trong báo cáo.${stop ? `\n${STORYBOARD_STOP}` : ''}`;
+}
+
 const MAX_MULTIMODAL_BYTES = 50 * 1024 * 1024;
 
 function multimodalAuditRule(order, outputDir, options = {}, { includeInputAudio = true } = {}) {
@@ -203,6 +223,10 @@ export function buildPrompt(order, files, outputDir, options = {}) {
   ];
   const aRoll = sourcesOf(order.source_paths, 'a');
   const bRoll = sourcesOf(order.broll_paths, 'b');
+  const voice = sourcesOf(order.voice_paths ?? '[]', 'v');
+  const voiceNote = !voice.length ? '' : aRoll.length
+    ? '\nDạng video: A-roll + B-roll + giọng đọc riêng. Giọng đọc thường phủ phần B-roll (prompt ghi rõ đoạn nào thì làm theo); trong lúc giọng đọc chạy, tiếng A-roll phải tắt.'
+    : '\nDạng video: chỉ B-roll + giọng đọc, không có người dẫn. Giọng đọc là trục thời gian chính; B-roll phải phủ kín toàn bộ video.';
 
   let style;
   if (!order.style || order.style === 'auto') {
@@ -250,6 +274,9 @@ ${aRoll.join('\n') || '(không có)'}
 Nguồn B-roll (cảnh chèn):
 ${bRoll.join('\n') || '(không có)'}
 
+Nguồn giọng đọc (file ghi âm riêng):
+${voice.join('\n') || '(không có)'}${voiceNote}
+
 Quy tắc:
 - Không có ai trả lời câu hỏi trong lúc chạy. Không dừng lại để hỏi hay chờ xác nhận; hãy tự quyết định hợp lý và ghi lại các giả định. Bỏ qua bước xác nhận kế hoạch của skill nếu có.
 - Dùng prompt ở trên để hiểu nguồn: nội dung, người nói, thứ tự clip, đoạn cần giữ hoặc cắt. Nếu prompt không khớp với nguồn thực tế, làm theo nguồn và nêu chỗ khác trong báo cáo.
@@ -257,7 +284,7 @@ Quy tắc:
 - Ghi video demo vào thư mục: ${outputDir}
 ${capcutRule(order, outputDir, skill, enabledSkills)}
 ${RENDER_RULE}
-${PROGRESS_RULE}${tokenRule}${multimodalAuditRule(order, outputDir, options)}${clientRule(order)}
+${PROGRESS_RULE}${tokenRule}${understandRule(order, outputDir, options)}${multimodalAuditRule(order, outputDir, options)}${clientRule(order)}
 - Kết thúc bằng báo cáo ngắn bằng tiếng Việt: đã làm gì, sản phẩm ở đâu, giả định nào đã dùng, phần nào chưa xong.`;
 }
 
@@ -289,13 +316,46 @@ ${order.result_text || '(không có)'}
 ${revision}`;
 }
 
+// The turns between the first run and the finished edit of an order whose storyboard needs the owner's approval.
+export function buildStoryboardPrompt(order, files, outputDir, request, options = {}) {
+  const { skill, skillsDir } = resolveSkillForOrder(order, options);
+  const enabledSkills = loadSkills(skillsDir).filter((s) => s.enabled);
+  const building = order.storyboard_status === 'approved';
+  const python = options.pythonBin ? `"${options.pythonBin}"` : 'python';
+  const turn = building
+    ? `${request}
+
+Quy tắc cho lượt này:
+- Giờ dựng video theo đúng \`storyboard.json\` đã duyệt, theo quy trình của skill (viết \`plan.py\`, xuất CapCut, render demo). Không viết lại kịch bản; chỗ nào buộc phải lệch thì nêu lý do trong báo cáo.
+- Ghi video demo vào thư mục: ${outputDir}
+${capcutRule(order, outputDir, skill, enabledSkills)}
+${RENDER_RULE}
+${PROGRESS_RULE}${multimodalAuditRule(order, outputDir, options)}${clientRule(order)}
+- Kết thúc bằng báo cáo ngắn bằng tiếng Việt: đã làm gì, sản phẩm ở đâu, giả định nào đã dùng, phần nào chưa xong.`
+    : `Chủ máy góp ý kịch bản dựng:
+${request}
+
+Quy tắc cho lượt này:
+- Sửa \`storyboard.json\` (và \`broll_index.json\` nếu cần) theo góp ý, rồi chạy lại \`${python} "${STORYBOARD_TOOL}"\` trong thư mục \`work\` đến khi in \`STORYBOARD OK\`.
+${STORYBOARD_STOP}
+${PROGRESS_RULE}${clientRule(order)}`;
+  if (order.session_id) return turn;
+
+  // No session to resume: start from the original order, keeping the storyboard already on disk.
+  return `${buildPrompt(order, files, outputDir, { ...options, stopAtStoryboard: !building })}
+
+Order này đã chạy trước đó và đã có \`storyboard.json\` trong thư mục \`work\`; dùng lại nó thay vì làm từ đầu.
+
+${turn}`;
+}
+
 export function buildArgs(order, files, config, orderDir, resume = false, runner = normalizeRunner(order.runner, config.runner)) {
   const { skill, skillsDir } = resolveSkillForOrder(order, { skillsDir: config.skillsDir });
   const extraDirs = [];
   if (skillsDir && fs.existsSync(skillsDir)) extraDirs.push(skillsDir);
 
   const sourceDirs = new Set();
-  for (const source of [...JSON.parse(order.source_paths), ...JSON.parse(order.broll_paths)]) {
+  for (const source of [order.source_paths, order.broll_paths, order.voice_paths ?? '[]'].flatMap((v) => JSON.parse(v))) {
     const isDir = fs.existsSync(source) && fs.statSync(source).isDirectory();
     sourceDirs.add(isDir ? source : path.dirname(source));
   }

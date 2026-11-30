@@ -100,6 +100,15 @@ out2 = tm.compute_aligned_segments(segs, audio, sr, retranscribe_fn=fake_retrans
 assert len(calls) == 2
 assert out2[0]["t"] == "Khi làm thì mình nên là..."
 assert out2[1]["t"] == "Khi làm thì mình nên chọn gạch trước"
+
+# A count ("2, 1, quay") at the start of the clean take's island has no words: the cut must start at the first word.
+def counted(a, b):
+    if a < 1.0:
+        return None
+    return {"s": 3.30, "e": 4.75, "t": "chọn gạch trước", "w": [{"w": "chọn", "s": 3.30, "e": 3.80}, {"w": "gạch", "s": 3.80, "e": 4.20}, {"w": "trước", "s": 4.20, "e": 4.75}]}
+out3 = tm.compute_aligned_segments(segs, audio, sr, retranscribe_fn=counted)
+assert out3[1]["onset_s"] == 3.05, out3[1]
+assert out3[1]["noise"][0][1] == 3.05 and out3[1]["noise"][0][0] < 2.6, out3[1]
 print(json.dumps(out, ensure_ascii=False))
 `;
   const res = spawnSync(PYTHON_BIN, ['-c', code], { encoding: 'utf8', windowsHide: true });

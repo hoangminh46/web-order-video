@@ -689,7 +689,8 @@ dialog::backdrop { background: rgba(19, 35, 74, .45); backdrop-filter: blur(2px)
   flex-shrink: 0;
 }
 
-.roll-chip-b {
+.roll-chip-b,
+.roll-chip-g {
   color: var(--text);
   background: var(--plain-bg);
   border: 1px solid var(--line-2);
@@ -1957,3 +1958,17 @@ button.tl-icon-button { width: 32px; min-height: 32px; padding: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Storyboard review */
+.status-storyboard { --tone: var(--amber-text); --tone-bg: var(--amber-bg); }
+.banner-storyboard { border-left-color: var(--amber-text); }
+.check-field { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; cursor: pointer; }
+.check-field input { margin-top: 3px; }
+.storyboard .beats { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 10px; }
+.storyboard .beat { display: flex; gap: 12px; align-items: flex-start; }
+.storyboard .beat img, .storyboard .beat-thumb-empty { width: 68px; height: 120px; object-fit: cover; border-radius: 6px; background: var(--plain-bg); flex: none; }
+.storyboard .beat-body { min-width: 0; }
+.storyboard .beat-body p { margin: 3px 0 0; }
+.storyboard .beat-line { font-style: italic; }
+.storyboard .beat-shots { margin: 4px 0 0; padding-left: 18px; }
+.storyboard textarea { width: 100%; }

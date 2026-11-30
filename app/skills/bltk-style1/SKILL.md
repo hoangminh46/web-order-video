@@ -49,6 +49,12 @@ Các ví dụ bên dưới viết theo PowerShell. Mọi script đều chạy **
    $env:PYTHONUTF8=1; python "<SKILL_DIR>/scripts/onset.py" <t1_start> <t1_end> [<t2_start> <t2_end> ...]
    $env:PYTHONUTF8=1; python "<SKILL_DIR>/scripts/scan_zones.py"
    ```
+4. Xem dòng **"Dạng video"** ở đầu `prep_summary.md` (xem mục *Nguồn có giọng đọc riêng* bên dưới).
+
+### Nguồn có giọng đọc riêng
+File giọng đọc đã được chuẩn hoá âm lượng và nối **sau** A-roll trên cùng đồng hồ raw (`clips.json` gắn `"voice": true`, mục 1 của `prep_summary.md` ghi `[GIỌNG ĐỌC]`). Vì vậy `audio.wav`, `transcript.json`, `onset.py`, `C(tên_file_giọng_đọc, giây)` và `sub()` dùng như A-roll, và `set_aroll()` trộn được đoạn A-roll lẫn đoạn giọng đọc theo thứ tự kể chuyện. `finish()` tự đưa đoạn giọng đọc lên track audio **"Giọng đọc"** (không có hình).
+- **A-roll + B-roll + giọng đọc:** đoạn A-roll dùng như thường. Đoạn giọng đọc không có hình nên phải được `broll()` phủ kín; nếu hở, `variety()` báo `NO PICTURE` (sẽ thành màn đen). `push_zoom` và `transition` trên dòng giọng đọc bị bỏ và báo `VOICE ROW`; đặt chúng trên các `broll()` phủ đoạn đó. Prompt ghi giọng đọc thuộc đoạn nào thì đặt đúng chỗ đó; không ghi thì xếp theo mạch nội dung (thường: Hook người dẫn → thân bài giọng đọc trên B-roll → CTA người dẫn). Khi xếp: (1) câu nào nhắc lại, kết luận hay tóm tắt nội dung khác ("đó là lý do…", "vì vậy…", liệt kê lại lợi ích…) phải đứng **sau** nội dung nó nhắc tới, thường ngay trước CTA; (2) không chắc thì giữ thứ tự quay của A-roll (tên file tăng dần) và chèn giọng đọc vào chỗ hợp mạch, chỉ đảo khi có lý do và ghi lý do vào `intent` của nhịp; (3) bỏ tiếng đếm/vỗ tay trước take — `prep_summary.md` đánh dấu `[TIẾNG KHÔNG RÕ LỜI]`.
+- **Chỉ B-roll + giọng đọc:** `set_aroll()` chỉ gồm đoạn giọng đọc, `broll()` phủ kín từ 0 tới `total()`. Không có người dẫn: `compare_hook()` đặt chữ theo frame B-roll, `best_y(t)` đọc frame B-roll, bỏ qua các quy tắc chỉ dành cho A-roll (beauty, `push_zoom`, `PERSON_OVERLAP`). Project CapCut không có track A-roll; B-roll là track chính.
 
 ### Bước 1: Viết `work/plan.py`
 
@@ -104,3 +110,4 @@ Nếu `work/plan.py` chưa có (tức chưa tiền xử lý), chép `scripts/pla
    $env:PYTHONUTF8=1; python "<đường_dẫn_render_plan_demo.py>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4"
    ```
 4. **Tự kiểm duyệt thành phẩm:** Xem và nghe `output/demo.mp4`. Kiểm tra: mở đầu sạch không vấp, chữ vào đúng nhịp nói, tương phản rõ, zoom mượt, SFX tự nhiên và không át thoại. Nếu chưa đạt, sửa `work/plan.py` rồi chạy lại chuỗi `plan.py` → `capcut.mjs build` → `render_plan_demo.py`.
+- **Âm thanh tự chuẩn hoá trong `finish()`** (`scripts/preprocess/audio_master.py`): giọng A-roll được lọc ồn, làm đều và đưa về -14.5 LUFS trên track "Giọng A-roll" (tiếng gốc của video bị tắt), nhạc nền về -26.5 LUFS, SFX tự hạ khi trùng lời hoặc làm mix vượt -1 dBFS. `vol` của `music()` bị thay bằng mức chuẩn, và `vol` của SFX chỉ giảm chứ không tăng được. Đừng chỉnh volume để bù giọng to/nhỏ. Đọc các dòng `[AUDIO]` khi `finish()` chạy và dòng `Âm thanh:` khi render demo; có `[WARN]` thì báo lại trong câu trả lời.

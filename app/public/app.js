@@ -17,6 +17,7 @@ const ORDER_STATUS = {
   done: 'Hoàn thành',
   failed: 'Có lỗi',
   cancelled: 'Đã huỷ',
+  storyboard: 'Chờ duyệt kịch bản',
 };
 const ACTIVE = ['queued', 'running'];
 const FINISHED = ['done', 'failed', 'cancelled'];
@@ -185,16 +186,19 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+const NOTIFY_STATUSES = ['done', 'failed', 'storyboard'];
+
 function notifyOrderComplete(order) {
   const isFailed = order.status === 'failed';
-  const title = isFailed ? `Order gặp lỗi: ${order.title}` : `Hoàn thành: ${order.title}`;
+  const isStoryboard = order.status === 'storyboard';
+  const title = isFailed ? `Order gặp lỗi: ${order.title}` : isStoryboard ? `Kịch bản chờ duyệt: ${order.title}` : `Hoàn thành: ${order.title}`;
   const body = isFailed
     ? (CLIENT ? 'Hãy mở order để xem chi tiết hoặc gửi góp ý.' : (order.error || 'Hãy kiểm tra lỗi trong chi tiết order.'))
-    : 'Bấm để xem kết quả.';
+    : isStoryboard ? 'Bấm để xem và duyệt kịch bản.' : 'Bấm để xem kết quả.';
 
   playDoneChime(isFailed);
   showToast({
-    title: isFailed ? 'Order gặp lỗi' : 'Video đã hoàn thành',
+    title: isFailed ? 'Order gặp lỗi' : isStoryboard ? 'Kịch bản chờ duyệt' : 'Video đã hoàn thành',
     body: order.title,
     href: `#/orders/${order.id}`,
     tone: isFailed ? 'failed' : 'done',
@@ -226,7 +230,7 @@ function trackOrderTransitions(orders) {
   for (const order of orders) {
     const prev = state.knownStatuses.get(order.id);
     state.knownStatuses.set(order.id, order.status);
-    if (prev && ACTIVE.includes(prev) && (order.status === 'done' || order.status === 'failed')) {
+    if (prev && ACTIVE.includes(prev) && NOTIFY_STATUSES.includes(order.status)) {
       notifyOrderComplete(order);
     }
   }
@@ -236,7 +240,7 @@ function trackSingleOrderTransition(order) {
   if (!state.statusesInitialized) return;
   const prev = state.knownStatuses.get(order.id);
   state.knownStatuses.set(order.id, order.status);
-  if (prev && ACTIVE.includes(prev) && (order.status === 'done' || order.status === 'failed')) {
+  if (prev && ACTIVE.includes(prev) && NOTIFY_STATUSES.includes(order.status)) {
     notifyOrderComplete(order);
   }
 }
@@ -735,6 +739,7 @@ const SHEET_FILTERS = [
   { key: 'active', label: 'Đang chạy', match: (o) => ACTIVE.includes(o.status) },
   { key: 'done', label: 'Hoàn thành', match: (o) => o.status === 'done' },
   { key: 'failed', label: 'Có lỗi', match: (o) => o.status === 'failed' },
+  { key: 'storyboard', label: 'Chờ duyệt kịch bản', match: (o) => o.status === 'storyboard', optional: true },
   { key: 'pending', label: 'Chưa chạy', match: (o) => o.status === 'pending', optional: true },
   { key: 'cancelled', label: 'Đã huỷ', match: (o) => o.status === 'cancelled', optional: true },
 ];
@@ -864,6 +869,7 @@ function rollInput(label, hint, paths) {
 }
 
 const BRIEF_MAX = 5000;
+const ROLL_NAMES = { a: 'A-roll', b: 'B-roll', v: 'giọng đọc' };
 
 function orderForm(order, onDone) {
   const error = errorBox();
@@ -896,8 +902,16 @@ function orderForm(order, onDone) {
     maxLength: BRIEF_MAX,
     placeholder: 'Ví dụ: Video về quán phở, chị áo đỏ là chủ quán. Quay theo thứ tự tên file. Giữ đoạn nói về giá, cắt đoạn đi lấy đồ. Kết bằng lời mời ghé quán.',
   }, order?.brief ?? '');
-  const aRoll = rollInput('A-roll', 'bắt buộc', order?.source_paths ?? []);
-  const bRoll = rollInput('B-roll', 'tuỳ chọn', order?.broll_paths ?? []);
+  const glossary = CLIENT ? null : h('textarea', {
+    name: 'glossary',
+    rows: 2,
+    maxLength: 2000,
+    placeholder: 'Ví dụ: BANLETAIKHO, bồn cầu VF-1862, Eco-X, 3.990.000đ, 123 Nguyễn Trãi',
+  }, order?.glossary ?? '');
+  const review = CLIENT ? null : h('input', { type: 'checkbox', name: 'storyboard_review', checked: Boolean(order?.storyboard_review) });
+  const aRoll = rollInput('A-roll', 'cảnh người nói', order?.source_paths ?? []);
+  const bRoll = rollInput('B-roll', 'cảnh chèn', order?.broll_paths ?? []);
+  const voice = rollInput('Giọng đọc', 'file ghi âm, tuỳ chọn', order?.voice_paths ?? []);
   aRoll.section.addEventListener('source', (e) => {
     if (!title.value.trim()) title.value = e.detail.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
   });
@@ -925,7 +939,7 @@ function orderForm(order, onDone) {
     progressLabel.hidden = false;
     await uploadFiles(saved.id, roll, input.picked, (ratio) => {
       progress.value = ratio;
-      progressLabel.textContent = `Đang tải ${roll === 'a' ? 'A-roll' : 'B-roll'} lên: ${Math.round(ratio * 100)}%`;
+      progressLabel.textContent = `Đang tải ${ROLL_NAMES[roll]} lên: ${Math.round(ratio * 100)}%`;
     });
     // Already on the server, so a retry after a later failure must not send them twice.
     input.picked.length = 0;
@@ -937,8 +951,10 @@ function orderForm(order, onDone) {
     onsubmit: async (e) => {
       e.preventDefault();
       error.hidden = true;
-      if (!aRoll.paths().length && !aRoll.picked.length && !order?.files.some((file) => file.roll === 'a')) {
-        showError(error, new Error('Cần ít nhất một nguồn A-roll.'));
+      const has = (input, roll) => input.paths().length > 0 || input.picked.length > 0 || !!order?.files.some((file) => file.roll === roll);
+      // Same rule as the server: a speaker on camera, or cover shots with a recorded voice.
+      if (!has(aRoll, 'a') && !(has(bRoll, 'b') && has(voice, 'v'))) {
+        showError(error, new Error('Cần A-roll, hoặc B-roll kèm file giọng đọc.'));
         return;
       }
       submit.disabled = true;
@@ -949,6 +965,8 @@ function orderForm(order, onDone) {
         brief: prompt.value,
         source_paths: aRoll.paths(),
         broll_paths: bRoll.paths(),
+        voice_paths: voice.paths(),
+        ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
       };
       try {
         const saved = await api(order ? `/orders/${order.id}` : '/orders', { method: order ? 'PATCH' : 'POST', body });
@@ -956,6 +974,7 @@ function orderForm(order, onDone) {
         order = saved;
         await upload(saved, 'a', aRoll);
         await upload(saved, 'b', bRoll);
+        await upload(saved, 'v', voice);
         await api(`/orders/${saved.id}/approve`, { method: 'POST' });
         await onDone(saved);
       } catch (err) {
@@ -968,13 +987,19 @@ function orderForm(order, onDone) {
     },
   },
   h('label', { class: 'field' }, h('span', {}, 'Tên video'), title),
-  h('div', { class: 'rolls-grid' }, aRoll.section, bRoll.section),
+  h('div', { class: 'rolls-grid' }, aRoll.section, bRoll.section, voice.section),
   runners ? h('div', { class: 'field' }, h('span', {}, 'Chọn Agent'), runners) : null,
   h('div', { class: 'field' }, h('span', {}, 'Style edit'), styles, styleHint),
   h('label', { class: 'field' },
     promptTitle,
     prompt,
     h('span', { class: 'muted small' }, 'Gợi ý: nêu nội dung chính, thứ tự clip và đoạn cần giữ/cắt.')),
+  glossary ? h('label', { class: 'field' },
+    h('span', {}, 'Tên riêng, mã sản phẩm, giá (tuỳ chọn)'),
+    glossary,
+    h('span', { class: 'muted small' }, 'Giúp nhận diện lời nói đúng chính tả và giữ chữ trên video không sai tên, sai giá.')) : null,
+  review ? h('label', { class: 'check-field' }, review,
+    h('span', {}, 'Duyệt kịch bản trước khi dựng', h('span', { class: 'muted small' }, ` (${runnerName()} dừng lại sau khi lên kịch bản, bạn duyệt xong mới dựng)`))) : null,
   error,
   progressLabel,
   progress,
@@ -1144,6 +1169,7 @@ const bannerOf = (order) => {
     running: [CLIENT ? 'Đang edit video của bạn' : `${ai} đang làm`, CLIENT ? 'Bạn có thể đóng trang này, demo sẽ hiện ở đây khi xong.' : `Bạn có thể đóng trang này. ${ai} vẫn làm tiếp miễn là máy và server còn bật.`],
     failed: ['Lần chạy này gặp lỗi', CLIENT ? 'Hãy gửi lại góp ý để thử tiếp, hoặc liên hệ qua Zalo.' : `Bạn có thể nhắn ${ai} để thử tiếp, hoặc làm lại từ đầu.`],
     cancelled: ['Order đã huỷ', CLIENT ? 'Hãy gửi góp ý nếu muốn làm tiếp.' : `Bạn có thể nhắn ${ai} để làm tiếp, hoặc làm lại từ đầu.`],
+    storyboard: ['Kịch bản dựng đang chờ bạn duyệt', `Xem kịch bản bên dưới: duyệt để ${ai} dựng video, hoặc góp ý để ${ai} sửa kịch bản.`],
   })[order.status];
 };
 
@@ -1176,7 +1202,7 @@ function renderBanner(order) {
     await reloadOrder();
   };
   const [title, text] = bannerOf(order);
-  const canCancel = ACTIVE.includes(order.status);
+  const canCancel = ACTIVE.includes(order.status) || order.status === 'storyboard';
   return h('div', { class: `banner banner-${order.status}` },
     h('div', { class: 'banner-text' },
       h('strong', {}, title,
@@ -1273,12 +1299,65 @@ function renderSources(order) {
         await reloadOrder();
       }, 'ghost small') : null)),
   ] : null);
-  const empty = !order.source_paths.length && !order.broll_paths.length && !order.files.length;
+  const empty = !order.source_paths.length && !order.broll_paths.length && !order.voice_paths.length && !order.files.length;
   return [
     group('A-roll', order.source_paths, order.files.filter((file) => file.roll === 'a')),
     group('B-roll', order.broll_paths, order.files.filter((file) => file.roll === 'b')),
+    group('Giọng đọc', order.voice_paths, order.files.filter((file) => file.roll === 'v')),
     empty ? h('p', { class: 'muted' }, 'Chưa có video nguồn. Bấm Sửa để thêm.') : null,
   ];
+}
+
+const BEAT_ROLES = { hook: 'Hook', problem: 'Vấn đề', solution: 'Giải pháp', proof: 'Bằng chứng', detail: 'Chi tiết', offer: 'Ưu đãi', cta: 'Kêu gọi', other: 'Khác' };
+
+function renderStoryboard(order) {
+  const board = order.storyboard;
+  if (CLIENT || !board) return null;
+  const waiting = order.status === 'storyboard';
+  const ai = runnerName(order.runner);
+  const check = board.check ?? {};
+  const beats = board.beats.map((beat, i) => h('li', { class: 'beat' },
+    beat.thumb ? h('img', { src: `${API_BASE}/orders/${order.id}/storyboard/${i + 1}`, alt: `Nhịp ${i + 1}`, loading: 'lazy' }) : h('div', { class: 'beat-thumb-empty' }),
+    h('div', { class: 'beat-body' },
+      h('div', { class: 'beat-head' },
+        h('strong', {}, `${i + 1}. ${BEAT_ROLES[beat.role] ?? beat.role ?? ''}`),
+        h('span', { class: 'muted small' }, ` ${Number(beat.s).toFixed(1)}s–${Number(beat.e).toFixed(1)}s`)),
+      beat.line ? h('p', { class: 'beat-line' }, `“${beat.line}”`) : null,
+      beat.intent ? h('p', { class: 'muted small' }, beat.intent) : null,
+      beat.on_screen?.length ? h('p', { class: 'small' }, 'Chữ: ', beat.on_screen.join(' · ')) : null,
+      (beat.shots ?? []).length
+        ? h('ul', { class: 'beat-shots small' }, beat.shots.map((shot) => h('li', {}, `B-roll #${shot.clip} (${shot.s}–${shot.e}s): ${shot.why ?? ''}`)))
+        : h('p', { class: 'small muted' }, 'Hình: người nói'))));
+
+  const note = h('textarea', { rows: 2, 'aria-label': 'Góp ý kịch bản', placeholder: 'Góp ý để sửa kịch bản, hoặc ghi chú thêm khi duyệt…' });
+  const error = errorBox();
+  const send = (approve) => async () => {
+    error.hidden = true;
+    if (!approve && !note.value.trim()) {
+      showError(error, new Error('Hãy viết góp ý trước khi gửi.'));
+      return;
+    }
+    try {
+      await api(`/orders/${order.id}/storyboard`, { method: 'POST', body: { approve, text: note.value } });
+      await reloadOrder();
+    } catch (err) {
+      showError(error, err);
+    }
+  };
+
+  return h('details', { class: 'card fold storyboard', open: waiting },
+    h('summary', {}, `Kịch bản dựng (${board.beats.length} nhịp)`),
+    board.message ? h('p', {}, h('strong', {}, 'Thông điệp: '), board.message) : null,
+    board.audience ? h('p', { class: 'muted small' }, 'Người xem: ', board.audience) : null,
+    (check.errors ?? []).length ? h('p', { class: 'error small' }, `Kiểm tra còn lỗi: ${check.errors.join(' · ')}`) : null,
+    (check.warnings ?? []).length ? h('p', { class: 'muted small' }, `Lưu ý: ${check.warnings.join(' · ')}`) : null,
+    h('ol', { class: 'beats' }, beats),
+    waiting ? h('div', { class: 'stack' },
+      note,
+      error,
+      h('div', { class: 'row end' },
+        h('button', { type: 'button', onclick: send(false) }, 'Gửi góp ý'),
+        h('button', { type: 'button', class: 'primary', onclick: send(true) }, `Duyệt và để ${ai} dựng`))) : null);
 }
 
 function renderThread(order) {
@@ -1354,7 +1433,7 @@ function renderOrderActions(order) {
   const canLearn = order.style && order.style !== 'auto' && ['installed', 'conflict'].includes(order.capcut_status);
   return [
     canLearn ? h('button', { type: 'button', class: 'small', onclick: () => learnCapcutEdit(order) }, 'Học từ bản sửa CapCut') : null,
-    FINISHED.includes(order.status) ? act('Làm lại từ đầu', async () => {
+    FINISHED.includes(order.status) || order.status === 'storyboard' ? act('Làm lại từ đầu', async () => {
       const warning = order.messages.length ? ' Cuộc trò chuyện sửa sẽ bị xoá.' : '';
       if (!await ask(`Quay về bước chờ duyệt để chạy lại theo yêu cầu ban đầu?${warning}`, 'Làm lại')) return;
       await api(`/orders/${id}/reopen`, { method: 'POST' });
@@ -2093,6 +2172,7 @@ async function showOrder(id) {
     error: errorBox(),
     banner: slot(''),
     capcut: slot(''),
+    storyboard: slot(''),
     demo: slot('demo'),
     thread: slot('thread'),
     chatStatus: slot('chat-status'),
@@ -2106,6 +2186,7 @@ async function showOrder(id) {
     current.banner,
     current.capcut,
     current.error,
+    current.storyboard,
     h('div', { class: 'order-grid' },
       h('div', { class: 'order-left' },
         h('div', { class: 'demo-wrap' }, current.timeline.stage, current.demo)),
@@ -2139,6 +2220,7 @@ function updateOrder(order) {
   patch(page.chatStatus, `${order.status}|${order.progress_label ?? ''}`, () => statusPill(order.status, statusLabel(order)));
   patch(page.banner, `${order.status}|${order.runner ?? ''}|${order.error}|${order.started_at}|${order.progress}|${order.progress_label}`, () => renderBanner(order));
   if (!CLIENT) patch(page.capcut, `${order.capcut_status}|${order.capcut_name}`, () => renderCapcut(order));
+  patch(page.storyboard, JSON.stringify([order.status, order.storyboard]), () => renderStoryboard(order));
   // The player lives in the timeline, so rebuilding this list never interrupts it.
   patch(page.demo, JSON.stringify([order.outputs.map((file) => [file.path, file.size, file.isVideo]), order.status]), () => renderDemo(order));
 

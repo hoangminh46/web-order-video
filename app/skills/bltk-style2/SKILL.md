@@ -29,6 +29,13 @@ Chạy Python đúng bản order chỉ định, bật UTF-8: PowerShell `$env:PY
 1. Có `work/prep_summary.md` thì bỏ qua seed/transcribe/catalog. Đọc file đó, `references/style.md` và `work/plan.py`.
 2. Xem `sheet_*.jpg`, `broll/sheet_*.jpg`, `broll/strip_*.jpg`. Nghe `work/audio.wav` để chọn take; không mở video gốc nặng.
 3. Khi cần chốt điểm cắt: `python "<SKILL_DIR>/scripts/onset.py" <t1> <t2> ...`.
+4. Xem dòng **"Dạng video"** ở đầu `prep_summary.md` (xem mục *Nguồn có giọng đọc riêng* bên dưới).
+
+### Nguồn có giọng đọc riêng
+File giọng đọc đã được chuẩn hoá âm lượng và nối **sau** A-roll trên cùng đồng hồ raw (`clips.json` gắn `"voice": true`, mục 1 của `prep_summary.md` ghi `[GIỌNG ĐỌC]`). Vì vậy `audio.wav`, `transcript.json`, `onset.py`, `C(tên_file_giọng_đọc, giây)` dùng như A-roll, và `set_aroll()` trộn được đoạn A-roll lẫn đoạn giọng đọc theo thứ tự kể chuyện. `finish()` tự đưa đoạn giọng đọc lên track audio **"Giọng đọc"**.
+- **A-roll + B-roll + giọng đọc:** đoạn A-roll dùng như thường; đoạn giọng đọc không có hình nên lớp hình ở đó chỉ được là `broll()`. `face()` trên đoạn giọng đọc bị bỏ qua và báo `FACE ON VOICE-OVER`. Prompt ghi giọng đọc thuộc đoạn nào thì đặt đúng chỗ đó; không ghi thì xếp theo mạch nội dung (thường: Hook người dẫn → thân bài giọng đọc trên B-roll → CTA người dẫn). Khi xếp: (1) câu nào nhắc lại, kết luận hay tóm tắt nội dung khác ("đó là lý do…", "vì vậy…", liệt kê lại lợi ích…) phải đứng **sau** nội dung nó nhắc tới, thường ngay trước CTA; (2) không chắc thì giữ thứ tự quay của A-roll (tên file tăng dần) và chèn giọng đọc vào chỗ hợp mạch, chỉ đảo khi có lý do và ghi lý do vào `intent` của nhịp; (3) bỏ tiếng đếm/vỗ tay trước take — `prep_summary.md` đánh dấu `[TIẾNG KHÔNG RÕ LỜI]`.
+- **Chỉ B-roll + giọng đọc:** `set_aroll()` chỉ gồm đoạn giọng đọc; toàn bộ lớp hình là `broll()` (và `outro()`), không `face()`, không `hook_lower`. Hook đặt trên shot B-roll đẹp nhất mở đầu, chữ theo `best_y(t)` như B-roll. Project CapCut không có track A-roll; B-roll là track chính.
+- Lớp hình phải phủ kín đoạn giọng đọc: chỗ hở báo `PICTURE GAP` và sẽ thành màn đen.
 
 ### Bước 1: Lên kịch bản dựng
 - Xác định dạng video:
@@ -74,5 +81,6 @@ node "<đường_dẫn_capcut.mjs>" build "<order_dir>/capcut/plan.json"
 $env:PYTHONUTF8=1; python "<đường_dẫn_render_plan_demo.py>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4"
 ```
 Tự xem và nghe `output/demo.mp4`: hook bật chữ ngay, không vấp; chữ không đè mặt; phụ đề khớp lời; SFX đúng nghĩa và không át giọng; outro đúng lúc. Có lỗi thì sửa `plan.py` và chạy lại cả chuỗi.
+- **Âm thanh tự chuẩn hoá trong `finish()`** (`scripts/preprocess/audio_master.py`): giọng A-roll được lọc ồn, làm đều và đưa về -14.5 LUFS trên track "Giọng A-roll" (tiếng gốc của video bị tắt), nhạc nền về -26.5 LUFS, SFX tự hạ khi trùng lời hoặc làm mix vượt -1 dBFS. `vol` của `music()` bị thay bằng mức chuẩn, và `vol` của SFX chỉ giảm chứ không tăng được. Đừng chỉnh volume để bù giọng to/nhỏ. Đọc các dòng `[AUDIO]` khi `finish()` chạy và dòng `Âm thanh:` khi render demo; có `[WARN]` thì báo lại trong câu trả lời.
 
 Trong báo cáo, nêu các hiệu ứng được thay thế gần đúng (`style.md` mục 2.5) nếu đã dùng.

@@ -32,6 +32,7 @@ export function openDb(dataDir) {
       brief TEXT NOT NULL DEFAULT '',
       source_paths TEXT NOT NULL DEFAULT '[]',
       broll_paths TEXT NOT NULL DEFAULT '[]',
+      voice_paths TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL DEFAULT 'pending',
       result_text TEXT,
       error TEXT,
@@ -104,6 +105,7 @@ export function openDb(dataDir) {
   addColumn('orders', 'session_id', 'TEXT');
   addColumn('orders', 'pending_revision', 'TEXT');
   addColumn('orders', 'broll_paths', "TEXT NOT NULL DEFAULT '[]'");
+  addColumn('orders', 'voice_paths', "TEXT NOT NULL DEFAULT '[]'");
   addColumn('order_files', 'roll', "TEXT NOT NULL DEFAULT 'a'");
   addColumn('orders', 'client_id', 'INTEGER');
   addColumn('orders', 'progress', 'INTEGER NOT NULL DEFAULT 0');
@@ -116,6 +118,10 @@ export function openDb(dataDir) {
   addColumn('orders', 'capcut_retried', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('orders', 'runner', 'TEXT');
   addColumn('order_runs', 'runner', 'TEXT');
+  addColumn('orders', 'glossary', "TEXT NOT NULL DEFAULT ''");
+  // storyboard_status: NULL (no review), 'waiting' (not yet approved), 'approved' (build next), 'built'.
+  addColumn('orders', 'storyboard_review', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('orders', 'storyboard_status', 'TEXT');
   db.exec("UPDATE orders SET progress = 100 WHERE status = 'done' AND progress < 100");
   addColumn('sessions', 'client_id', 'INTEGER');
   return db;

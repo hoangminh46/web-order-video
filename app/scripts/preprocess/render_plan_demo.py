@@ -13,6 +13,8 @@ import unicodedata
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from audio_master import MASTER_LUFS, MASTER_TP, loudness, master_file, mix_plan
+
 sys.stdout.reconfigure(encoding="utf-8")
 FPS = 30
 
@@ -101,14 +103,6 @@ def grade_filters(grade):
         amt = max(0.05, min(1.5, sharp * 3.2))
         filters.append(f"unsharp=5:5:{amt:.3f}:5:5:0.0")
     return filters
-
-
-def probe_audio(path):
-    res = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path],
-        capture_output=True, text=True,
-    )
-    return bool(res.stdout.strip())
 
 
 def _render_affine_segment(chosen, src, chunk_dur, seg_off, spd, out_w, out_h, cw, ch, grade_vf, out_ts):
@@ -235,47 +229,6 @@ def build_base_video(plan, out_w, out_h, total, tmp_dir, tpl_grade):
     base_vid = os.path.join(tmp_dir, "base.mp4")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", clist, "-c", "copy", base_vid], check=True)
     return base_vid
-
-
-def build_audio_mix(plan, total, tmp_dir):
-    """Mix video audio (where volume > 0) + audio tracks."""
-    inputs = ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
-    filters = [f"[0:a]atrim=0:{total:.4f}[a0]"]
-    labels = ["[a0]"]
-    idx = 1
-
-    for tr in plan.get("tracks", []):
-        if tr.get("type") not in ("video", "audio"):
-            continue
-        for it in tr.get("items", []):
-            vol = float(it.get("volume") if "volume" in it else (1.0 if tr["type"] == "video" else 0.6))
-            if vol <= 0.001 or not os.path.exists(it.get("file", "")):
-                continue
-            if tr["type"] == "video" and not probe_audio(it["file"]):
-                continue
-            src = float(it.get("from") or 0.0)
-            dur = float(it["dur"])
-            ms = max(0, int(round(it["at"] * 1000)))
-            spd = float(it.get("speed") or 1.0)
-            inputs += ["-ss", f"{src:.4f}", "-t", f"{dur * spd:.4f}", "-i", it["file"]]
-            chain = [f"[{idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo"]
-            if abs(spd - 1.0) > 1e-3 and 0.5 <= spd <= 2.0:
-                chain.append(f"atempo={spd:.3f}")
-            if it.get("fadeIn"):
-                chain.append(f"afade=t=in:d={float(it['fadeIn']):.2f}")
-            if it.get("fadeOut"):
-                st = max(0.0, dur - float(it["fadeOut"]))
-                chain.append(f"afade=t=out:st={st:.2f}:d={float(it['fadeOut']):.2f}")
-            chain.append(f"volume={vol:.3f}")
-            chain.append(f"adelay={ms}|{ms}")
-            filters.append(",".join(chain) + f"[a{idx}]")
-            labels.append(f"[a{idx}]")
-            idx += 1
-
-    mix_wav = os.path.join(tmp_dir, "mix.wav")
-    fc = ";".join(filters) + f";{''.join(labels)}amix=inputs={len(labels)}:duration=first:normalize=0[aout]"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", fc, "-map", "[aout]", "-t", f"{total:.4f}", mix_wav], check=True)
-    return mix_wav
 
 
 def _measure_part(font_obj, text_part, tracking_px):
@@ -601,7 +554,18 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         base_vid = build_base_video(plan, out_w, out_h, total, tmp_dir, tpl_grade)
-        mix_wav = build_audio_mix(plan, total, tmp_dir)
+        mix_wav = mix_plan(plan, total, os.path.join(tmp_dir, "mix.wav"))
+        # The un-mastered mix is what CapCut exports (it has no master bus), so report it as well as the demo master.
+        raw_i, _, raw_pk = loudness(mix_wav)
+        mix_wav = master_file(mix_wav, os.path.join(tmp_dir, "master.wav"))
+        out_i, _, out_pk = loudness(mix_wav)
+        fmt = lambda v: "?" if v is None else f"{v:.1f}"
+        print(f"Âm thanh: bản CapCut ~{fmt(raw_i)} LUFS (peak {fmt(raw_pk)} dBFS) | demo {fmt(out_i)} LUFS (peak {fmt(out_pk)} dBFS), "
+              f"chuẩn {MASTER_LUFS:.0f} LUFS / {MASTER_TP:.0f} dBTP")
+        if raw_i is not None and abs(raw_i - MASTER_LUFS) > 1.5:
+            print(f"  [WARN] Bản CapCut lệch chuẩn {raw_i - MASTER_LUFS:+.1f} LU: plan chưa qua audio_master hoặc volume bị sửa tay.")
+        if raw_pk is not None and raw_pk > -0.1:
+            print("  [WARN] Bản CapCut chạm 0 dBFS (sẽ vỡ tiếng khi xuất từ CapCut): giảm SFX/nhạc ở chỗ đỉnh.")
         overlays = prepare_overlays(plan, out_w, out_h)
         transitions = collect_transitions(plan, tpl_trans)
 

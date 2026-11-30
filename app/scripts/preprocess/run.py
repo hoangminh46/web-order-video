@@ -257,27 +257,32 @@ def main():
     capcut_tool = inp["capcut_tool"]
     a_roll = expand_sources(inp.get("a_roll", []))
     b_roll = inp.get("b_roll", [])
+    voice = expand_sources(inp.get("voice", []))
     skill_dir = inp.get("skill_dir") or ""
     skill_id = inp.get("skill_id") or "auto"
     shared_assets_dir = inp.get("shared_assets_dir") or ""
 
-    if not a_roll or not probe_valid_media(a_roll[0]):
+    main_sources = a_roll or voice
+    if not main_sources or not probe_valid_media(main_sources[0]):
         print("[SKIP_PREPROCESS] Nguồn không phải file media thực.", flush=True)
         return
 
     a_roll, b_roll, converted_count = normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir)
     os.environ["CAPCUT_DRAFTS"] = capcut_dir
 
-    progress(8, "Tạo project CapCut mẫu")
+    # Without A-roll there is no raw draft to seed: the voice files are the clock and plan.json builds the project.
     draft_file = os.path.join(capcut_dir, "project", "draft_content.json")
-    if not os.path.exists(draft_file):
+    if a_roll and not os.path.exists(draft_file):
+        progress(8, "Tạo project CapCut mẫu")
         run_cmd(["node", capcut_tool, "seed", capcut_dir, *a_roll], cwd=order_dir)
 
-    progress(14, "Tách audio và khung hình A-roll")
+    progress(14, "Tách audio, giọng đọc và khung hình A-roll" if voice else "Tách audio và khung hình A-roll")
     plan_tpl = os.path.join(skill_dir, "scripts", "plan_template.py") if skill_dir else ""
     skill_scripts = os.path.join(skill_dir, "scripts") if skill_dir else ""
     if not os.path.exists(os.path.join(work_dir, "clips.json")):
         cmd = [PY, os.path.join(HERE, "prepare_media.py"), "--drafts-dir", capcut_dir, "--project", "order"]
+        if voice:
+            cmd += ["--voice", *voice] + ([] if a_roll else ["--voice-only"])
         if plan_tpl and os.path.exists(plan_tpl):
             cmd += ["--plan-template", plan_tpl, "--scripts-dir", skill_scripts]
         run_cmd(cmd, cwd=work_dir)
@@ -294,11 +299,15 @@ def main():
     def run_whisper():
         model_name = inp.get("whisper_model", "large-v3")
         device_pref = inp.get("whisper_device", "auto")
+        # The order's glossary steers Whisper toward the right spelling of names, codes and prices.
+        os.environ["WHISPER_PROMPT"] = inp.get("glossary") or ""
         run_cmd([PY, os.path.join(HERE, "transcribe_media.py"), "audio.wav", model_name, "--device", device_pref], cwd=work_dir)
 
     def run_broll_scan():
         if not os.path.exists(os.path.join(broll_dir, "catalog.json")):
             run_cmd([PY, os.path.join(HERE, "catalog_media.py"), *b_roll], cwd=broll_dir)
+        if not os.path.isdir(os.path.join(broll_dir, "grids")):
+            run_cmd([PY, os.path.join(HERE, "catalog_media.py"), "--grids"], cwd=broll_dir)
         if not os.path.exists(os.path.join(broll_dir, "quality.json")):
             run_cmd([PY, os.path.join(HERE, "quality_media.py"), *b_roll], cwd=broll_dir)
 
@@ -352,15 +361,22 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
     aroll_sheets = sorted(f for f in os.listdir(work_dir) if f.startswith("sheet_") and f.endswith(".jpg"))
     broll_sheets = sorted(f"broll/{f}" for f in os.listdir(broll_dir) if (f.startswith("sheet_") or f.startswith("strip_")) and f.endswith(".jpg"))
 
+    has_voice = any(c.get("voice") for c in clips)
+    has_aroll = any(not c.get("voice") for c in clips)
+    mode = ("A-roll + B-roll + giọng đọc riêng" if has_aroll else "CHỈ B-roll + giọng đọc (không có người dẫn)") if has_voice else "A-roll (+ B-roll)"
     lines = [
         f"# Tóm tắt tiền xử lý — Style: `{skill_id}`",
         "_(Hệ thống đã tiền xử lý xong: KHÔNG chạy lại seed, prepare, transcribe, catalog, footage_quality)_",
         *( [f"_(Đã chuẩn hoá {converted_count} video nguồn nặng về chuẩn 1080p 30fps H.264 8-bit trong `work/edit_media/` để CapCut dựng mượt.)_"] if converted_count else [] ),
         "",
-        "## 1. Danh sách A-roll (`clips.json`)",
+        f"**Dạng video: {mode}.**",
+        *( ["_File giọng đọc đã chuẩn hoá âm lượng (-14.5 LUFS, lọc ồn + làm đều) vào `work/voice/` và nối SAU A-roll trên cùng trục raw: `audio.wav`, `transcript.json`, `C(tên_file, giây)` dùng chung cho cả hai. Đoạn `[GIỌNG ĐỌC]` không có hình, B-roll phải phủ kín._"] if has_voice else [] ),
+        "",
+        "## 1. Danh sách nguồn lời (`clips.json`)",
     ]
     for c in clips:
-        lines.append(f"- `{c['name']}`: offset={c['offset']:.2f}s, dur={c['dur']:.2f}s, src={c['src']:.2f}s")
+        tag = " [GIỌNG ĐỌC]" if c.get("voice") else ""
+        lines.append(f"- `{c['name']}`{tag}: offset={c['offset']:.2f}s, dur={c['dur']:.2f}s, src={c['src']:.2f}s")
 
     lines += ["", "## 2. Transcript & Speech Onset (`audio.wav` -> `transcript.json`)"]
     if not transcript:
@@ -376,6 +392,8 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
                 lines.append(f"  [NGẮT {gap:.2f}s]")
             warn = " [NGHI VẤP/NÓI LẠI — kiểm tra & bỏ take dở]" if seg.get("suspect_retake") else ""
             lines.append(f"- `{os_s:.2f} -> {os_e:.2f}` (whisper {seg['s']:.2f}-{seg['e']:.2f}){warn}: {seg['t']}")
+            for a, b in seg.get("noise") or []:
+                lines.append(f"  [TIẾNG KHÔNG RÕ LỜI {a:.2f}-{b:.2f}s — có thể là đếm/vỗ tay trước/sau take; KHÔNG cắt vào đoạn này]")
             prev_end = os_e
 
     cat_file = os.path.join(broll_dir, "catalog.json")
@@ -401,6 +419,8 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
         "## 4. Ảnh cần xem (Contact Sheets)",
         f"- A-roll sheets: {', '.join(aroll_sheets) or '(không có)'}",
         f"- B-roll sheets/strips: {', '.join(broll_sheets) or '(không có)'}",
+        *( ["- Ảnh lưới từng clip B-roll (8 khung có ghi giây, dùng để lập `broll_index.json`): `broll/grids/clip_NNN.jpg` (NNN = số `#` ở mục 3)."]
+           if os.path.isdir(os.path.join(broll_dir, "grids")) else [] ),
         "",
     ]
 

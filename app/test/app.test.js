@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +14,9 @@ import { estimateProgress } from '../src/worker.js';
 
 const PASSWORD = 'test-password';
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const STORYBOARD_PY = path.join(APP_ROOT, 'scripts', 'storyboard.py');
+const PYTHON_BIN = [path.join(APP_ROOT, '.venv', 'Scripts', 'python.exe'), path.join(APP_ROOT, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? 'python';
 
 let dataDir;
 let base;
@@ -215,6 +219,32 @@ test('an order with only B-roll cannot run', async () => {
   const bFile = path.join(dataDir, 'chi-b.mp4');
   fs.writeFileSync(bFile, 'b');
   const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'B', broll_paths: [bFile] } });
+  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 400);
+});
+
+test('B-roll with a voice recording runs and the voice reaches the prompt', async () => {
+  const bFile = path.join(dataDir, 'canh-b.mp4');
+  const vFile = path.join(dataDir, 'giong-doc.wav');
+  fs.writeFileSync(bFile, 'b');
+  fs.writeFileSync(vFile, 'v');
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'BV', brief: 'MODE_OK', broll_paths: [bFile], voice_paths: [vFile] } });
+  assert.deepEqual(order.voice_paths, [vFile]);
+  const form = new FormData();
+  form.append('files', new Blob(['x']), 'doc-them.m4a');
+  assert.equal((await call(`/api/orders/${order.id}/files?roll=v`, { method: 'POST', form })).data.files[0].roll, 'v');
+
+  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 200);
+  await waitForStatus(order.id, 'done');
+  const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
+  const voicePart = prompt.split('Nguồn giọng đọc')[1];
+  assert.ok(voicePart.includes(vFile) && voicePart.includes('doc-them.m4a'));
+  assert.ok(voicePart.includes('chỉ B-roll + giọng đọc'));
+});
+
+test('a voice recording without B-roll cannot run', async () => {
+  const vFile = path.join(dataDir, 'chi-giong.wav');
+  fs.writeFileSync(vFile, 'v');
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'V', voice_paths: [vFile] } });
   assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 400);
 });
 
@@ -472,6 +502,98 @@ test('starting over forgets the chat and the Claude session', async () => {
   await waitForStatus(order.id, 'done');
   const args = JSON.parse(fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'args.json'), 'utf8'));
   assert.ok(!args.includes('--resume'));
+});
+
+test('a storyboard review order stops for approval, takes feedback, then builds in the same session', async () => {
+  const { data: order } = await call('/api/orders', {
+    method: 'POST',
+    body: { title: 'Order', brief: 'MODE_STORYBOARD', source_paths: [dataDir], glossary: 'VF-1862', storyboard_review: true },
+  });
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+
+  const waiting = await waitForStatus(order.id, 'storyboard');
+  assert.equal(waiting.storyboard_status, 'waiting');
+  assert.equal(waiting.storyboard.message, 'Bồn cầu tiết kiệm nước');
+  assert.equal(waiting.storyboard.check.ok, true);
+  assert.equal(waiting.result_text, 'Kịch bản: 1 nhịp');
+  const first = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  assert.ok(first.includes('DỪNG SAU KỊCH BẢN'));
+  assert.ok(first.includes('VF-1862'));
+  assert.equal((await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'x' } })).status, 409);
+
+  assert.equal((await call(`/api/orders/${order.id}/storyboard`, { method: 'POST', body: { approve: false, text: '' } })).status, 400);
+  await call(`/api/orders/${order.id}/storyboard`, { method: 'POST', body: { approve: false, text: 'hook mạnh hơn' } });
+  await waitForStatus(order.id, 'storyboard');
+  const fix = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  assert.ok(fix.includes('hook mạnh hơn'));
+  assert.ok(fix.includes('DỪNG SAU KỊCH BẢN'));
+
+  await call(`/api/orders/${order.id}/storyboard`, { method: 'POST', body: { approve: true, text: 'nhạc vui' } });
+  const built = await waitForStatus(order.id, 'done');
+  const build = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  assert.ok(build.includes('Kịch bản đã được duyệt. Ghi chú thêm: nhạc vui'));
+  assert.ok(!build.includes('DỪNG SAU KỊCH BẢN'));
+  const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
+  assert.ok(args.includes('--resume'));
+  assert.equal(built.storyboard_status, 'built');
+  assert.deepEqual(built.outputs.map((file) => file.path), ['sub/ket-qua.mp4']);
+  assert.deepEqual(built.messages.map((m) => m.role), ['user', 'claude', 'user', 'claude']);
+});
+
+test('a storyboard review order fails when the storyboard check did not pass', async () => {
+  const { data: order } = await call('/api/orders', {
+    method: 'POST',
+    body: { title: 'Order', brief: 'MODE_STORYBOARD MODE_BAD_STORYBOARD', source_paths: [dataDir], storyboard_review: true },
+  });
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  const failed = await waitForStatus(order.id, 'failed');
+  assert.match(failed.error, /storyboard\.py/);
+});
+
+test('storyboard.py rejects a line that differs from the transcript and a shot from an unusable part', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'storyboard-'));
+  const write = (name, value) => {
+    fs.mkdirSync(path.dirname(path.join(work, name)), { recursive: true });
+    fs.writeFileSync(path.join(work, name), JSON.stringify(value));
+  };
+  write('clips.json', [{ name: 'a.mp4', path: 'missing.mp4', offset: 0, src: 0, dur: 6 }]);
+  write('transcript.json', [{ s: 0, e: 3, t: 'bồn cầu VF-1862 tiết kiệm nước', w: [
+    { w: 'bồn', s: 0, e: 0.4 }, { w: 'cầu', s: 0.4, e: 0.8 }, { w: 'VF-1862', s: 0.8, e: 1.6 }, { w: 'tiết', s: 1.6, e: 2 }, { w: 'kiệm', s: 2, e: 2.4 }, { w: 'nước', s: 2.4, e: 3 },
+  ] }]);
+  write('broll/catalog.json', [{ i: 0, f: 'b.mp4', path: 'missing-b.mp4', dur: 4 }]);
+  write('broll_index.json', [{ clip: 0, summary: 'vòi sen', segments: [{ s: 0, e: 2, desc: 'cận vòi sen', ok: true }, { s: 2, e: 4, desc: 'rung', ok: false }] }]);
+  const beat = { role: 'hook', s: 0, e: 3, line: 'máy giặt giá rẻ bất ngờ', intent: 'mở đầu', shots: [{ clip: 0, s: 2.2, e: 3.8, why: 'cận sản phẩm' }] };
+  write('storyboard.json', { message: 'tiết kiệm nước', beats: [beat] });
+
+  const run = () => spawnSync(PYTHON_BIN, [STORYBOARD_PY], { cwd: work, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+  const bad = run();
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.match(bad.stdout, /does not match what is said/);
+  assert.match(bad.stdout, /outside the parts broll_index marks ok/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(work, 'storyboard_check.json'), 'utf8')).ok, false);
+
+  const shot = [{ clip: 0, s: 0.2, e: 1.8, why: 'cận sản phẩm' }];
+  const hook = { role: 'hook', s: 0, e: 0.8, line: 'bồn cầu', intent: 'mở đầu', shots: shot };
+  const body = { role: 'detail', s: 0.8, e: 1.6, line: 'VF-1862', intent: 'mã', shots: shot };
+  const recap = { role: 'recap', s: 1.6, e: 2.4, line: 'tiết kiệm', intent: 'chốt', shots: shot };
+  const cta = { role: 'cta', s: 2.4, e: 3, line: 'nước', intent: 'kêu gọi', shots: shot };
+
+  write('storyboard.json', { message: 'tiết kiệm nước', beats: [hook, recap, body] });
+  const disordered = run();
+  assert.equal(disordered.status, 1);
+  assert.match(disordered.stdout, /last beat is not a cta/);
+  assert.match(disordered.stdout, /recap sums up points the viewer has not heard yet/);
+
+  write('storyboard.json', { message: 'tiết kiệm nước', beats: [hook, body, { ...cta, s: 1.2 }] });
+  assert.match(run().stdout, /reuses audio already in beat 2/);
+
+  // Play order differs from the raw clock (the voice-over sits after the A-roll), which is allowed.
+  write('storyboard.json', { message: 'tiết kiệm nước', beats: [{ ...hook, s: 2.4, e: 3, line: 'nước' }, body, recap, { ...cta, s: 0, e: 0.8, line: 'bồn cầu' }] });
+  const good = run();
+  assert.equal(good.status, 0, good.stdout + good.stderr);
+  assert.match(good.stdout, /STORYBOARD OK/);
+  fs.rmSync(work, { recursive: true, force: true });
 });
 
 test('installed skill SKILL.md path reaches the runner prompt without stopping', async () => {

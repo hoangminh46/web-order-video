@@ -161,6 +161,11 @@ def plan_backends(device_pref="auto", hw=None):
     return [("cpu", "int8")]
 
 
+def _glossary_prompt():
+    """Names, codes and prices from the order, so Whisper spells them the way the shop does."""
+    return os.environ.get("WHISPER_PROMPT", "").strip() or None
+
+
 def _load_faster_whisper(model_name, device, compute_type, cpu_threads):
     from faster_whisper import WhisperModel
     kwargs = {"device": device, "compute_type": compute_type}
@@ -173,7 +178,8 @@ def _load_faster_whisper(model_name, device, compute_type, cpu_threads):
 
 
 def _faster_whisper_transcribe_slice(model, audio_slice, offset_s=0.0, vad_filter=False):
-    segs, _ = model.transcribe(audio_slice, language="vi", word_timestamps=True, vad_filter=vad_filter, beam_size=5)
+    segs, _ = model.transcribe(audio_slice, language="vi", word_timestamps=True, vad_filter=vad_filter, beam_size=5,
+                               initial_prompt=_glossary_prompt())
     out = []
     for s in segs:
         words = [
@@ -195,7 +201,8 @@ def _transcribe_faster_whisper(audio, model_name, device, compute_type, cpu_thre
 def _transcribe_mlx(wav_path, model_name):
     import mlx_whisper
     repo = MLX_MODELS.get(model_name, model_name)
-    res = mlx_whisper.transcribe(wav_path, path_or_hf_repo=repo, language="vi", word_timestamps=True)
+    res = mlx_whisper.transcribe(wav_path, path_or_hf_repo=repo, language="vi", word_timestamps=True,
+                                initial_prompt=_glossary_prompt())
     out = []
     for s in res.get("segments", []):
         words = [
@@ -327,15 +334,24 @@ def compute_aligned_segments(segments, audio, sr, retranscribe_fn=None):
                 sub_text = " ".join(w["w"] for w in sub_words).strip() or "(âm thanh / nghi nói vấp)"
                 ws_sub = sub_words[0]["s"] if sub_words else is_s
                 we_sub = sub_words[-1]["e"] if sub_words else is_e
-            aligned.append({
+            if sub_words:
+                ws_sub, we_sub = sub_words[0]["s"], sub_words[-1]["e"]
+            # Sound in the island with no words (a "3, 2, 1, quay" count, a clap) must not become the cut point.
+            on_s = round(max(is_s, ws_sub - 0.25), 2)
+            on_e = round(max(on_s + 0.05, min(is_e, we_sub + 0.35)), 2)
+            entry = {
                 "s": round(max(is_s, ws_sub), 2),
                 "e": round(min(is_e, we_sub), 2),
-                "onset_s": is_s,
-                "onset_e": is_e,
+                "onset_s": on_s,
+                "onset_e": on_e,
                 "t": sub_text,
                 "w": sub_words,
                 "suspect_retake": True,
-            })
+            }
+            noise = [[a, b] for a, b in ((is_s, on_s), (on_e, is_e)) if b - a >= 0.3]
+            if noise:
+                entry["noise"] = noise
+            aligned.append(entry)
     return aligned
 
 

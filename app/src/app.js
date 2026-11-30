@@ -29,6 +29,7 @@ class HttpError extends Error {
 }
 
 const CLIENT_BRIEF_MAX = 5000;
+const GLOSSARY_MAX = 2000;
 
 function text(value, field, { required = false, max = 20_000 } = {}) {
   const result = String(value ?? '').trim();
@@ -60,6 +61,12 @@ function checkSourcePaths(paths) {
     if (!path.isAbsolute(p)) throw new HttpError(400, `Cần đường dẫn đầy đủ: ${p}`);
     if (!fs.existsSync(p)) throw new HttpError(400, `Không tìm thấy trên máy: ${p}`);
   }
+}
+
+// Either a speaker on camera (A-roll), or cover shots with a recorded voice to carry them (B-roll + voice).
+function sourceError(hasA, hasB, hasVoice) {
+  if (hasA || (hasB && hasVoice)) return null;
+  return hasVoice ? 'Order chỉ có giọng đọc cần thêm B-roll để có hình.' : 'Order cần A-roll, hoặc B-roll kèm file giọng đọc.';
 }
 
 function safeFileName(name) {
@@ -132,6 +139,25 @@ function readLogTail(file) {
     fs.closeSync(fd);
   }
   return buffer.toString('utf8');
+}
+
+// What the agent understood and how storyboard.py judged it; null until the agent has written one.
+function readStoryboard(dir) {
+  const read = (name) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dir, 'work', name), 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+  const board = read('storyboard.json');
+  if (!board || !Array.isArray(board.beats)) return null;
+  const thumbs = path.join(dir, 'work', 'storyboard');
+  return {
+    ...board,
+    beats: board.beats.map((beat, i) => ({ ...beat, thumb: fs.existsSync(path.join(thumbs, `beat_${String(i + 1).padStart(2, '0')}.jpg`)) })),
+    check: read('storyboard_check.json'),
+  };
 }
 
 function formatTimecode(seconds) {
@@ -412,6 +438,7 @@ export function createApp(config) {
     client_name: clientName(order.client_id),
     source_paths: JSON.parse(order.source_paths),
     broll_paths: JSON.parse(order.broll_paths),
+    voice_paths: JSON.parse(order.voice_paths),
     denials: JSON.parse(order.denials),
     files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
   });
@@ -471,9 +498,10 @@ export function createApp(config) {
   api.post('/orders', (req, res) => {
     const paths = parseSourcePaths(req.body?.source_paths ?? []);
     const bRoll = parseSourcePaths(req.body?.broll_paths ?? []);
+    const voice = parseSourcePaths(req.body?.voice_paths ?? []);
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, source_paths, broll_paths) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, source_paths, broll_paths, voice_paths, glossary, storyboard_review) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
       oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
@@ -481,6 +509,9 @@ export function createApp(config) {
       text(req.body?.brief, 'yêu cầu'),
       JSON.stringify(paths),
       JSON.stringify(bRoll),
+      JSON.stringify(voice),
+      text(req.body?.glossary, 'glossary', { max: GLOSSARY_MAX }),
+      req.body?.storyboard_review ? 1 : 0,
     );
     fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
     res.status(201).json(presentOrder(getOrder.get(lastInsertRowid)));
@@ -495,7 +526,28 @@ export function createApp(config) {
       outputs: listFiles(path.join(dir, 'output')).sort((a, b) => b.modified - a.modified),
       messages: messagesOf.all(order.id),
       marks: marksOf.all(order.id),
+      storyboard: readStoryboard(dir),
     });
+  });
+
+  api.get('/orders/:id/storyboard/:beat', (req, res) => {
+    const order = requireOrder(req.params.id);
+    const beat = Number(req.params.beat);
+    const file = path.join(orderDir(config, order.id), 'work', 'storyboard', `beat_${String(beat).padStart(2, '0')}.jpg`);
+    if (!Number.isInteger(beat) || beat < 1 || !fs.existsSync(file)) throw new HttpError(404, 'Không có ảnh cho nhịp này.');
+    res.sendFile(file);
+  });
+
+  // Approving builds the edit; anything else is feedback and the agent rewrites the storyboard.
+  api.post('/orders/:id/storyboard', (req, res) => {
+    const order = requireOrder(req.params.id);
+    const approve = Boolean(req.body?.approve);
+    const note = text(req.body?.text, 'góp ý', { required: !approve });
+    const request = approve ? `Kịch bản đã được duyệt.${note ? ` Ghi chú thêm: ${note}` : ''}` : note;
+    transition(order.id, ['storyboard'], 'queued', ", approved_at = datetime('now'), finished_at = NULL, progress = 0, progress_label = NULL, pending_revision = ?, storyboard_status = ?", [request, approve ? 'approved' : 'waiting']);
+    db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'user', ?)`).run(order.id, approve ? `Duyệt kịch bản${note ? `: ${note}` : '.'}` : note);
+    worker.tick();
+    res.json(presentOrder(getOrder.get(order.id)));
   });
 
   api.patch('/orders/:id', (req, res) => {
@@ -504,20 +556,23 @@ export function createApp(config) {
     const body = req.body ?? {};
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
-    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, source_paths = ?, broll_paths = ? WHERE id = ?').run(
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, source_paths = ?, broll_paths = ?, voice_paths = ?, glossary = ?, storyboard_review = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
       nextStyle,
       parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
       text(body.brief ?? order.brief, 'yêu cầu'),
       JSON.stringify(body.source_paths ? parseSourcePaths(body.source_paths) : JSON.parse(order.source_paths)),
       JSON.stringify(body.broll_paths ? parseSourcePaths(body.broll_paths) : JSON.parse(order.broll_paths)),
+      JSON.stringify(body.voice_paths ? parseSourcePaths(body.voice_paths) : JSON.parse(order.voice_paths)),
+      text(body.glossary ?? order.glossary, 'glossary', { max: GLOSSARY_MAX }),
+      body.storyboard_review === undefined ? order.storyboard_review : (body.storyboard_review ? 1 : 0),
       order.id,
     );
     res.json(presentOrder(getOrder.get(order.id)));
   });
 
   const saveUploads = (req) => {
-    const roll = req.query.roll === 'b' ? 'b' : 'a';
+    const roll = ['b', 'v'].includes(req.query.roll) ? req.query.roll : 'a';
     const insert = db.prepare('INSERT INTO order_files (order_id, original_name, stored_path, size, roll) VALUES (?, ?, ?, ?, ?)');
     for (const file of req.files ?? []) {
       insert.run(req.params.id, file.originalname, file.path, file.size, roll);
@@ -564,11 +619,11 @@ export function createApp(config) {
 
   api.post('/orders/:id/approve', (req, res) => {
     const order = requireOrder(req.params.id);
-    const paths = JSON.parse(order.source_paths);
-    if (!paths.length && !filesOf.all(order.id).some((file) => file.roll === 'a')) {
-      throw new HttpError(400, 'Order cần ít nhất một nguồn A-roll.');
-    }
-    checkSourcePaths([...paths, ...JSON.parse(order.broll_paths)]);
+    const [paths, bPaths, voicePaths] = [order.source_paths, order.broll_paths, order.voice_paths].map((v) => JSON.parse(v));
+    const rolls = new Set(filesOf.all(order.id).map((file) => file.roll));
+    const problem = sourceError(paths.length || rolls.has('a'), bPaths.length || rolls.has('b'), voicePaths.length || rolls.has('v'));
+    if (problem) throw new HttpError(400, problem);
+    checkSourcePaths([...paths, ...bPaths, ...voicePaths]);
     transition(order.id, ['pending'], 'queued', ", approved_at = datetime('now')");
     worker.tick();
     res.json(presentOrder(getOrder.get(order.id)));
@@ -578,7 +633,7 @@ export function createApp(config) {
     if (order.status === 'running') {
       worker.cancelRunning(order.id);
     } else {
-      transition(order.id, ['pending', 'queued'], 'cancelled', ", pending_revision = NULL, finished_at = datetime('now')");
+      transition(order.id, ['pending', 'queued', 'storyboard'], 'cancelled', ", pending_revision = NULL, finished_at = datetime('now')");
     }
   };
 
@@ -590,7 +645,7 @@ export function createApp(config) {
 
   api.post('/orders/:id/reopen', (req, res) => {
     const order = requireOrder(req.params.id);
-    transition(order.id, ['done', 'failed', 'cancelled'], 'pending', ', session_id = NULL, progress = 0, progress_label = NULL, capcut_seed_hash = NULL, capcut_retried = 0, approved_at = NULL, started_at = NULL, finished_at = NULL');
+    transition(order.id, ['done', 'failed', 'cancelled', 'storyboard'], 'pending', ', session_id = NULL, progress = 0, progress_label = NULL, capcut_seed_hash = NULL, capcut_retried = 0, storyboard_status = NULL, approved_at = NULL, started_at = NULL, finished_at = NULL');
     db.prepare('DELETE FROM order_messages WHERE order_id = ?').run(order.id);
     db.prepare('DELETE FROM order_marks WHERE order_id = ?').run(order.id);
     res.json(presentOrder(getOrder.get(order.id)));
@@ -762,6 +817,7 @@ export function createApp(config) {
     error: null,
     source_paths: [],
     broll_paths: [],
+    voice_paths: [],
     denials: [],
     files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
   });
@@ -837,7 +893,9 @@ export function createApp(config) {
 
   clientApi.post('/orders/:id/approve', (req, res) => {
     const order = findClientOrder(req);
-    if (!filesOf.all(order.id).some((file) => file.roll === 'a')) throw new HttpError(400, 'Order cần ít nhất một file A-roll.');
+    const rolls = new Set(filesOf.all(order.id).map((file) => file.roll));
+    const problem = sourceError(rolls.has('a'), rolls.has('b'), rolls.has('v'));
+    if (problem) throw new HttpError(400, problem);
     limitClientRuns(req);
     transition(order.id, ['pending'], 'queued', ", approved_at = datetime('now')");
     worker.tick();

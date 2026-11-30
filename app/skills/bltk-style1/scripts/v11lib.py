@@ -257,6 +257,11 @@ def _source_of(raw):
     raise SystemExit(f"Raw time {raw:.3f}s is outside clips.json.")
 
 
+def _is_voice(raw):
+    """True when raw second `raw` falls in a voice-over file (clips.json "voice": audio only, no picture)."""
+    return any(c.get("voice") and c["offset"] - 1e-3 <= raw <= c["offset"] + c["dur"] + 1e-3 for c in CLIPS)
+
+
 def C(name, sec):
     """Raw timeline clock (matching audio.wav / transcript.json) for `sec` inside clip `name`."""
     c = next((c for c in CLIPS if c["name"] == name or os.path.basename(c["path"]) == name), None)
@@ -286,7 +291,7 @@ def best_y(file_or_t, sec=None, region="above_head"):
             path, s = br["file"], br["from"] + (t - br["at"])
             with_mot = False
         else:
-            ar = next((a for a in AROLL if a["t"] <= t <= a["t"] + a["d"]), None)
+            ar = next((a for a in AROLL if a["t"] <= t <= a["t"] + a["d"] and not a["voice"]), None)
             if not ar:
                 return 480
             path, s = _source_of(ar["a"] + (t - ar["t"]))
@@ -331,13 +336,18 @@ def set_aroll(rows):
         zoom = row[2] if len(row) > 2 else None
         opts = dict(row[3]) if len(row) > 3 and row[3] else {}
         d = round(b - a, 4)
+        voice = _is_voice(a)
+        if voice and (zoom or opts.get("transition")):
+            WARN.append(f"VOICE ROW at raw {a:.2f}s: zoom/transition only work on A-roll on camera — put them on the broll() shots covering it.")
+            zoom = None
+            opts.pop("transition", None)
         if opts.get("transition"):  # plays at the END of this cut (CapCut stores it on the left clip)
             tr = _transition(opts["transition"], t + d)
             if tr:
                 opts["transition"] = tr
             else:
                 opts.pop("transition")
-        AROLL.append(dict(a=a, b=b, t=round(t, 4), d=d, zoom=zoom, opts=opts))
+        AROLL.append(dict(a=a, b=b, t=round(t, 4), d=d, zoom=zoom, opts=opts, voice=voice))
         t += d
 
 
@@ -894,7 +904,7 @@ def _visible_source_at(t_sec):
     br = next((b for b in BROLL if b["at"] <= t_sec < b["at"] + b["dur"]), None)
     if br:
         return br["file"], br["from"] + (t_sec - br["at"]), False
-    ar = next((a for a in AROLL if a["t"] <= t_sec < a["t"] + a["d"]), None)
+    ar = next((a for a in AROLL if a["t"] <= t_sec < a["t"] + a["d"] and not a["voice"]), None)
     if ar:
         p, src = _source_of(ar["a"] + (t_sec - ar["t"]))
         return p, src, True
@@ -1023,6 +1033,10 @@ def variety():
         WARN.append("TRANSITION GOES NOWHERE: the last A-roll cut has a transition but nothing follows it.")
 
     for idx, ar in enumerate(AROLL):
+        if ar["voice"]:
+            if not _is_aroll_covered(ar):
+                WARN.append(f"NO PICTURE: voice-over #{idx} ({ar['t']:.2f}-{ar['t'] + ar['d']:.2f}s) is not fully covered by broll() — the screen goes black.")
+            continue
         if ar["d"] >= 2.0 and not ar.get("zoom") and not _is_aroll_covered(ar):
             WARN.append(f"NO ZOOM: visible A-roll segment #{idx} ({ar['t']:.2f}s, {ar['d']:.2f}s) has no keyframes — use push_zoom(d).")
 
@@ -1068,10 +1082,14 @@ def finish(out_plan="../capcut/plan.json", grade=True):
     if not AROLL:
         raise SystemExit("AROLL is empty; call set_aroll() first.")
 
-    aroll_items = []
+    aroll_items, voice_items = [], []
     for p in AROLL:
         path, src = _source_of(p["a"])
         opts = p["opts"]
+        if p["voice"]:
+            voice_items.append({"file": path, "at": p["t"], "dur": p["d"], "from": round(src, 4),
+                                "volume": 0.0 if opts.get("mute") else float(opts.get("volume", 1.0))})
+            continue
         it = {
             "file": path,
             "at": p["t"],
@@ -1088,7 +1106,8 @@ def finish(out_plan="../capcut/plan.json", grade=True):
             it["keyframes"] = {"scale": [[round(t, 3), round(v, 3)] for t, v in p["zoom"]]}
         aroll_items.append(it)
 
-    tracks = [{"type": "video", "name": "A-roll", "items": aroll_items}]
+    # No A-roll on camera (voice-over only): B-roll becomes the main picture track.
+    tracks = [{"type": "video", "name": "A-roll", "items": aroll_items}] if aroll_items else []
     if BROLL:
         tracks.append({"type": "video", "name": "B-roll", "items": [_clean(b) for b in sorted(BROLL, key=lambda x: x["at"])]})
 
@@ -1112,6 +1131,8 @@ def finish(out_plan="../capcut/plan.json", grade=True):
             tr["type"] = "text"
             tracks.append(tr)
 
+    if voice_items:
+        tracks.append({"type": "audio", "name": "Giọng đọc", "items": voice_items})
     if SFXS:
         for tr in _pack_lanes([_clean(s) for s in SFXS], "SFX"):
             tr["type"] = "audio"
@@ -1127,11 +1148,16 @@ def finish(out_plan="../capcut/plan.json", grade=True):
         "tracks": tracks,
     }
     os.makedirs(os.path.dirname(os.path.abspath(out_plan)), exist_ok=True)
+    # House loudness standard (voice -16, music bed -28, SFX under voice), shared by every skill.
+    sys.path.insert(0, os.path.abspath(os.path.join(_APP_ASSETS, "..", "..", "scripts", "preprocess")))
+    from audio_master import master_plan
+    for note in master_plan(plan, os.path.join(os.path.dirname(os.path.abspath(out_plan)), "assets", "audio")):
+        print("  [AUDIO]", note)
     with open(out_plan, "w", encoding="utf-8") as f:
         json.dump(plan, f, ensure_ascii=False, indent=2)
 
     print(
-        f"{total():.2f}s | {len(AROLL)} A-roll | {len(BROLL)} B-roll | {len(subs)} subs | "
+        f"{total():.2f}s | {len(aroll_items)} A-roll | {len(voice_items)} voice-over | {len(BROLL)} B-roll | {len(subs)} subs | "
         f"{len(titles)} titles | {len(IMAGES)} overlays | {len(SFXS)} SFX -> {os.path.abspath(out_plan)}"
     )
     for w in WARN:

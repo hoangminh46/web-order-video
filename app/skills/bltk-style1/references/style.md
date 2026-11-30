@@ -84,3 +84,19 @@ Toàn bộ video chỉ dùng 3 font (có sẵn trong `assets/fonts/`). Montserra
 - `add_sfx(t, KEY)` giữ trọn đuôi âm tự nhiên, âm lượng mặc định theo mức tác giả (`SFX_VOL`); cùng một âm được gọi 2 lần trong 0.12s chỉ đặt 1 lần. Khoá cũ (`WOOSH`, `POP1–4`, `ZOOM`, `BELL`, `RIGHT`...) tự đổi sang âm gần nhất.
 - Mật độ khoảng 1 SFX mỗi 2–3s (`FEW SFX` / `TOO MANY SFX`), không để 2 âm bắt đầu cùng lúc ngoài lúc mở Hook (`SFX STACK`). SFX dẫn đặt sớm hơn điểm cắt 0.13–0.33s (`prelap_sfx`, `cut_click`).
 - Cân bằng: voice A-roll `1.0`, BGM `music(name="corporate"|"fashion"|"happy"|"sunshine")` `0.16–0.20` (`fadeIn: 0.3, fadeOut: 0.8`).
+
+
+## Cập nhật học từ bản sửa (2026-11-30, Order 16 - khi làm nhà tắm, nên chọn gạch trước hay thiết bị vệ sinh tr)
+- Thời lượng đổi từ 22.85s thành 22.87s.
+
+
+## Cập nhật học từ bản sửa (2026-11-30, Order 16 - khi làm nhà tắm, nên chọn gạch trước hay thiết bị vệ sinh tr)
+- Thời lượng đổi từ 22.85s thành 22.87s.
+
+
+## Cập nhật học từ bản sửa (2026-11-30, Order 16 - khi làm nhà tắm, nên chọn gạch trước hay thiết bị vệ sinh tr)
+- Thời lượng đổi từ 22.85s thành 22.87s.
+
+
+## Cập nhật học từ bản sửa (2026-11-30, Order 16 - khi làm nhà tắm, nên chọn gạch trước hay thiết bị vệ sinh tr)
+- Thời lượng đổi từ 22.85s thành 22.87s.

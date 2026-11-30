@@ -4,14 +4,14 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
 import { loadSkills } from './skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_PREPROCESS = path.join(APP_ROOT, 'scripts', 'preprocess', 'run.py');
 const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
 
-const DEFAULT_RUN_MS = { first: 30 * 60_000, revision: 15 * 60_000 };
+const DEFAULT_RUN_MS = { first: 30 * 60_000, revision: 15 * 60_000, storyboard: 8 * 60_000, build: 25 * 60_000 };
 const MIN_EXPECTED_MS = 60_000;
 const PROGRESS_TICK_MS = 5_000;
 const CAPCUT_POLL_MS = 30_000;
@@ -65,6 +65,16 @@ function hasOutputVideo(dir) {
     return false;
   }
   return false;
+}
+
+// Only a check storyboard.py wrote during this run counts, so a stale or hand-made storyboard never passes.
+function storyboardPassed(dir, sinceMs) {
+  const file = path.join(dir, 'work', 'storyboard_check.json');
+  try {
+    return fs.statSync(file).mtimeMs >= sinceMs - 1000 && JSON.parse(fs.readFileSync(file, 'utf8')).ok === true;
+  } catch {
+    return false;
+  }
 }
 
 function hasRealMedia(paths) {
@@ -138,6 +148,7 @@ export function createWorker(db, config) {
   const describeRun = db.prepare('UPDATE order_runs SET session_id = COALESCE(?, session_id), model = COALESCE(?, model) WHERE id = ?');
   const finishRun = db.prepare(`UPDATE order_runs SET status = ?, tokens = ?, cost_usd = ?, finished_at = datetime('now') WHERE id = ?`);
   const addReply = db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'claude', ?)`);
+  const setStoryboard = db.prepare('UPDATE orders SET storyboard_status = ? WHERE id = ?');
 
   const saveCapcut = db.prepare('UPDATE orders SET capcut_status = ?, capcut_name = ?, capcut_stage_hash = ?, capcut_installed_hash = ? WHERE id = ?');
   const saveCapcutSeed = db.prepare('UPDATE orders SET capcut_seed_hash = ? WHERE id = ?');
@@ -201,7 +212,12 @@ export function createWorker(db, config) {
     const isRevision = revision !== null;
     // The first report stays on the order; replies to revisions live in the chat.
     markRunning.run(isRevision ? order.result_text : null, order.id);
-    const kind = isRevision ? 'revision' : 'first';
+    // A review order stops after the storyboard; the owner's approval queues the build in the same session.
+    const kind = !isRevision ? 'first'
+      : order.storyboard_status === 'waiting' ? 'storyboard'
+        : order.storyboard_status === 'approved' ? 'build' : 'revision';
+    const stopsAtStoryboard = Boolean(order.storyboard_review) && (kind === 'first' || kind === 'storyboard');
+    if (kind === 'first') setStoryboard.run(order.storyboard_review ? 'waiting' : null, order.id);
     const runner = normalizeRunner(order.runner, config.runner);
     const runnerLabel = runner === 'gemini' ? 'Gemini' : runner === 'codex' ? 'Codex' : 'Claude';
     const runId = addRun.run(order.id, kind, revision ?? '', order.session_id, runner).lastInsertRowid;
@@ -237,7 +253,7 @@ export function createWorker(db, config) {
       clearInterval(progressTicker);
       let status = 'done';
       let error = null;
-      const missingFirstVideo = !isRevision && !hasOutputVideo(outputDir);
+      const missingFirstVideo = (kind === 'build' || (kind === 'first' && !stopsAtStoryboard)) && !hasOutputVideo(outputDir);
       if (state.cancelled) {
         status = 'cancelled';
       } else if (state.timedOut) {
@@ -257,14 +273,19 @@ export function createWorker(db, config) {
       } else if (missingFirstVideo && !state.denials.length) {
         status = 'failed';
         error = `${runnerLabel} không tạo video demo trong thư mục sản phẩm.`;
+      } else if (stopsAtStoryboard) {
+        status = storyboardPassed(dir, startedAt) ? 'storyboard' : 'failed';
+        if (status === 'failed') error = `${runnerLabel} chưa tạo được kịch bản dựng đạt kiểm tra (storyboard.py).`;
       }
       // After stop() the database is closed; the next start marks this row as interrupted.
       if (!stopped) {
         if (state.sessionLost) saveSession.run(null, order.id);
-        if (status === 'done') completeProgress.run(order.id);
-        finishRun.run(status, state.tokens, state.costUsd, runId);
+        const succeeded = status === 'done' || status === 'storyboard';
+        if (succeeded) completeProgress.run(order.id);
+        finishRun.run(status === 'storyboard' ? 'done' : status, state.tokens, state.costUsd, runId);
         finish.run(status, isRevision ? order.result_text : state.resultText, error, JSON.stringify(state.denials), order.id);
-        if (isRevision && status === 'done' && state.resultText) addReply.run(order.id, state.resultText);
+        if (isRevision && succeeded && state.resultText) addReply.run(order.id, state.resultText);
+        if (kind === 'build' && status === 'done') setStoryboard.run('built', order.id);
         if (status === 'done') settleCapcut(order.id);
       }
       log.end();
@@ -313,9 +334,10 @@ export function createWorker(db, config) {
       });
       state.child = child;
 
-      const promptText = isRevision
-        ? buildRevisionPrompt(order, files, outputDir, revision, { skillsDir: config.skillsDir, runner })
-        : buildPrompt(order, files, outputDir, { skillsDir: config.skillsDir, pythonBin: config.pythonBin, runner });
+      const promptOptions = { skillsDir: config.skillsDir, pythonBin: config.pythonBin, runner };
+      const promptText = kind === 'first' ? buildPrompt(order, files, outputDir, promptOptions)
+        : kind === 'revision' ? buildRevisionPrompt(order, files, outputDir, revision, promptOptions)
+          : buildStoryboardPrompt(order, files, outputDir, revision, promptOptions);
       child.on('error', (err) => done(err));
       child.on('close', (code) => done(null, code));
       child.stdin.on('error', () => {});
@@ -504,8 +526,9 @@ export function createWorker(db, config) {
       : null;
     const aRoll = [...JSON.parse(order.source_paths), ...files.filter((f) => f.roll === 'a').map((f) => f.stored_path)];
     const bRoll = [...JSON.parse(order.broll_paths), ...files.filter((f) => f.roll === 'b').map((f) => f.stored_path)];
+    const voice = [...JSON.parse(order.voice_paths), ...files.filter((f) => f.roll === 'v').map((f) => f.stored_path)];
 
-    if (prepScript && hasRealMedia(aRoll)) {
+    if (prepScript && hasRealMedia([...aRoll, ...voice])) {
       const workDir = path.join(dir, 'work');
       fs.mkdirSync(workDir, { recursive: true });
       fs.writeFileSync(path.join(workDir, 'prep_input.json'), JSON.stringify({
@@ -514,9 +537,11 @@ export function createWorker(db, config) {
         capcut_tool: CAPCUT_TOOL,
         a_roll: aRoll,
         b_roll: bRoll,
+        voice,
         skill_id: resolvedSkill?.id || order.style || 'auto',
         skill_dir: resolvedSkill?.dir || '',
         shared_assets_dir: fs.existsSync(SHARED_ASSETS) ? SHARED_ASSETS : '',
+        glossary: order.glossary || '',
         whisper_model: config.whisperModel || 'large-v3',
         whisper_device: config.whisperDevice || 'auto',
       }, null, 2), 'utf8');

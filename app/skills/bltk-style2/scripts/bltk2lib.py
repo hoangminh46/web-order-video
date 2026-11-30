@@ -178,6 +178,11 @@ def _source_of(raw):
     raise SystemExit(f"Raw time {raw:.3f}s is outside clips.json.")
 
 
+def _is_voice(raw):
+    """True when raw second `raw` falls in a voice-over file (clips.json "voice": audio only, no picture)."""
+    return any(c.get("voice") and c["offset"] - 1e-3 <= raw <= c["offset"] + c["dur"] + 1e-3 for c in CLIPS)
+
+
 def C(name, sec):
     """Raw clock (audio.wav / transcript.json) for second `sec` of clip `name`."""
     c = next((c for c in CLIPS if c["name"] == name or os.path.basename(c["path"]) == name), None)
@@ -256,6 +261,9 @@ def face(a, b, push=None, amount=1.11, transition=None, beauty=True):
     for p in AROLL:
         s0, s1 = max(a, p["t"]), min(b, p["t"] + p["d"])
         if s1 - s0 < 0.04:
+            continue
+        if _is_voice(p["a"]):
+            WARN.append(f"FACE ON VOICE-OVER {s0:.2f}-{s1:.2f}s: a voice-over file has no picture — cover it with broll().")
             continue
         path, src = _source_of(p["a"] + (s0 - p["t"]))
         dur = round(s1 - s0, 4)
@@ -708,7 +716,7 @@ def _audit():
     cur = 0.0
     for s in shots:
         if s["at"] > cur + 0.04:
-            WARN.append(f"PICTURE GAP {cur:.2f}-{s['at']:.2f}s: the speaker take underneath shows — cover it with face()/broll().")
+            WARN.append(f"PICTURE GAP {cur:.2f}-{s['at']:.2f}s: the speaker take underneath shows (or black over a voice-over) — cover it with face()/broll().")
         if s["at"] < cur - 0.04:
             WARN.append(f"PICTURE OVERLAP at {s['at']:.2f}s ({os.path.basename(s['file'])}).")
         cur = max(cur, s["at"] + s["dur"])
@@ -813,18 +821,25 @@ def finish(out_plan="../capcut/plan.json", grade=True):
                 t["y"] = SUB_Y_FACE
     _place_transitions()
     _audit()
-    voice = []
+    voice, voice_over = [], []
     for p in AROLL:
         path, src = _source_of(p["a"])
-        voice.append({"file": path, "at": p["t"], "dur": p["d"], "from": round(src, 4), "volume": 1.0, "beauty": False})
+        it = {"file": path, "at": p["t"], "dur": p["d"], "from": round(src, 4), "volume": 1.0}
+        if _is_voice(p["a"]):
+            voice_over.append(it)
+        else:
+            voice.append({**it, "beauty": False})
     pics = []
     for s in sorted(SHOTS, key=lambda s: s["at"]):
         it = _clean(s)
         if s.get("_kind") == "outro":
             it["grade"] = False
         pics.append(it)
-    tracks = [{"type": "video", "name": "Voice (A-roll)", "items": voice},
-              {"type": "video", "name": "Hình chính", "items": pics}]
+    # Voice-over files are audio only; with no A-roll at all the picture layer becomes the main track.
+    tracks = ([{"type": "video", "name": "Voice (A-roll)", "items": voice}] if voice else []) + \
+             [{"type": "video", "name": "Hình chính", "items": pics}]
+    if voice_over:
+        tracks.append({"type": "audio", "name": "Giọng đọc", "items": voice_over})
     tracks += _lanes([_clean(i) for i in IMAGES if i["_kind"] == "shade"], "Shade", "image")
     tracks += _lanes([_clean(i) for i in IMAGES if i["_kind"] != "shade"], "Logo", "image")
     subs = [_clean(t) for t in TEXTS if t["_kind"] == "subtitle"]
@@ -836,6 +851,11 @@ def finish(out_plan="../capcut/plan.json", grade=True):
         tracks.append({"type": "audio", "name": "BGM", "music": True, "items": [MUSIC]})
     plan = {"canvas": [W, H], "template": TPL_PATH, "grade": grade, "font": FONTS["M"], "tracks": tracks}
     os.makedirs(os.path.dirname(os.path.abspath(out_plan)), exist_ok=True)
+    # House loudness standard (voice -16, music bed -28, SFX under voice), shared by every skill.
+    sys.path.insert(0, os.path.abspath(os.path.join(_APP_ASSETS, "..", "..", "scripts", "preprocess")))
+    from audio_master import master_plan
+    for note in master_plan(plan, os.path.join(os.path.dirname(os.path.abspath(out_plan)), "assets", "audio")):
+        print("  [AUDIO]", note)
     with open(out_plan, "w", encoding="utf-8") as f:
         json.dump(plan, f, ensure_ascii=False, indent=2)
     n_b = sum(1 for s in SHOTS if s.get("_kind") == "broll")

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TEMPLATE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'capcut-template.json');
+const GAP_FILLER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'shared', 'black.png').replaceAll('\\', '/');
 export const CAPCUT_TOOL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'capcut.mjs');
 const STAGE_PROJECT = 'project';
 export const STAGE_NAME = 'order';
@@ -584,10 +585,18 @@ export function buildDraft(plan, probe = probeMedia) {
       trackRender = isMain ? 0 : (render += 1);
     }
     const audioKind = track.music ? 'extract_music' : 'sound';
-    for (const item of [...track.items].sort((a, b) => a.at - b.at)) {
+    const items = [...track.items].sort((a, b) => a.at - b.at);
+    if (isMain) {
+      // CapCut's main track is magnetic: on open it pulls every clip left over any gap, so gaps get a black still instead.
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        const end = i ? items[i - 1].at + items[i - 1].dur : 0;
+        if (items[i].at - end > 0.001) items.splice(i, 0, { file: GAP_FILLER, kind: 'image', at: end, dur: items[i].at - end, width: W });
+      }
+    }
+    for (const item of items) {
       const segment = track.type === 'text' ? textSegment(item, trackRender)
         : track.type === 'audio' ? audioSegment(item, audioKind)
-          : visualSegment(item, track.type, trackRender, isMain, trackIndex);
+          : visualSegment(item, item.kind ?? track.type, trackRender, isMain, trackIndex);
       segment.track_render_index = draft.tracks.length;
       out.segments.push(segment);
       total = Math.max(total, us(item.at) + us(item.dur));
