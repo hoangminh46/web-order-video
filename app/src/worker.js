@@ -26,9 +26,16 @@ const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.l
 
 export const orderDir = (config, id) => path.join(config.dataDir, 'orders', String(id));
 
+const VENV_BIN = path.join(APP_ROOT, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin');
+
 function childEnv() {
   // A server started from inside a Claude session must not hand that session's state to the child.
-  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CLAUDE')));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CLAUDE')));
+  // Skills call plain `python`/`python3`; putting the venv first makes that the one with the libraries on every OS.
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+  if (fs.existsSync(VENV_BIN)) env[pathKey] = [VENV_BIN, env[pathKey]].filter(Boolean).join(path.delimiter);
+  env.PYTHONUTF8 = '1';
+  return env;
 }
 
 function killTree(child) {
