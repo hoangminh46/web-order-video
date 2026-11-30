@@ -16,7 +16,7 @@ function helpText(tplPath = null) {
 
   node capcut.mjs seed <thư mục capcut> <video A-roll> [video tiếp theo...] [--canvas rộngxcao]
       Tạo project chỉ có các clip A-roll nối tiếp nhau, tên "order", cho skill tự ghi project
-      (haisanvanlee, dailychitrang, editpovbyntran, editannspa, editnamkhanh, editgdttnamkhanh, editquahd, edityonomi). Khung hình mặc định theo clip đầu.
+      (haisanvanlee, dailychitrang, editpovbyntran, editannspa, editgdttnamkhanh, editquahd, edityonomi). Khung hình mặc định theo clip đầu.
 
 plan.json (thời gian tính bằng giây, x y và size tính bằng px trên khung hình, gốc (0,0) ở góc trên-trái):
 {
@@ -34,7 +34,7 @@ video: { "file", "at", "dur", "from": giây trong file nguồn, "speed", "volume
          "transition": "Tên transition" hoặc { "name", "dur" }, "grade": true|{...}, "beauty": true }
 image: { "file": PNG nền trong, "at", "dur", "x", "y", "width": px khi scale 1, "scale", "opacity", "keyframes" }
 text:  { "text", "at", "dur", "x", "y", "size": px, "color": "#RRGGBB", "font": đường dẫn .ttf, "align": "left|center|right",
-         "tracking", "stroke": { "color", "width" }, "bg": true|{ "color", "alpha", "radius" }, "shadow": false|0.45|{ "alpha", "color" },
+         "tracking", "italic": true (nghiêng 10°), "stroke": { "color", "width" }, "bg": true|{ "color", "alpha", "radius" }, "shadow": false|0.45|{ "alpha", "color" },
          "opacity", "in": tên animation, "out": tên animation, "loop": tên animation, "keyframes",
          "runs": [{ "text", "color", "size", "font" }] để tô màu/đổi font/đổi cỡ từng đoạn, thay cho "text" }
 audio: { "file", "at", "dur", "from", "speed", "volume": 1 là 0 dB, "fadeIn", "fadeOut" }; thêm "music": true ở track nhạc nền.

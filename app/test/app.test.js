@@ -474,19 +474,18 @@ test('starting over forgets the chat and the Claude session', async () => {
   assert.ok(!args.includes('--resume'));
 });
 
-test('custom skill promptNote and SKILL.md path reach the runner prompt without stopping', async () => {
+test('installed skill SKILL.md path reaches the runner prompt without stopping', async () => {
   const styles = (await call('/api/styles')).data;
   assert.ok(styles.auto);
-  assert.ok(styles.editnamkhanh);
+  assert.ok(styles['bltk-style1']);
   assert.equal(styles['video-shotcraft'], undefined, 'uninstalled hardcoded styles are no longer shown');
 
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'editnamkhanh', brief: 'MODE_OK', source_paths: [dataDir] } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'bltk-style1', brief: 'MODE_OK', source_paths: [dataDir] } });
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   await waitForStatus(order.id, 'done');
   const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
-  assert.ok(prompt.includes('`editnamkhanh`'));
+  assert.ok(prompt.includes('`bltk-style1`'));
   assert.ok(prompt.includes('SKILL.md'));
-  assert.ok(prompt.includes('finish(logo=False)'));
 });
 
 test('progress follows what Claude reports, never moves back, and starts over for a revision', async () => {

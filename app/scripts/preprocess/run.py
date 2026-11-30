@@ -1,5 +1,5 @@
 """Shared style-independent pre-processing orchestrator run before the AI agent starts.
-Works for every skill (editnamkhanh, newly learned skills, and auto style) without imposing style identity.
+Works for every skill (installed skills, newly learned skills, and auto style) without imposing style identity.
 """
 import hashlib
 import json
@@ -407,8 +407,8 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
     run_edit_py = os.path.join(skill_dir, "scripts", "run_edit.py") if skill_dir else ""
     if run_edit_py and os.path.exists(run_edit_py):
         assets_dir = os.path.join(skill_dir, "assets")
-        stickers = sorted({*list_dir_files(os.path.join(assets_dir, "stickers")), *list_dir_files(os.path.join(shared_assets_dir, "stickers"))})
-        sfx_files = sorted({*list_dir_files(os.path.join(assets_dir, "sfx")), *list_dir_files(os.path.join(shared_assets_dir, "sfx"))})
+        stickers = list_dir_files(os.path.join(assets_dir, "stickers"))
+        sfx_files = list_dir_files(os.path.join(assets_dir, "sfx"))
         lines += [
             "## 5. Tài nguyên tích hợp sẵn trong skill (`planlib.py`)",
             "- `FONTS`, `S` (SFX dùng chung), `music()` (`bgm.mp3`), `MONEY`, `LENS`, `RED_LINE` đã tự trỏ sẵn.",
@@ -420,8 +420,6 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
         ]
     else:
         skill_assets = list_dir_files(os.path.join(skill_dir, "assets")) if skill_dir else []
-        shared_sfx = list_dir_files(os.path.join(shared_assets_dir, "sfx")) if shared_assets_dir else []
-        shared_stickers = list_dir_files(os.path.join(shared_assets_dir, "stickers")) if shared_assets_dir else []
         plan_json = os.path.join(order_dir, "capcut", "plan.json")
         demo_mp4 = os.path.join(order_dir, "output", "demo.mp4")
         render_plan = os.path.join(HERE, "render_plan_demo.py")
@@ -429,8 +427,6 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
             "## 5. Tài nguyên của chính skill đang dùng (ƯU TIÊN TUYỆT ĐỐI theo `style.md`)",
             f"- Tài nguyên trong `{os.path.join(skill_dir, 'assets') if skill_dir else '(auto)'}`: {', '.join(skill_assets) or '(xem mô tả trong SKILL.md / draft_analysis.json)'}",
         ]
-        if shared_sfx or shared_stickers:
-            lines.append(f"- Kho dự phòng chung tại `{shared_assets_dir}` (CHỈ dùng khi skill thiếu SFX hoặc cần thêm iOS sticker): sfx ({len(shared_sfx)} file), stickers ({', '.join(shared_stickers)})")
         lines += [
             "",
             "## 6. Lệnh xuất CapCut & Render Demo chuẩn (`plan.json`)",

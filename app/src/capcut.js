@@ -456,6 +456,8 @@ export function buildDraft(plan, probe = probeMedia) {
       cursor += run.text.length;
       style.size = runSize;
       style.font.path = runFont;
+      if (run.italic ?? item.italic) style.italic = true;
+      else delete style.italic;
       if (runFont && !seenFonts.includes(runFont)) seenFonts.push(runFont);
       // Opacity lives in the fill: CapCut resets clip.alpha on text to 1 when it saves.
       style.fill = { alpha, content: { render_type: 'solid', solid: { color, alpha } } };
@@ -500,6 +502,7 @@ export function buildDraft(plan, probe = probeMedia) {
       has_shadow: hasShadow,
       shadow_alpha: shadowAlpha,
       shadow_color: shadowColor,
+      italic_degree: runs.some((run) => run.italic ?? item.italic) ? 10 : (material.italic_degree ?? 0),
     });
     (store.texts ??= []).push(material);
     const segment = clone(tpl.text.seg);

@@ -427,6 +427,13 @@ def prepare_overlays(plan, out_w, out_h):
                             _draw_part(d, x_cursor, y_pos, part, rf, col, sw, scol, tr_px)
                             x_cursor += _measure_part(rf, part, tr_px)
 
+                if it.get("italic") or any(r.get("italic") for r in runs):
+                    # CapCut italic = 10 degree slant around the text block's vertical centre.
+                    k = math.tan(math.radians(10))
+                    text_layer = text_layer.transform(
+                        text_layer.size, Image.Transform.AFFINE, (1, k, -k * ph / 2.0, 0, 1, 0), resample=Image.Resampling.BICUBIC
+                    )
+
                 if shadow:
                     sh_alpha, sh_hex = shadow
                     alpha_mask = text_layer.getchannel("A").point(lambda v: int(v * sh_alpha))
@@ -509,8 +516,16 @@ def eval_overlay_anim(ov, lt, scale):
             alpha *= min(1.0, p / 0.55)
             if any(k in in_name for k in ("burbujeante", "bật", "nhảy ra")):
                 sc *= max(0.25, 0.35 + 0.65 * _ease_out_back(p))
-            elif any(k in in_name for k in ("thu phóng nhỏ", "thu nhỏ")):
+            elif any(k in in_name for k in ("thu phóng nhỏ", "thu nhỏ", "mini zoom")):
                 sc *= 1.32 - 0.32 * e
+            elif "glitch" in in_name:
+                dx += (9.0 if int(lt * 30) % 2 else -9.0) * scale * (1.0 - p)
+                alpha = 1.0 if int(lt * 30) % 3 else 0.55
+            elif "showing right" in in_name:
+                dx += -60.0 * scale * (1.0 - e)
+                alpha *= e
+            elif "showing up" in in_name:
+                dy += 45.0 * scale * (1.0 - e)
             elif any(k in in_name for k in ("phóng to",)):
                 sc *= 0.72 + 0.28 * e
             elif any(k in in_name for k in ("rebote a la izquierda", "sang phải", "vào phải", "bên phải", "vuốt")):
@@ -541,6 +556,8 @@ def eval_overlay_anim(ov, lt, scale):
     if loop_name:
         if "lắc" in loop_name:
             dx += 5.0 * scale * math.sin(2 * math.pi * lt * 2.2)
+        elif "enlarge" in loop_name:
+            sc *= 1.0 + 0.045 * (0.5 - 0.5 * math.cos(2 * math.pi * lt / 1.43))
         elif "nhảy" in loop_name or "nhịp" in loop_name:
             sc *= 1.0 + 0.03 * math.sin(2 * math.pi * lt * 2.0)
 

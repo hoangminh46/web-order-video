@@ -6,6 +6,7 @@ Usage:
 """
 import argparse
 import copy
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,43 @@ import tempfile
 sys.stdout.reconfigure(encoding="utf-8")
 
 PX_PER_SIZE = 6.8
+_DEFAULT_SHARED_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "shared"))
+
+
+def _shared_assets_dir():
+    env_dir = os.environ.get("SHARED_ASSETS_DIR", "").strip()
+    if env_dir and os.path.isdir(env_dir):
+        return os.path.abspath(env_dir)
+    return _DEFAULT_SHARED_DIR if os.path.isdir(_DEFAULT_SHARED_DIR) else ""
+
+
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _index_shared_audio(kind):
+    """Map sha256 -> relative path (e.g. 'sfx/bltk/bonk.mp3') for existing shared audio files."""
+    shared_root = _shared_assets_dir()
+    if not shared_root:
+        return {}
+    sub_dir = os.path.join(shared_root, kind)
+    if not os.path.isdir(sub_dir):
+        return {}
+    index = {}
+    for root, _, files in os.walk(sub_dir):
+        for fname in sorted(files):
+            full = os.path.join(root, fname)
+            try:
+                if os.path.getsize(full) > 0:
+                    rel = os.path.relpath(full, shared_root).replace("\\", "/")
+                    index.setdefault(_file_sha256(full), rel)
+            except OSError:
+                pass
+    return index
 
 BASIC_EXTRAS = (
     "canvases",
@@ -492,6 +530,9 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
     copied_fonts = {}
     copied_music = {}
     copied_sfx = {}
+    shared_fonts_index = _index_shared_audio("fonts")
+    shared_music_index = _index_shared_audio("music")
+    shared_sfx_index = _index_shared_audio("sfx")
     used_el_names = set()
     used_font_names = set()
     used_music_names = set()
@@ -701,9 +742,13 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                     fext = detect_font_ext(resolved_font)
                     if fext:
                         try:
-                            fname = safe_asset_name(resolved_font, used_font_names, forced_ext=fext)
-                            shutil.copy2(resolved_font, os.path.join(fonts_dir, fname))
-                            copied_font_rel = f"assets/fonts/{fname}"
+                            shared_rel = shared_fonts_index.get(_file_sha256(resolved_font))
+                            if shared_rel:
+                                copied_font_rel = f"shared/{shared_rel}"
+                            else:
+                                fname = safe_asset_name(resolved_font, used_font_names, forced_ext=fext)
+                                shutil.copy2(resolved_font, os.path.join(fonts_dir, fname))
+                                copied_font_rel = f"assets/fonts/{fname}"
                             copied_fonts[resolved_font] = copied_font_rel
                         except OSError:
                             pass
@@ -834,10 +879,14 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                 if resolved_audio and not copied_m_rel:
                     try:
                         if os.path.getsize(resolved_audio) <= 50 * 1024 * 1024:
-                            mext = detect_audio_ext(resolved_audio)
-                            mfile = safe_asset_name(resolved_audio, used_music_names, forced_ext=mext, fallback_stem="bgm")
-                            shutil.copy2(resolved_audio, os.path.join(music_dir, mfile))
-                            copied_m_rel = f"assets/music/{mfile}"
+                            shared_rel = shared_music_index.get(_file_sha256(resolved_audio))
+                            if shared_rel:
+                                copied_m_rel = f"shared/{shared_rel}"
+                            else:
+                                mext = detect_audio_ext(resolved_audio)
+                                mfile = safe_asset_name(resolved_audio, used_music_names, forced_ext=mext, fallback_stem="bgm")
+                                shutil.copy2(resolved_audio, os.path.join(music_dir, mfile))
+                                copied_m_rel = f"assets/music/{mfile}"
                             copied_music[resolved_audio] = copied_m_rel
                     except OSError:
                         pass
@@ -865,15 +914,22 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                 if resolved_audio and not copied_s_rel and len(copied_sfx) < 60:
                     try:
                         if os.path.getsize(resolved_audio) <= 15 * 1024 * 1024:
-                            sext = detect_audio_ext(resolved_audio)
-                            sname = safe_asset_name(resolved_audio, used_sfx_names, forced_ext=sext, fallback_stem="sfx")
-                            shutil.copy2(resolved_audio, os.path.join(sfx_dir, sname))
-                            copied_s_rel = f"assets/sfx/{sname}"
+                            shared_rel = shared_sfx_index.get(_file_sha256(resolved_audio))
+                            if shared_rel:
+                                copied_s_rel = f"shared/{shared_rel}"
+                            else:
+                                sext = detect_audio_ext(resolved_audio)
+                                sname = safe_asset_name(resolved_audio, used_sfx_names, forced_ext=sext, fallback_stem="sfx")
+                                shutil.copy2(resolved_audio, os.path.join(sfx_dir, sname))
+                                copied_s_rel = f"assets/sfx/{sname}"
                             copied_sfx[resolved_audio] = copied_s_rel
                     except OSError:
                         pass
                 if copied_s_rel:
-                    stored_path = f"ASSET:{copied_s_rel[7:]}"  # strip leading assets/
+                    if copied_s_rel.startswith("shared/"):
+                        stored_path = f"SHARED:{copied_s_rel[7:]}"
+                    else:
+                        stored_path = f"ASSET:{copied_s_rel[7:]}"  # strip leading assets/
                 audio_stats["sfx"].append({"name": mname, "volume": vol, "copiedPath": copied_s_rel})
                 if mname:
                     tpl["sfx"].setdefault(

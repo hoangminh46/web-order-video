@@ -10,6 +10,7 @@ import { getSkill, getSkillDetail, isValidSkillId, slugifySkillId } from './skil
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const LEARN_SCRIPT = path.join(SCRIPTS_DIR, 'learn-capcut.py');
 const DIFF_SCRIPT = path.join(SCRIPTS_DIR, 'diff-capcut.py');
+const SHARED_ASSETS = path.resolve(SCRIPTS_DIR, '..', 'assets', 'shared');
 
 export class SkillLearnError extends Error {
   constructor(status, message) {
@@ -171,6 +172,7 @@ Lưu ý kỹ thuật quan trọng (bắt buộc tuân thủ):
 - Trong \`plan.json\`, luôn khai báo \`"template": "${tplPath}"\` để sử dụng được toàn bộ \`anim\` (\`in\`/\`out\`/\`loop\`), \`transition\`, \`grade\`, \`beauty\` trích từ project mẫu.
 - Mọi toạ độ \`x\`, \`y\` và kích thước chữ \`size\` trong \`plan.json\` đều tính bằng **px** trên canvas (tuyệt đối dùng \`sizePx\`, \`xPx\`, \`yPx\` trong \`draft_analysis.json\`, KHÔNG dùng đơn vị gốc của CapCut).
 - Font chữ, đồ hoạ, nhạc nền và SFX đã được copy vào \`${skillDirSlash}/assets/fonts/\`, \`assets/el/\`, \`assets/music/\`, \`assets/sfx/\` — hãy ghi rõ tên file và đường dẫn tuyệt đối tương ứng vào \`style.md\` và \`SKILL.md\` để Agent dựng order dùng trực tiếp.
+- NGOẠI LỆ: file trùng nội dung với kho dùng chung thì KHÔNG được copy vào skill. Trong \`draft_analysis.json\` chúng có \`copiedPath\` bắt đầu bằng \`shared/\`, trong \`tpl.json\` có \`path\` dạng \`SHARED:...\`; file thật nằm tại \`${SHARED_ASSETS.replaceAll('\\', '/')}/<phần sau shared/ hoặc SHARED:>\` (ví dụ \`shared/sfx/bltk/bonk.mp3\` → \`${SHARED_ASSETS.replaceAll('\\', '/')}/sfx/bltk/bonk.mp3\`). Ghi đúng đường dẫn tuyệt đối này, không ghi \`assets/...\` của skill.
 
 Nhiệm vụ của bạn:
 1. Viết lại \`${skill.styleMdPath}\` thật chi tiết, mạch lạc theo cấu trúc:

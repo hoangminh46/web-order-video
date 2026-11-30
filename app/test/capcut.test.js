@@ -74,6 +74,17 @@ test('every plan item becomes its own segment in CapCut draft format', () => {
   assert.equal(fade.fade_out_duration, 1_000_000);
 });
 
+test('italic text slants every run the way CapCut stores it, and plain text stays upright', () => {
+  const plan = samplePlan();
+  plan.tracks[2].items.push({ text: 'NGHIÊNG', italic: true, at: 2, dur: 1, x: 540, y: 600, size: 90 });
+  const draft = buildDraft(plan, probe);
+  const [plain, slanted] = draft.tracks[2].segments.map((s) => draft.materials.texts.find((m) => m.id === s.material_id));
+  assert.ok(JSON.parse(plain.content).styles.every((s) => !s.italic));
+  assert.notEqual(plain.italic_degree, 10);
+  assert.ok(JSON.parse(slanted.content).styles.every((s) => s.italic === true));
+  assert.equal(slanted.italic_degree, 10);
+});
+
 test('text must name the font the demo used, and a line too wide for the frame is flagged', () => {
   const textError = (change) => {
     const plan = samplePlan();
@@ -102,19 +113,28 @@ test('native styles start from all raw clips in order and keep their work inside
   assert.equal(seeded.duration, 15_000_000);
 
   const defaultSkillsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills');
-  assert.ok(adminStylesMap(defaultSkillsDir).editnamkhanh);
-  assert.ok(clientStylesMap(defaultSkillsDir).editnamkhanh);
+  assert.ok(adminStylesMap(defaultSkillsDir)['bltk-style1']);
+  assert.ok(clientStylesMap(defaultSkillsDir)['bltk-style1']);
 
-  const order = { id: 9, title: 'Shop', style: 'editnamkhanh', brief: '', source_paths: '[]', broll_paths: '[]' };
-  const prompt = buildPrompt(order, [], path.join('C:/data/orders/9', 'output'));
-  assert.ok(prompt.includes('`editnamkhanh`'));
-  assert.ok(prompt.includes('SKILL.md'));
-  assert.ok(prompt.includes('Với skill này: chạy'));
-  assert.ok(prompt.includes('Không dùng new_project.py'));
-  assert.ok(prompt.includes('`Order 9 - Shop`'), 'the report names the project as CapCut shows it');
-  assert.ok(prompt.includes(path.join('C:/data/orders/9', 'work')));
-  assert.ok(!prompt.includes('plan.json'));
-  assert.ok(prompt.includes('1280 px'), 'the demo stays light');
+  const tempSkills = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-native-'));
+  try {
+    fs.mkdirSync(path.join(tempSkills, 'native-sample'));
+    fs.writeFileSync(path.join(tempSkills, 'native-sample', 'skill.json'), JSON.stringify({ id: 'native-sample', enabled: true, capcutMode: 'native' }));
+    fs.writeFileSync(path.join(tempSkills, 'native-sample', 'SKILL.md'), '# native-sample\n');
+
+    const order = { id: 9, title: 'Shop', style: 'native-sample', brief: '', source_paths: '[]', broll_paths: '[]' };
+    const prompt = buildPrompt(order, [], path.join('C:/data/orders/9', 'output'), { skillsDir: tempSkills });
+    assert.ok(prompt.includes('`native-sample`'));
+    assert.ok(prompt.includes('SKILL.md'));
+    assert.ok(prompt.includes('Với skill này: chạy'));
+    assert.ok(prompt.includes('Không dùng new_project.py'));
+    assert.ok(prompt.includes('`Order 9 - Shop`'), 'the report names the project as CapCut shows it');
+    assert.ok(prompt.includes(path.join('C:/data/orders/9', 'work')));
+    assert.ok(!prompt.includes('plan.json'));
+    assert.ok(prompt.includes('1280 px'), 'the demo stays light');
+  } finally {
+    fs.rmSync(tempSkills, { recursive: true, force: true });
+  }
 });
 
 test('a project installs through a junction, as the CapCut folder can be one', { skip: process.platform !== 'win32' }, () => {

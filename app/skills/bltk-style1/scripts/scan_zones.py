@@ -38,7 +38,21 @@ BANDS = [
 ]
 TITLE_X0, TITLE_X1 = 240, 840  # central title column (full-res px)
 
-_YUNET_MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "models", "face_detection_yunet_2023mar.onnx")
+def _resolve_yunet_model():
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(here, "..", "assets", "models", "face_detection_yunet_2023mar.onnx"),
+        os.path.join(os.environ.get("SHARED_ASSETS_DIR", ""), "models", "face_detection_yunet_2023mar.onnx")
+        if os.environ.get("SHARED_ASSETS_DIR") else "",
+        os.path.join(here, "..", "..", "..", "assets", "shared", "models", "face_detection_yunet_2023mar.onnx"),
+    ]
+    for cand in candidates:
+        if cand and os.path.exists(cand):
+            return os.path.abspath(cand)
+    return os.path.abspath(candidates[0])
+
+
+_YUNET_MODEL = _resolve_yunet_model()
 
 
 def _load_face_detectors():

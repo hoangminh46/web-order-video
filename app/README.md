@@ -71,7 +71,7 @@ Thanh tăng chậm dần, dừng ở tối đa 95% nếu Claude chạy lâu hơn
 
 Mọi style đều phải xuất project CapCut, trong đó mỗi đoạn cắt, B-roll, dòng chữ, đồ hoạ, SFX và nhạc là một lớp riêng.
 
-- Claude ghi project vào `data/orders/<id>/capcut/`, không đụng vào thư mục của CapCut. haisanvanlee, dailychitrang, editpovbyntran, editannspa, editnamkhanh, editgdttnamkhanh, editquahd và edityonomi dùng cách dựng riêng của skill, các style khác dùng `scripts/capcut.mjs`.
+- Claude ghi project vào `data/orders/<id>/capcut/`, không đụng vào thư mục của CapCut. haisanvanlee, dailychitrang, editpovbyntran, editannspa, editgdttnamkhanh, editquahd và edityonomi dùng cách dựng riêng của skill, các style khác dùng `scripts/capcut.mjs`.
 - Nếu lượt đầu chưa có project, server tự yêu cầu Claude xuất lại một lần. Vẫn không có thì trang order báo "Chưa có project CapCut".
 - Server chỉ cài project khi CapCut đã đóng hẳn, vì CapCut ghi đè danh sách project khi thoát. Nó kiểm tra mỗi 30 giây, và project hiện trong CapCut với tên `Order <id> - <tên>`.
 - Sau khi bạn mở hoặc sửa project trong CapCut, bản sửa tiếp của Claude không tự ghi đè. Trang order sẽ hỏi trước, và bản cũ được sao lưu trong `data/orders/<id>/capcut/backups/`.
@@ -81,7 +81,7 @@ Mọi style đều phải xuất project CapCut, trong đó mỗi đoạn cắt,
 
 ## Ảnh từ internet
 
-Order style editnamkhanh hoặc editgdttnamkhanh của admin được tìm và tải ảnh sản phẩm, sticker trên mạng (`WebSearch`, `WebFetch`), và báo cáo liệt kê nguồn ảnh. Order của khách và các style khác không có quyền này.
+Order thuộc các style được bật quyền `allowWebImages` của admin được tìm và tải ảnh sản phẩm, sticker trên mạng (`WebSearch`, `WebFetch`), và báo cáo liệt kê nguồn ảnh. Order của khách và các style khác không có quyền này.
 
 ## Tốc độ
 

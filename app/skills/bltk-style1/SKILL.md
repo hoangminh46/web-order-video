@@ -1,15 +1,15 @@
 ---
 name: bltk-style1
-description: Edit video ngắn bán hàng / showroom / vật liệu xây dựng & nội thất (9:16 dọc 1080x1920) theo bản "sạch" đỏ–trắng phát triển từ project V11.15, chạy ở capcutMode "plan". Nhịp cắt nhanh ~1.1–1.8s/đoạn, snap zoom A-roll ở Hook & CTA, B-roll cận cảnh đổi chiều push luân phiên phủ thân bài, color grade dịu mát & tăng nét + beauty A-roll, 2 nhóm màu chữ (trắng #FFFFFF + đỏ thương hiệu #FF3000, đỏ gạch #B83A1B cho nền sáng), đúng 2 font theo vai trò (SVN-Product Sans Bold + UTM Bebas), phụ đề sạch + chữ stagger theo lời nói, 1 kiểu pill đỏ #FF3000 & nhãn CTA 2 tầng, transition đa dạng, SFX ngắn giữ trọn đuôi âm, SFX dài tự fade, pre-lap dẫn chuyển cảnh. Không dùng sticker/emoji, chữ gold/script hay scrim.
+description: Edit video ngắn bán hàng / showroom / vật liệu xây dựng & nội thất (9:16 dọc 1080x1920) theo bản "sạch" đỏ–trắng phát triển từ project V11.15, chạy ở capcutMode "plan". Nhịp cắt nhanh ~1.1–1.8s/đoạn, A-roll zoom chậm 1.11→1.0, B-roll phủ thân bài với chuyển động kiểu bltk-style2 (nửa số shot zoom-out chậm, có zoom-in, còn lại rung tay), color grade dịu mát & tăng nét + beauty A-roll, hệ chữ dùng chung với bltk-style2 (Montserrat Bold nghiêng: trắng bóng đổ cứng, đỏ #FF3000 viền trắng, pill đỏ #FF3000 bo 0.2; SVN-Justice League cho vế so sánh ở Hook; phụ đề SVN-Nexa Rush Black trắng + cụm vàng #FFF089 trên hộp đen 50%), 1 kiểu pill đỏ #FF3000 & nhãn CTA 2 tầng; animation, transition và SFX lấy từ bltk-style2 (Mini Zoom chủ đạo, Glare II, SFX gốc của tác giả BANLETAIKHO đặt trên từng nhịp cắt và từ khoá). Không dùng sticker/emoji, chữ gold/script hay scrim.
 ---
 
 # bltk-style1
 
 Skill biên tập video showroom theo **bản sạch đỏ–trắng** phát triển từ project `V11.15`, chạy ở chế độ **`capcutMode: "plan"`** (`capcut.mjs build` + `render_plan_demo.py`).
 
-> **Đây không phải bản sao 1:1 của V11.15.** Bản gốc dùng chữ script vàng gold có glow, nhiều font và không có phụ đề. Skill này cố ý thay bằng hệ chữ đỏ–trắng tối giản. `references/draft_analysis.json` và `reference_sheet.jpg` chỉ dùng để tham khảo nhịp cắt, grade, beauty và bố cục showroom; **không lấy font, màu gold hay hiệu ứng chữ từ đó**.
+> **Đây không phải bản sao 1:1 của V11.15.** Bản gốc dùng chữ script vàng gold có glow, nhiều font và không có phụ đề. Skill này cố ý thay bằng hệ chữ đỏ–trắng tối giản, dùng chung font/màu/kiểu chữ với `bltk-style2`. `references/draft_analysis.json` và `reference_sheet.jpg` chỉ dùng để tham khảo nhịp cắt, grade, beauty và bố cục showroom; **không lấy font, màu gold hay hiệu ứng chữ từ đó**.
 
-Đọc [references/style.md](references/style.md) trước khi viết `work/plan.py`. File này chia 2 phần: **Fixed** (bảng màu, 2 font, grade, beauty) và **Free** (bố cục chữ, keyframe, animation, SFX theo nội dung).
+Đọc [references/style.md](references/style.md) trước khi viết `work/plan.py`. File này chia 2 phần: **Fixed** (bảng màu, 3 font, grade, beauty) và **Free** (bố cục chữ, keyframe, animation, SFX theo nội dung).
 
 ---
 
@@ -21,12 +21,12 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 - `scripts/plan_template.py`: khung `plan.py` mẫu. Bước tiền xử lý tự chép nó thành `work/plan.py`, đã điền sẵn đường dẫn import.
 - `scripts/onset.py`: đo độ lớn `work/audio.wav` theo bước `0.05s` để chốt mốc cắt và đặt chữ sát âm đầu từ (`-35 dB`).
 - `scripts/scan_zones.py`: quét độ sáng, độ chói, độ rối và vị trí người dẫn trên 5 dải dọc (`Top 220–460`, `Upper 460–680`, `Center 680–1080`, `Lower 1080–1360`, `Bottom 1360–1580`).
-  - Người dẫn được nhận diện bằng **khuôn mặt** (model YuNet `assets/models/`), không bằng màu da. Vì vậy gỗ, gạch cotto hay đá vân be không bị báo nhầm là người.
+  - Người dẫn được nhận diện bằng **khuôn mặt** (model YuNet dùng chung tại `SHARED_ASSETS_DIR/models/`), không bằng màu da. Vì vậy gỗ, gạch cotto hay đá vân be không bị báo nhầm là người.
 - `scripts/preview.py`: xuất `work/preview_*.jpg` kèm khung Safe-Zone TikTok/Reels (`y=210..1650`, cột UI phải `x>945`).
-- `assets/tpl.json`: animation chữ, 5 transition (`Chói lòa 2`, `Sóng bên trái`, `Sóng cuộn`, `Hút vào`, `Kéo vào`), grade và 15 bộ lọc beauty.
-- `assets/music/bgm.m4a`: nhạc nền mặc định (~`85s`). Video dài hơn sẽ có cảnh báo `BGM TOO SHORT`.
+- `assets/tpl.json`: 6 animation chữ và 9 transition của bltk-style2 (`Glare II`, `Comparison II`, `Corner Tear`, `Color Glitch`, `Right Flip`, `Snapshot`, `Blissful Flare`, `Blown Smoke`, `Delay Zoom`), grade và 15 bộ lọc beauty của V11.15.
+- Nhạc nền: 4 bài funk của tác giả dùng chung với bltk-style2 tại `SHARED_ASSETS_DIR/music/bltk/`, chọn bằng `music(name=...)`: `"corporate"` (mặc định, Upbeat Corporate Funk ~89s), `"fashion"` (~69s), `"happy"` (~110s), `"sunshine"` (~60s). Video dài hơn bài nhạc sẽ có cảnh báo `BGM TOO SHORT` → đổi sang bài dài hơn.
 - `assets/el/18e1335628e7e75dcaf1f3b52b62c093.png`: logo mặc định. Chỉ gọi `logo()` khi order yêu cầu hoặc đúng thương hiệu đó.
-- SFX dùng chung (`app/assets/shared/sfx/`), truy cập qua `v11lib.S`: `WOOSH`, `WHOOSH_LONG`, `ZOOM`, `POP1–POP4`, `BELL`, `SCAN`, `CASH`, `RIGHT`/`TADA`, `WRONG`, `PENCIL`, `TYPE`, `REMEMBER`, `BALL`.
+- 28 SFX gốc của tác giả dùng chung tại `SHARED_ASSETS_DIR/sfx/bltk/` (cùng kho với bltk-style2), truy cập qua `v11lib.S` theo mục đích — bảng ở `references/style.md` mục 2.4.
 
 ### Cách chạy lệnh Python
 
@@ -56,28 +56,28 @@ Nếu `work/plan.py` chưa có (tức chưa tiền xử lý), chép `scripts/pla
 
 **API của `v11lib`:**
 - `C(name, sec)`, `T(raw)`, `total()`: quy đổi giây trong clip gốc → raw timeline → timeline đã cắt.
-- `set_aroll([(raw_a, raw_b, zoom_pts, opts), ...])` và `snap_zoom(dur, peak=1.16, ...)`: cắt A-roll sạch vấp. Dùng `snap_zoom` cho đoạn A-roll Hook/CTA dài `>= 2.0s`.
-- `broll(file, src, a, b, push=None, transition=None)`: phủ B-roll `1.1–1.8s/shot`, tự đảo chiều zoom-in `(1.0→1.07)` / zoom-out `(1.07→1.0)`.
+- `set_aroll([(raw_a, raw_b, zoom_pts, opts), ...])` và `push_zoom(dur, "out"|"in", amount=1.11)`: cắt A-roll sạch vấp; đoạn A-roll lộ ra `>= 2.0s` dùng `push_zoom`. `opts=dict(transition="Glare II")` đặt transition ở **cuối** đoạn đó.
+- `broll(file, src, a, b, push="auto", amount=1.10, transition=None, zoom_lens=False, speed=None)`: phủ B-roll `1.0–2.5s/shot` với chuyển động kiểu bltk-style2. `transition` chạy ở **cuối** shot này sang shot B-roll kế tiếp và tự thêm SFX dẫn.
 - `best_y(t_or_file, sec=None, region="above_head")`: tìm `y` sạch và tối trên frame thật (`"above_head"`, `"mid"`, `"lower"`).
 - `compare_hook(lead, left, mid, right, t_lead, t_left, t_mid, t_right, end_t)`: Hook so sánh 3 tầng trên trục `x=540`, phía trên đầu người dẫn. Khoảng cách các tầng tự tính theo cỡ chữ.
-- `pair(top, bot, a, b, y_top=490, stagger=0.38, ...)`: cặp chữ 2 dòng (`P` trắng dẫn + `BB` đỏ `#FF3000` chốt). Dòng dưới tự đặt cách `stack_gap(top_size, bot_size)`, khoảng `~104px` với cỡ mặc định.
+- `pair(top, bot, a, b, y_top=490, stagger=0.0, ...)`: cặp chữ 2 dòng (Montserrat nghiêng: trắng dẫn + đỏ `#FF3000` viền trắng chốt, tự thu cỡ cho vừa khung). Dòng dưới tự đặt cách `stack_gap(top_size, bot_size)`, khoảng `~104px` với cỡ mặc định.
 - `stack_gap(size_a, size_b)`: khoảng cách tâm–tâm tối thiểu giữa 2 dòng chữ chồng nhau, đủ chỗ cho dấu tiếng Việt (Ố, Ễ). Dùng hàm này khi tự đặt `y`.
-- `pill(text, a, b, x, y, ...)`: Pill đỏ `#FF3000` (`BB` trắng), chỉ dùng cho danh sách 2–4 món.
-- `label_2tier(top, red, a, b, ...)`: nhãn CTA 2 tầng (`y=1470/1575`), pill đỏ có loop `Rung` mặc định.
-- `sub(a, b, text, y=1560, size=44)`: phụ đề sạch (`<= 10` từ). Câu dài hơn khoảng `770px` **tự xuống 2 dòng cân nhau** để không bị cột icon TikTok che. Bỏ `sub` trong lúc `label_2tier` đang hiện.
-- `add_sfx(t, name, vol=0.52, full=False)`: SFX `<= 1.6s` giữ trọn đuôi. SFX dài hơn (`TADA`/`RIGHT` 3.0s, `BELL` 2.2s, `PENCIL`, `REMEMBER`, `BALL`) tự cắt về `1.6s` kèm fade-out `0.45s` để không đè thoại. Truyền `full=True` khi muốn giữ trọn SFX dài trên đoạn không có thoại.
-- `prelap_sfx(cut_t, name="ZOOM", lead=0.26)`: đặt SFX ngay trước điểm cắt để dẫn tai người xem vào chuyển cảnh.
-- `music(src=0.0, vol=0.18)` và `finish(out_plan="../capcut/plan.json")`: chạy `variety()` rồi xuất `plan.json`.
+- `pill(text, a, b, x, y, ...)`: Pill đỏ `#FF3000` bo 0.2 (chữ trắng Montserrat nghiêng), chỉ dùng cho danh sách 2–4 món (mỗi pill tự có `KIRATSU`).
+- `label_2tier(top, red, a, b, ...)`: nhãn CTA 2 tầng (`y=1470/1575`), 2 dòng vào cùng lúc bằng `Mini Zoom` + `TING`.
+- `sub(a, b, text, y=1560, size=44, hi=[...])`: phụ đề SVN-Nexa Rush Black trắng trên hộp đen 50% (`<= 10` từ); các cụm trong `hi` (1–2 cụm từ khoá) tô vàng `#FFF089`. Câu dài hơn khoảng `770px` **tự xuống 2 dòng cân nhau** để không bị cột icon TikTok che. Bỏ `sub` trong lúc `label_2tier` đang hiện.
+- `add_sfx(t, KEY, vol=None, dur=None)`: đặt SFX giữ trọn đuôi, âm lượng theo mức tác giả; truyền `dur` để cắt ngắn (tự fade).
+- `prelap_sfx(cut_t, name="SWIPE", lead=0.25)` và `cut_click(cut_t)`: âm dẫn ngay trước điểm cắt (whoosh, hoặc tiếng chụp ảnh −0.13s cho cắt thẳng).
+- `music(src=0.0, vol=0.18, name="corporate")` và `finish(out_plan="../capcut/plan.json")`: chạy `variety()` rồi xuất `plan.json`.
 
 **Nguyên tắc biên tập cốt lõi:**
-1. **A-roll sạch và có lực:** Bỏ hết đoạn vấp hoặc ngập ngừng, ưu tiên take trọn câu (tránh mảnh `< 0.9s`). Hook và CTA dùng `snap_zoom`. Nếu có B-roll mặt tiền, bảng hiệu hoặc toàn cảnh showroom, ưu tiên phủ lên đoạn đọc địa chỉ/CTA qua transition `Chói lòa 2` hoặc `Sóng cuộn`.
+1. **A-roll sạch và có lực:** Bỏ hết đoạn vấp hoặc ngập ngừng, ưu tiên take trọn câu (tránh mảnh `< 0.9s`). Đoạn A-roll lộ ra dùng `push_zoom`. Nếu có B-roll mặt tiền, bảng hiệu hoặc toàn cảnh showroom, ưu tiên phủ lên đoạn đọc địa chỉ/CTA qua transition `Glare II` hoặc `Right Flip`.
 2. **B-roll luôn có chuyển động và đúng ngữ cảnh:** Xem `broll/sheet_*.jpg` để chọn cảnh nét, hợp lời thoại.
-3. **Kỷ luật 2 font, 1 kiểu hộp:** Chỉ dùng `P` (`SVN-Product Sans Bold`) và `BB` (`UTM Bebas`). Hộp duy nhất là Pill đỏ `#FF3000`. Không hộp đen, không sticker/emoji, không chữ gold/script, không scrim.
+3. **Kỷ luật 3 font, 3 màu (giống bltk-style2):** Montserrat Bold nghiêng (`P`/`BB`/`M` đều trỏ về font này), SVN-Justice League (`JL`, vế so sánh Hook), SVN-Nexa Rush Black (`NX`, phụ đề). Màu chữ chỉ có trắng, đỏ `#FF3000`, vàng `#FFF089` (chỉ trong phụ đề). Viền/bóng do lib tự đặt theo màu. Hộp tiêu đề duy nhất là Pill đỏ `#FF3000`. Không hộp đen (trừ phụ đề), không sticker/emoji, không chữ gold/script, không scrim.
 4. **Đặt chữ đúng vùng:**
    - **Trên A-roll:** theo `scan_zones.py` / `best_y(t)`. Ưu tiên `Upper 460–680` nếu thoáng, tự né khi đầu hoặc thân người dẫn chiếm vùng đó.
    - **Trên B-roll:** giữ chữ ở `Upper 460–680` (`pair` mặc định `y_top=490`), không dời xuống `Center`, để phần giữa khung khoe sản phẩm.
    - **Tách vai trò:** Thân bài dùng `pair()` chữ trần. `pill()` chỉ cho danh sách 2–4 món, không trộn với chữ hero đỏ. CTA dùng 1 cụm `label_2tier()`.
-   - **Stagger và đa dạng:** Không bật 2 dòng cùng lúc (`stagger=0.35–0.50`). Dùng tối thiểu 4 loại animation vào, mỗi loại `<= 35%`.
+   - **Animation, transition, SFX theo bltk-style2:** `Mini Zoom` cho gần như mọi chữ, 2 dòng của một cặp vào cùng lúc; `Glare II` cho khoảng 1/4–1/3 số điểm cắt; SFX theo nghĩa, khoảng 1 tiếng mỗi 2–3s (bảng ở `style.md` mục 2.4).
 5. **Chạy `plan.py` và xử lý hết `[WARN]`:**
    ```powershell
    Set-Location "<order_dir>/work"
@@ -86,8 +86,8 @@ Nếu `work/plan.py` chưa có (tức chưa tiền xử lý), chép `scripts/pla
    Sửa hết các cảnh báo trước khi sang Bước 2:
    - Vị trí và bố cục: `COLLISION`, `TIGHT STACK`, `SAFE_ZONE`, `IMBALANCED_PAIR`, `TOO WIDE`, `LONG SUB`.
    - Tương phản và người dẫn: `LOW_CONTRAST`, `LOW_CONTRAST RED`, `PERSON_OVERLAP`.
-   - Kỷ luật phong cách: `TOO MANY FONTS`, `SIMULTANEOUS PAIR`, `MOULD`, `ONE ANIMATION`, `FEW ANIMATIONS`, `LONE PILL`, `STYLE MIX`.
-   - Chuyển động và âm thanh: `STATIC BROLL`, `NO SNAP ZOOM`, `TRUNCATED SFX`, `BGM TOO SHORT`.
+   - Kỷ luật phong cách: `OFF-STYLE FONT`, `OFF-PALETTE COLOR`, `HILITE NOT FOUND`, `OFF-STYLE ANIM`, `LONE PILL`, `STYLE MIX`.
+   - Chuyển động và âm thanh: `NO ZOOM`, `LONG SHOT`, `NO TRANSITION`, `TOO MANY TRANSITIONS`, `TRANSITION GOES NOWHERE`, `UNKNOWN TRANSITION`, `FEW SFX`, `TOO MANY SFX`, `SFX STACK`, `TRUNCATED SFX`, `BGM TOO SHORT`.
    - Tài nguyên: `MISSING FONT`, `FONT FALLBACK`.
 
 ### Bước 2: Preview, dựng CapCut và render `demo.mp4`
