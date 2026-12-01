@@ -52,7 +52,7 @@ if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
   Update-SessionPath
 }
 if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
-  Write-Warning 'Chua co lenh claude. Xem https://docs.claude.com/claude-code de cai, hoac dat RUNNER=gemini/codex trong app\.env.'
+  Write-Warning 'Chua co lenh claude. Xem https://docs.claude.com/claude-code de cai, hoac dat RUNNER=gemini trong app\.env.'
 }
 
 Write-Host '[6/6] Thu vien cua app (Node + Python, Whisper)' -ForegroundColor Yellow

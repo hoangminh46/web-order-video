@@ -3,7 +3,7 @@ const ME = await fetch('/api/me').then((res) => res.json()).catch(() => ({ authe
 const CLIENT = ME.role === 'client';
 const API_BASE = CLIENT ? '/api/client' : '/api';
 const EDITOR = CLIENT ? 'Editor' : 'Agent';
-const RUNNER_NAMES = { claude: 'Claude', gemini: 'Gemini', codex: 'Codex' };
+const RUNNER_NAMES = { claude: 'Claude', gemini: 'Gemini' };
 const runnerName = () => (CLIENT ? 'Editor' : 'Agent');
 const statusLabel = (order) => (order.status === 'running' && !CLIENT ? 'Agent đang edit' : ORDER_STATUS[order.status]);
 

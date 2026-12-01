@@ -80,7 +80,7 @@ $env:PYTHONUTF8=1; python "<SKILL_DIR>/scripts/preview.py" ../capcut/plan.json
 node "<đường_dẫn_capcut.mjs>" build "<order_dir>/capcut/plan.json"
 $env:PYTHONUTF8=1; python "<đường_dẫn_render_plan_demo.py>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4"
 ```
-Tự xem và nghe `output/demo.mp4`: hook bật chữ ngay, không vấp; chữ không đè mặt; phụ đề khớp lời; SFX đúng nghĩa và không át giọng; outro đúng lúc. Có lỗi thì sửa `plan.py` và chạy lại cả chuỗi.
+Tự kiểm duyệt: đọc hết các ảnh `work/demo_qa_*.jpg` mà `render_plan_demo.py` in ra (khung chụp từ chính `demo.mp4` lúc mỗi chữ vào = `TEXT` và mỗi nhịp cắt = `CUT`, có ghi giây), đọc dòng `Âm thanh:` và các `[WARN]`; đọc được video thì xem và nghe thêm `output/demo.mp4`. Kiểm tra: hook bật chữ ngay, không vấp; chữ không đè mặt; phụ đề khớp lời; SFX đúng nghĩa và không át giọng; outro đúng lúc. Có lỗi thì sửa `plan.py` và chạy lại cả chuỗi.
 - **Âm thanh tự chuẩn hoá trong `finish()`** (`scripts/preprocess/audio_master.py`): giọng A-roll được lọc ồn, làm đều và đưa về -14.5 LUFS trên track "Giọng A-roll" (tiếng gốc của video bị tắt), nhạc nền về -26.5 LUFS, SFX tự hạ khi trùng lời hoặc làm mix vượt -1 dBFS. `vol` của `music()` bị thay bằng mức chuẩn, và `vol` của SFX chỉ giảm chứ không tăng được. Đừng chỉnh volume để bù giọng to/nhỏ. Đọc các dòng `[AUDIO]` khi `finish()` chạy và dòng `Âm thanh:` khi render demo; có `[WARN]` thì báo lại trong câu trả lời.
 
 Trong báo cáo, nêu các hiệu ứng được thay thế gần đúng (`style.md` mục 2.5) nếu đã dùng.

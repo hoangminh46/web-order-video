@@ -90,25 +90,10 @@ function listFiles(root, dir = root) {
   });
 }
 
-function findCodexSessionFile(sessionId, dir = path.join(os.homedir(), '.codex', 'sessions'), depth = 0) {
-  if (!fs.existsSync(dir) || depth > 4) return null;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const found = findCodexSessionFile(sessionId, full, depth + 1);
-      if (found) return found;
-    } else if (entry.isFile() && entry.name.endsWith('.jsonl') && entry.name.includes(sessionId)) {
-      return full;
-    }
-  }
-  return null;
-}
-
 // Each CLI keeps transcripts in its own user folder; checking locally avoids showing dead resume commands.
 function sessionFile(dir, sessionId, runner = 'claude') {
   const resolved = normalizeRunner(runner, 'claude');
   if (resolved === 'gemini') return path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations', `${sessionId}.db`);
-  if (resolved === 'codex') return findCodexSessionFile(sessionId);
   return path.join(os.homedir(), '.claude', 'projects', path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
 }
 
@@ -116,9 +101,7 @@ function resumeCommand(dir, sessionId, bin, runner = 'claude') {
   const resolved = normalizeRunner(runner, 'claude');
   const args = resolved === 'gemini'
     ? `--conversation ${sessionId}`
-    : resolved === 'codex'
-      ? `resume ${sessionId}`
-      : `--resume ${sessionId}`;
+    : `--resume ${sessionId}`;
   if (process.platform === 'win32') return `Set-Location -LiteralPath "${dir}"; & "${bin}" ${args}`;
   return `cd "${dir}" && "${bin}" ${args}`;
 }

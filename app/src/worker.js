@@ -219,7 +219,7 @@ export function createWorker(db, config) {
     const stopsAtStoryboard = Boolean(order.storyboard_review) && (kind === 'first' || kind === 'storyboard');
     if (kind === 'first') setStoryboard.run(order.storyboard_review ? 'waiting' : null, order.id);
     const runner = normalizeRunner(order.runner, config.runner);
-    const runnerLabel = runner === 'gemini' ? 'Gemini' : runner === 'codex' ? 'Codex' : 'Claude';
+    const runnerLabel = runner === 'gemini' ? 'Gemini' : 'Claude';
     const runId = addRun.run(order.id, kind, revision ?? '', order.session_id, runner).lastInsertRowid;
     const startedAt = Date.now();
     const expectedMs = expectedRunMs(kind, order.style);
@@ -243,8 +243,6 @@ export function createWorker(db, config) {
       if (state.child) killTree(state.child);
     }, config.orderTimeoutMs);
 
-    let codexLastMessage = null;
-    let codexLastError = null;
     let finished = false;
     const done = (spawnError, code) => {
       if (finished) return;
@@ -264,7 +262,7 @@ export function createWorker(db, config) {
         error = `Không chạy được ${runnerLabel} (${bin}): ${spawnError.message}`;
       } else if (state.resultError || code !== 0) {
         status = 'failed';
-        error = state.resultError || (runner === 'codex' ? codexLastError : null) || `${runnerLabel} kết thúc với mã lỗi ${code}.`;
+        error = state.resultError || `${runnerLabel} kết thúc với mã lỗi ${code}.`;
       } else if (!state.resultText) {
         status = 'failed';
         error = missingFirstVideo
@@ -346,8 +344,6 @@ export function createWorker(db, config) {
       let agyStepIndex = null;
       let agyStepText = '';
       let agyStarted = false;
-      let codexStarted = false;
-      const codexSeenCommands = new Set();
       let stderrText = '';
 
       readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -413,58 +409,6 @@ export function createWorker(db, config) {
           return;
         }
 
-        if (runner === 'codex') {
-          if (event.type === 'thread.started') {
-            updateSession(event.thread_id);
-            if (!stopped) describeRun.run(event.thread_id ?? null, config.codexModel || null, runId);
-            if (!codexStarted) {
-              codexStarted = true;
-              log.write('[Codex đã khởi động]\n');
-            }
-            return;
-          }
-          if ((event.type === 'item.started' || event.type === 'item.completed') && event.item) {
-            const item = event.item;
-            if (item.type === 'command_execution') {
-              const key = item.id || item.command;
-              if (!codexSeenCommands.has(key)) {
-                codexSeenCommands.add(key);
-                log.write(`[command_execution] ${String(item.command ?? '').slice(0, 300)}\n`);
-              }
-            } else if (event.type === 'item.completed' && item.type === 'file_change') {
-              log.write(`[file_change] ${item.status ?? 'completed'}\n`);
-            } else if (event.type === 'item.completed' && item.type === 'agent_message' && item.text) {
-              codexLastMessage = item.text;
-              recordProgressMarks(item.text);
-              const cleaned = item.text.replace(PROGRESS_MARK, '').trim();
-              if (cleaned) log.write(`${cleaned}\n`);
-            }
-            return;
-          }
-          if (event.type === 'turn.completed') {
-            const usage = event.usage ?? {};
-            state.tokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0) + (usage.output_tokens ?? 0);
-            if (!state.sessionLost && codexLastMessage !== null) {
-              state.resultText = codexLastMessage.replace(PROGRESS_MARK, '').trim() ?? null;
-            }
-            return;
-          }
-          if (event.type === 'turn.failed') {
-            state.resultError = event.error?.message || 'Codex báo lỗi.';
-            return;
-          }
-          if (event.type === 'error' && event.message) {
-            log.write(`${event.message}\n`);
-            codexLastError = event.message;
-            if (isRevision && /session|thread|conversation|rollout/i.test(event.message) && /not found|missing|no such/i.test(event.message)) {
-              state.sessionLost = true;
-              state.resultError = 'Phiên làm việc cũ của Codex không còn. Hãy gửi lại yêu cầu, Codex sẽ làm tiếp từ các bản đã có.';
-            }
-            return;
-          }
-          return;
-        }
-
         // Saved as soon as it is known, so a run that is cancelled or crashes can still be continued.
         updateSession(event.session_id);
         if (!stopped && (event.session_id || event.model)) describeRun.run(event.session_id ?? null, event.model ?? null, runId);
@@ -497,12 +441,11 @@ export function createWorker(db, config) {
       });
       child.stderr.on('data', (chunk) => {
         log.write(chunk);
-        if (isRevision && !state.sessionLost && (runner === 'gemini' || runner === 'codex')) {
+        if (isRevision && !state.sessionLost && runner === 'gemini') {
           stderrText = (stderrText + chunk.toString('utf8')).slice(-2048);
           // If --resume misses, continuing would run without the original order context.
           const lostGemini = runner === 'gemini' && /warning:\s*conversation\s+"[^"]+"\s+not found/i.test(stderrText);
-          const lostCodex = runner === 'codex' && /(session|thread|rollout|conversation)[^\n]*not found/i.test(stderrText);
-          if (lostGemini || lostCodex) {
+          if (lostGemini) {
             state.sessionLost = true;
             state.resultError = `Phiên làm việc cũ của ${runnerLabel} không còn. Hãy gửi lại yêu cầu, ${runnerLabel} sẽ làm tiếp từ các bản đã có.`;
             killTree(child);

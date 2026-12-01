@@ -123,7 +123,6 @@ Cả ba runner đều chạy không giới hạn quyền, vì các skill edit c�
 
 - Claude: `claude -p --dangerously-skip-permissions`
 - Gemini: `--dangerously-skip-permissions`
-- Codex: `--dangerously-bypass-approvals-and-sandbox`
 
 Ngoại lệ duy nhất: Claude chỉ được dùng `WebSearch`/`WebFetch` ở order của chủ máy với skill bật tìm ảnh web; các order khác bị chặn hai công cụ này bằng `--disallowedTools`.
 

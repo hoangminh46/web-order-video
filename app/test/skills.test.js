@@ -168,7 +168,7 @@ test('all AI runners receive the central skills directory and exact SKILL.md pat
   assert.ok(autoPrompt.includes('active-one'));
   assert.ok(!autoPrompt.includes('hidden-one'));
 
-  for (const runner of ['claude', 'gemini', 'codex']) {
+  for (const runner of ['claude', 'gemini']) {
     const args = buildArgs(order, [], { allowedTools: 'Read', skillsDir, runner }, path.join(dataDir, 'orders', '1'), false, runner);
     assert.ok(args.includes(skillsDir), runner);
   }

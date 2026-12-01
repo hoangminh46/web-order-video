@@ -258,9 +258,6 @@ export function createSkillLearner(config) {
       if (runner === 'gemini' && ev.event === 'result' && ev.result) {
         if (ev.result.status === 'ERROR') lastError = ev.result.error || ev.result.response || '';
         else lastText = ev.result.response || lastText;
-      } else if (runner === 'codex') {
-        if (ev.type === 'item.completed' && ev.item?.type === 'agent_message' && ev.item.text) lastText = ev.item.text;
-        else if (ev.type === 'turn.failed') lastError = ev.error?.message || '';
       } else if (ev.type === 'result') {
         if (ev.is_error) lastError = ev.result || ev.errors?.join('\n') || '';
         else lastText = ev.result || lastText;
@@ -296,17 +293,6 @@ function buildLearnArgs(runner, config, skillDir, videoPath) {
       '--dangerously-skip-permissions',
       ...(config.agyModel ? ['--model', config.agyModel] : []),
       ...extraDirs.flatMap((d) => ['--add-dir', d]),
-    ];
-  }
-  if (runner === 'codex') {
-    return [
-      'exec',
-      '--json',
-      '--dangerously-bypass-approvals-and-sandbox',
-      '--skip-git-repo-check',
-      ...(config.codexModel ? ['--model', config.codexModel] : []),
-      ...extraDirs.flatMap((d) => ['--add-dir', d]),
-      '-',
     ];
   }
   return [

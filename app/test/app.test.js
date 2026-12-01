@@ -596,6 +596,30 @@ test('storyboard.py rejects a line that differs from the transcript and a shot f
   fs.rmSync(work, { recursive: true, force: true });
 });
 
+test('render_plan_demo.py picks QA frames at text entries and cuts and writes contact sheets', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-qa-'));
+  const mp4 = path.join(work, 'demo.mp4');
+  const ff = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=270x480:rate=30:duration=3', '-pix_fmt', 'yuv420p', mp4]);
+  assert.equal(ff.status, 0, String(ff.stderr));
+  const plan = { tracks: [
+    { type: 'video', items: [{ at: 0, dur: 1.5 }, { at: 1.5, dur: 1.5 }] },
+    { type: 'text', items: [{ at: 0.1, dur: 1 }, { at: 1.6, dur: 0.4 }] },
+    { type: 'audio', items: [{ at: 0, dur: 3 }] },
+  ] };
+  const code = `import json, sys; sys.path.insert(0, ${JSON.stringify(path.join(APP_ROOT, 'scripts', 'preprocess'))})
+import render_plan_demo as r
+times = r.qa_times(json.loads(sys.argv[1]), 3.0)
+print(json.dumps({"times": times, "sheets": r.qa_sheets(sys.argv[2], times * 3)}))`;
+  const res = spawnSync(PYTHON_BIN, ['-c', code, JSON.stringify(plan), mp4], { cwd: work, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout.trim().split('\n').pop());
+  // Each text lands within 0.6s of a cut and replaces it; the short text settles at dur/2.
+  assert.deepEqual(out.times.map(([t, k]) => [Number(t.toFixed(2)), k]), [[0.55, 'TEXT'], [1.8, 'TEXT']]);
+  assert.deepEqual(out.sheets, ['demo_qa_0.jpg']);
+  assert.ok(fs.statSync(path.join(work, 'demo_qa_0.jpg')).size > 0);
+  fs.rmSync(work, { recursive: true, force: true });
+});
+
 test('installed skill SKILL.md path reaches the runner prompt without stopping', async () => {
   const styles = (await call('/api/styles')).data;
   assert.ok(styles.auto);
@@ -754,12 +778,11 @@ test('logout ends the session', async () => {
   assert.equal((await call('/api/tasks')).status, 401);
 });
 
-test('per-order AI runner supports claude, gemini (agy) and codex on the same server', async () => {
+test('per-order AI runner supports claude and gemini (agy) on the same server', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-runners-'));
   const source = path.join(dir, 'nguon.mp4');
   fs.writeFileSync(source, 'src');
   const fakeAgy = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agy.js');
-  const fakeCodex = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-codex.js');
   const created = createApp({
     password: 'x',
     dataDir: dir,
@@ -767,8 +790,6 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
     claudeBin: FAKE,
     agyBin: fakeAgy,
     agyModel: 'Gemini 4 Hydrogen (High)',
-    codexBin: fakeCodex,
-    codexModel: 'gpt-5.4',
     allowedTools: 'Read,Write',
     orderTimeoutMs: 60_000,
     maxUploadBytes: 1024 * 1024,
@@ -796,7 +817,7 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
     const runnersResp = await reqJson('/runners');
     assert.equal(runnersResp.status, 200);
     assert.equal(runnersResp.data.default, 'gemini');
-    assert.deepEqual(Object.keys(runnersResp.data.runners), ['claude', 'gemini', 'codex']);
+    assert.deepEqual(Object.keys(runnersResp.data.runners), ['claude', 'gemini']);
 
     const badRunner = await reqJson('/orders', 'POST', { title: 'Bad', runner: 'unknown', source_paths: [source] });
     assert.equal(badRunner.status, 400);
@@ -846,40 +867,7 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
     assert.match(gemNoVidFailed.error, /không tạo video demo/);
     assert.equal(gemNoVidFailed.result_text, 'Chưa render video demo');
 
-    // 2. Codex order (created with claude, switched to codex before approve)
-    const { data: codexOrder } = await reqJson('/orders', 'POST', { title: 'Codex Order', runner: 'claude', brief: 'dựng video', source_paths: [source] });
-    const patched = await reqJson(`/orders/${codexOrder.id}`, 'PATCH', { runner: 'codex' });
-    assert.equal(patched.data.runner, 'codex');
-    await reqJson(`/orders/${codexOrder.id}/approve`, 'POST', {});
-    const codexDone = await wait(codexOrder.id, 'done');
-    assert.equal(codexDone.runner, 'codex');
-    assert.equal(codexDone.session_id, 'codex-thread-1');
-    assert.match(codexDone.result_text, /Đã xong bằng codex/);
-    assert.match(codexDone.log, /\[Codex đã khởi động\]/);
-    assert.match(codexDone.log, /\[command_execution\] python scripts\/build\.py/);
-    assert.match(codexDone.log, /\[file_change\] completed/);
-
-    const codexFolder = path.join(dir, 'orders', String(codexOrder.id));
-    const codexArgs = JSON.parse(fs.readFileSync(path.join(codexFolder, 'args.json'), 'utf8'));
-    assert.equal(codexArgs[0], 'exec');
-    assert.ok(codexArgs.includes('--dangerously-bypass-approvals-and-sandbox'));
-    assert.equal(codexArgs[codexArgs.indexOf('--model') + 1], 'gpt-5.4');
-    assert.equal(codexArgs.at(-1), '-');
-
-    await reqJson(`/orders/${codexOrder.id}/messages`, 'POST', { text: 'đổi màu chữ' });
-    const codexRev = await wait(codexOrder.id, 'done');
-    assert.equal(codexRev.session_id, 'codex-thread-2');
-    const codexRevArgs = JSON.parse(fs.readFileSync(path.join(codexFolder, 'args.json'), 'utf8'));
-    assert.deepEqual(codexRevArgs.slice(0, 2), ['exec', 'resume']);
-    assert.equal(codexRevArgs.at(-2), 'codex-thread-1');
-    assert.equal(codexRevArgs.at(-1), '-');
-
-    await reqJson(`/orders/${codexOrder.id}/messages`, 'POST', { text: 'MODE_LOST_SESSION' });
-    const codexLost = await wait(codexOrder.id, 'failed');
-    assert.match(codexLost.error, /không còn/);
-    assert.equal(codexLost.session_id, null);
-
-    // 3. Claude order on the same server
+    // 2. Claude order on the same server
     const { data: claudeOrder } = await reqJson('/orders', 'POST', { title: 'Claude Order', runner: 'claude', brief: 'MODE_OK', source_paths: [source] });
     await reqJson(`/orders/${claudeOrder.id}/approve`, 'POST', {});
     const claudeDone = await wait(claudeOrder.id, 'done');
@@ -888,9 +876,7 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
 
     const { data: sessions } = await reqJson('/sessions');
     assert.equal(sessions.find((s) => s.id === gemOrder.id).runner, 'gemini');
-    assert.equal(sessions.find((s) => s.id === codexOrder.id).runner, 'codex');
     assert.equal(sessions.find((s) => s.id === claudeOrder.id).runner, 'claude');
-    assert.equal(sessions.find((s) => s.id === codexOrder.id).runs[1].tokens, 280);
   } finally {
     created.close();
     await new Promise((resolve) => plain.close(resolve));

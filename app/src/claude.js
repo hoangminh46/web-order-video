@@ -10,7 +10,6 @@ const DEFAULT_SKILLS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.u
 export const RUNNERS = {
   claude: 'Claude (Claude Code)',
   gemini: 'Gemini (Antigravity)',
-  codex: 'Codex (OpenAI Codex)',
 };
 
 export function normalizeRunner(value, fallback = 'claude') {
@@ -101,28 +100,9 @@ function resolveAgyBin(configured) {
   return fs.existsSync(local) ? local : 'agy';
 }
 
-function resolveCodexBin(configured) {
-  if (configured) return configured;
-  const exe = process.platform === 'win32' ? 'codex.exe' : 'codex';
-  const archDir = process.platform === 'darwin'
-    ? (process.arch === 'arm64' ? 'darwin-arm64' : 'darwin-x64')
-    : (process.platform === 'win32' ? 'windows-x86_64' : 'linux-x86_64');
-  const ide = findIdeExtensionBin('openai.chatgpt', ['bin', archDir, exe]);
-  if (ide) return ide;
-  if (process.platform === 'win32') {
-    const npmJs = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-    if (process.env.APPDATA && fs.existsSync(npmJs)) return npmJs;
-    const npmCmd = path.join(process.env.APPDATA || '', 'npm', 'codex.cmd');
-    if (process.env.APPDATA && fs.existsSync(npmCmd)) return npmCmd;
-  }
-  const local = path.join(os.homedir(), '.local', 'bin', exe);
-  return fs.existsSync(local) ? local : 'codex';
-}
-
 export function resolveRunnerBin(config, runner = config.runner) {
   const resolved = normalizeRunner(runner, config.runner);
   if (resolved === 'gemini') return resolveAgyBin(config.agyBin);
-  if (resolved === 'codex') return resolveCodexBin(config.codexBin);
   return resolveClaudeBin(config.claudeBin);
 }
 
@@ -209,7 +189,7 @@ function multimodalAuditRule(order, outputDir, options = {}, { includeInputAudio
     lines.push(`- DUYỆT ÂM THANH GỐC (Multimodal): Ngoài đọc \`prep_summary.md\` và \`sheet_*.jpg\`, hãy đọc/nghe trực tiếp \`${audioWav}\` để nghe kiểm tra nói vấp, ngập ngừng, lặp câu hay giọng yếu (KHÔNG mở video 4K gốc trong \`input/\` để tránh tốn token), sau đó đối chiếu đúng mốc \`onset_s\` / \`onset_e\` trong \`prep_summary.md\` & \`clips.json\` để chọn take trôi chảy nhất và cắt chuẩn xác.`);
   }
   const demoMp4 = path.join(outputDir, 'demo.mp4');
-  lines.push(`- TỰ KIỂM DUYỆT THÀNH PHẨM (Multimodal): Sau khi render xong video demo (thường là \`${demoMp4}\`), KHÔNG chỉ xem ảnh \`demo_strip.jpg\` — hãy đọc/xem và nghe trực tiếp file video demo đó (nếu dưới 50 MB) để tự kiểm tra 3 giây đầu có lặp/vấp không, nhạc nền/SFX có át thoại không, chữ có đè mặt/thân người nói hay tràn mép không. Nếu phát hiện lỗi, tự sửa \`plan.json\` (hoặc kịch bản dựng), build lại CapCut và render lại video demo trước khi kết thúc.`);
+  lines.push(`- TỰ KIỂM DUYỆT THÀNH PHẨM (Multimodal): Sau khi render xong video demo (thường là \`${demoMp4}\`), BẮT BUỘC đọc hết các ảnh \`demo_qa_*.jpg\` mà render_plan_demo.py in đường dẫn ra (khung chụp từ chính video demo lúc mỗi chữ vào = TEXT và mỗi nhịp cắt = CUT, có ghi giây) để kiểm tra chữ có đè mặt/thân người nói, tràn mép, lệch Safe-Zone, khó đọc, hay khung bị đen/nhòe không; đọc dòng \`Âm thanh:\` và các \`[WARN]\` khi render. Nếu công cụ của bạn đọc được video thì xem và nghe thêm file video demo (nếu dưới 50 MB) để kiểm tra 3 giây đầu có lặp/vấp không, nhạc nền/SFX có át thoại không. Nếu phát hiện lỗi, tự sửa \`plan.json\` (hoặc kịch bản dựng), build lại CapCut và render lại video demo trước khi kết thúc.`);
   return `\n${lines.join('\n')}`;
 }
 
@@ -372,24 +352,11 @@ export function buildArgs(order, files, config, orderDir, resume = false, runner
       ...addDirs.flatMap((dir) => ['--add-dir', dir]),
     ];
   }
-  if (runner === 'codex') {
-    const base = [
-      '--json',
-      '--dangerously-bypass-approvals-and-sandbox',
-      '--skip-git-repo-check',
-      ...(config.codexModel ? ['--model', config.codexModel] : []),
-      '--add-dir', orderDir,
-      ...addDirs.flatMap((dir) => ['--add-dir', dir]),
-    ];
-    return resume && order.session_id
-      ? ['exec', 'resume', ...base, order.session_id, '-']
-      : ['exec', ...base, '-'];
-  }
   return [
     '-p',
     '--output-format', 'stream-json',
     '--verbose',
-    // Same freedom as gemini/codex: the edit skills run their own Python, Node and ffmpeg in any form.
+    // Same freedom as gemini: the edit skills run their own Python, Node and ffmpeg in any form.
     '--dangerously-skip-permissions',
     // Web image search stays limited to the owner's orders on skills that allow it.
     ...(usesWebImages(order, skill) ? [] : ['--disallowedTools', 'WebSearch,WebFetch']),

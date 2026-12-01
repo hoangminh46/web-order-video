@@ -219,7 +219,6 @@ export function syncSkillsToHomes(skillsDir) {
   const roots = [
     path.join(os.homedir(), '.gemini', 'config', 'skills'),
     path.join(os.homedir(), '.claude', 'skills'),
-    path.join(os.homedir(), '.codex', 'skills'),
   ];
   const skills = loadSkills(skillsDir).filter((s) => s.enabled);
   const synced = [];

@@ -622,15 +622,54 @@ def main():
         if dec.wait() != 0 or enc.wait() != 0:
             raise SystemExit("ffmpeg failed while rendering plan demo.")
 
-    strip = Image.new("RGB", (4 * 270, 480))
-    with tempfile.TemporaryDirectory() as sdir:
-        for k, frac in enumerate((0.02, 0.30, 0.62, 0.94)):
-            ts = min(max(0.1, total * frac), max(0.1, total - 0.1))
-            tmp_jpg = os.path.join(sdir, f"{k}.jpg")
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{ts:.2f}", "-i", args.out_mp4, "-frames:v", "1", "-vf", "scale=270:480:force_original_aspect_ratio=decrease,pad=270:480:(ow-iw)/2:(oh-ih)/2", tmp_jpg], check=True)
-            strip.paste(Image.open(tmp_jpg), (k * 270, 0))
-    strip.save("demo_strip.jpg", quality=85)
+    times = qa_times(plan, total)
+    sheets = qa_sheets(args.out_mp4, times)
     print(f"Plan demo rendered: {os.path.abspath(args.out_mp4)}")
+    print(f"Ảnh kiểm tra thành phẩm ({len(times)} khung, TEXT = lúc chữ vào, CUT = nhịp cắt): "
+          + ", ".join(os.path.abspath(s) for s in sheets))
+
+
+def qa_times(plan, total, gap=0.6):
+    """Seconds worth checking in the render: just after each text/image entry (TEXT) and each video cut (CUT)."""
+    marks = []
+    for tr in plan.get("tracks", []):
+        kind = {"text": "TEXT", "image": "TEXT", "video": "CUT"}.get(tr.get("type"))
+        for it in tr.get("items", []) if kind else []:
+            # Text animates in, so look once it has settled; a cut is checked right after it lands.
+            off = min(0.45, it["dur"] / 2) if kind == "TEXT" else min(0.15, it["dur"] / 2)
+            marks.append((min(max(0.05, it["at"] + off), max(0.05, total - 0.05)), kind))
+    out = []
+    for t, kind in sorted(marks):
+        if out and t - out[-1][0] < gap:
+            if kind == "TEXT" and out[-1][1] == "CUT":
+                out[-1] = (t, kind)  # text over a face is the main thing to catch, so it wins a near-tie
+            continue
+        out.append((t, kind))
+    return out
+
+
+def qa_sheets(mp4, times, per=8, cols=4, fw=270, fh=480):
+    """Contact sheets of the rendered demo (4x2 frames, ~1400 image tokens each) saved as demo_qa_N.jpg in the cwd."""
+    for old in os.listdir("."):
+        if old.startswith("demo_qa_") and old.endswith(".jpg"):
+            os.remove(old)
+    paths = []
+    with tempfile.TemporaryDirectory() as sdir:
+        for n in range(0, len(times), per):
+            part = times[n:n + per]
+            sheet = Image.new("RGB", (cols * fw, ((len(part) + cols - 1) // cols) * fh))
+            draw = ImageDraw.Draw(sheet)
+            for k, (ts, kind) in enumerate(part):
+                tmp_jpg = os.path.join(sdir, f"{n + k}.jpg")
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{ts:.2f}", "-i", mp4, "-frames:v", "1", "-vf",
+                                f"scale={fw}:{fh}:force_original_aspect_ratio=decrease,pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2", tmp_jpg], check=True)
+                x, y = (k % cols) * fw, (k // cols) * fh
+                sheet.paste(Image.open(tmp_jpg), (x, y))
+                draw.rectangle((x, y, x + 92, y + 18), fill="black")
+                draw.text((x + 4, y + 3), f"{ts:.2f}s {kind}", fill="yellow")
+            paths.append(f"demo_qa_{n // per}.jpg")
+            sheet.save(paths[-1], quality=85)
+    return paths
 
 
 if __name__ == "__main__":

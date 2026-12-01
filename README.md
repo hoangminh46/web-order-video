@@ -68,7 +68,7 @@ git clone <link-repo> web-order-video
 Script sẽ: cài các phần còn thiếu → `npm install` → tạo `app/.venv` và cài Whisper, tự chọn GPU (NVIDIA CUDA trên Windows, MLX trên Mac M-series, CPU nếu không có) → bật server → in ra **mật khẩu admin**. Chạy lại script bao nhiêu lần cũng được, phần nào có rồi sẽ được bỏ qua.
 
 Sau khi cài xong, làm thêm:
-1. **Đăng nhập Claude một lần**: mở terminal, gõ `claude` và đăng nhập. Muốn dùng Gemini hoặc Codex thì đặt `RUNNER=gemini` / `RUNNER=codex` trong `app/.env`.
+1. **Đăng nhập Claude một lần**: mở terminal, gõ `claude` và đăng nhập. Muốn dùng Gemini thì đặt `RUNNER=gemini` trong `app/.env`.
 2. **Cài CapCut PC / CapCut for Mac và mở nó một lần** để có thư mục project, rồi tắt và bật lại server. Không có CapCut thì vẫn edit và xem demo được, chỉ thiếu bước xuất project CapCut.
 
 > [!NOTE]

@@ -54,8 +54,6 @@ export function loadConfig(env = process.env) {
     claudeBin: env.CLAUDE_BIN || '',
     agyBin: env.AGY_BIN || '',
     agyModel: env.AGY_MODEL || '',
-    codexBin: env.CODEX_BIN || '',
-    codexModel: env.CODEX_MODEL || '',
     capcutDrafts: capcutDrafts(env),
     orderTimeoutMs: Number(env.ORDER_TIMEOUT_MIN || 240) * 60_000,
     maxUploadBytes: Number(env.MAX_UPLOAD_MB || 20_480) * 1024 * 1024,
