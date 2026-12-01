@@ -231,6 +231,20 @@ def build_base_video(plan, out_w, out_h, total, tmp_dir, tpl_grade):
     return base_vid
 
 
+# CapCut sizes text so the font's ascent+descent equals this share of the plan size (measured with scripts/calib_text.py).
+CAPCUT_LINE = 0.922
+_em_per_line = {}
+
+
+def capcut_font(path, size_px):
+    """PIL font at the em size CapCut renders for `size_px`, so every font matches regardless of its metrics."""
+    if path not in _em_per_line:
+        a, d = ImageFont.truetype(path, 1000).getmetrics()
+        _em_per_line[path] = 1000.0 / (a + d)
+    em = max(8.0, size_px * CAPCUT_LINE * _em_per_line[path])
+    return ImageFont.truetype(path, em), em
+
+
 def _measure_part(font_obj, text_part, tracking_px):
     if not text_part:
         return 0.0
@@ -308,31 +322,32 @@ def prepare_overlays(plan, out_w, out_h):
                 font_path = it.get("font") or default_font
                 if not font_path or not os.path.exists(font_path):
                     continue
-                base_size_px = max(8, int(round((it.get("size") or 80) * scale)))
                 runs = it.get("runs") or [{"text": it.get("text", ""), "color": it.get("color", "#FFFFFF")}]
                 tracking_ratio = float(it.get("tracking") or 0.0)
+                run_size = lambda r: (r.get("size") or it.get("size") or 80) * scale  # noqa: E731
 
                 def run_font(r):
                     rf = r.get("font") or font_path
-                    rs = max(8, int(round((r.get("size") or it.get("size") or 80) * scale)))
-                    return ImageFont.truetype(rf if os.path.exists(rf) else font_path, rs), rs
+                    return capcut_font(rf if os.path.exists(rf) else font_path, run_size(r))
 
                 full_text = "".join(r.get("text", "") for r in runs)
                 lines_txt = full_text.split("\n")
-                max_run_px = max((run_font(r)[1] for r in runs), default=base_size_px)
-                line_h = max_run_px * 1.22
+                size_px = max(run_size(r) for r in runs)
+                # CapCut (measured): line pitch = CAPCUT_LINE * size, stroke = width * size, bg padding 0.35 * size.
+                line_h = size_px * CAPCUT_LINE
+                italic = bool(it.get("italic") or any(r.get("italic") for r in runs))
 
                 stroke = it.get("stroke")
-                raw_sw = float(stroke.get("width") or 0.06) if stroke else 0.0
-                if stroke:
-                    sw = max(1, int(round(max_run_px * raw_sw * 0.55))) if raw_sw <= 1.0 else max(1, int(round(raw_sw * scale)))
-                else:
-                    sw = 0
+                raw_sw = float(stroke.get("width") or 0.07) if stroke else 0.0
+                sw = max(1, int(round(raw_sw * size_px if raw_sw <= 1.0 else raw_sw * scale))) if stroke else 0
                 scol = hex_rgba(stroke.get("color")) if stroke else None
                 shadow = _resolve_shadow(it.get("shadow"))
 
-                pad_x = max(14, int(round(max_run_px * 0.32))) + sw + (8 if shadow else 0)
-                pad_y = max(10, int(round(max_run_px * 0.16))) + sw + (8 if shadow else 0)
+                bg = it.get("bg")
+                bg_pad = size_px * 0.35 if bg else 0.0
+                slant = math.tan(math.radians(10)) * len(lines_txt) * line_h if italic else 0.0
+                pad_x = int(math.ceil(max(size_px * 0.32, bg_pad + slant / 2))) + sw + (8 if shadow else 0)
+                pad_y = int(math.ceil(max(size_px * 0.16, bg_pad))) + sw + (8 if shadow else 0)
 
                 line_widths = [0.0] * len(lines_txt)
                 li = 0
@@ -349,16 +364,14 @@ def prepare_overlays(plan, out_w, out_h):
                 ph = max(16, int(math.ceil(len(lines_txt) * line_h)) + pad_y * 2)
 
                 patch = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-                bg = it.get("bg")
                 if bg:
                     bg_obj = bg if isinstance(bg, dict) else {}
                     bg_alpha = max(0, min(255, int(round(float(bg_obj.get("alpha", 0.4)) * 255))))
                     bg_col = hex_rgba(bg_obj.get("color", "#000000"), bg_alpha)
-                    bg_pad = 6
-                    box_h = ph - bg_pad * 2
-                    radius_ratio = float(bg_obj.get("radius", 0.15))
-                    rad = max(2, int(round(min(pw - bg_pad * 2, box_h) * 0.5 * min(1.0, radius_ratio * 2.2))))
-                    ImageDraw.Draw(patch).rounded_rectangle((bg_pad, bg_pad, pw - bg_pad, ph - bg_pad), radius=rad, fill=bg_col)
+                    half_w = (max_w + slant) / 2 + size_px * 0.30  # CapCut pads the sides less than top/bottom
+                    box = (pw / 2 - half_w, pad_y - bg_pad, pw / 2 + half_w, pad_y + len(lines_txt) * line_h + bg_pad)
+                    rad = max(1, int(round(float(bg_obj.get("radius", 0.15)) * (box[3] - box[1]) * 0.4)))
+                    ImageDraw.Draw(patch).rounded_rectangle(tuple(int(round(v)) for v in box), radius=rad, fill=bg_col)
 
                 text_layer = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
                 d = ImageDraw.Draw(text_layer)
@@ -393,7 +406,7 @@ def prepare_overlays(plan, out_w, out_h):
                     sh_rgb = hex_rgba(sh_hex)[:3]
                     sh_img = Image.new("RGBA", (pw, ph), (*sh_rgb, 0))
                     sh_img.putalpha(alpha_mask)
-                    blur_r = max(1.2, max_run_px * 0.038)
+                    blur_r = max(1.2, size_px * 0.03)
                     sh_img = sh_img.filter(ImageFilter.GaussianBlur(radius=blur_r))
                     dx_sh = max(2, int(round(3 * scale)))
                     dy_sh = max(2, int(round(4 * scale)))

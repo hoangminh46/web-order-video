@@ -53,6 +53,12 @@ def hex_rgba(h, a=255):
     return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), a) if len(h) == 6 else (255, 255, 255, a)
 
 
+def capcut_font(fp, size):
+    """PIL font at the em CapCut renders: ascent+descent = 0.922 * size for every font (app/scripts/calib_text.py)."""
+    a, d = ImageFont.truetype(fp, 100).getmetrics()
+    return ImageFont.truetype(fp, max(8.0, size * 0.922 * 100 / (a + d)))
+
+
 def draw_text(bg, it, default_font):
     d = ImageDraw.Draw(bg)
     fp0 = it.get("font") or default_font
@@ -69,13 +75,13 @@ def draw_text(bg, it, default_font):
             if part:
                 lines[-1].append((part, rs, rf, rc))
     max_sz = max((rs for ln in lines for _, rs, _, _ in ln), default=sz0)
-    line_h = max_sz * 1.18
+    line_h = max_sz * 0.922
     tr_ratio = float(it.get("tracking") or 0.0)
     widths = []
     for ln in lines:
         w = 0.0
         for s, rs, rf, _ in ln:
-            f = ImageFont.truetype(rf, max(8, int(rs)))
+            f = capcut_font(rf, rs)
             w += f.getlength(s) + tr_ratio * rs * max(0, len(s) - 1)
         widths.append(w)
     if it.get("bg"):
@@ -91,8 +97,8 @@ def draw_text(bg, it, default_font):
         y = y0 + n * line_h
         stroke = it.get("stroke") if isinstance(it.get("stroke"), dict) else None
         for s, rs, rf, rc in ln:
-            f = ImageFont.truetype(rf, max(8, int(rs)))
-            sw = int(round(float(stroke.get("width", 0)) * rs * 0.5)) if stroke else 0
+            f = capcut_font(rf, rs)
+            sw = int(round(float(stroke.get("width", 0)) * rs)) if stroke else 0
             sc = hex_rgba(stroke.get("color", "#1A1A1A")) if stroke else None
             for ch in s:
                 if it.get("shadow") is not False:

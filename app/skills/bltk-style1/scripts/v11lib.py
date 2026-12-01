@@ -114,9 +114,11 @@ FONTS["BB"] = FONTS["M"]
 _LH = {}
 
 
-def lh(font):
-    """Line height / size of a font (ascent + descent): ~1.23 Montserrat, ~0.83 Justice League."""
-    fp = FONTS.get(font, font)
+CAPCUT_LINE = 0.922  # CapCut renders every font with ascent+descent = 0.922 * size (app/scripts/calib_text.py)
+
+
+def _metric_lh(fp):
+    """ascent + descent per em of the font file (~1.22 Montserrat, ~0.81 Justice League)."""
     if fp not in _LH:
         try:
             a, d = ImageFont.truetype(fp, 100).getmetrics()
@@ -124,6 +126,16 @@ def lh(font):
         except OSError:
             _LH[fp] = 1.2
     return _LH[fp]
+
+
+def _font_at(fp, size):
+    """PIL font at the em size CapCut actually renders for plan `size`."""
+    return ImageFont.truetype(fp, max(8.0, size * CAPCUT_LINE / _metric_lh(fp)))
+
+
+def lh(font):
+    """Rendered line height / size: the same for every font in CapCut."""
+    return CAPCUT_LINE
 
 
 def fit(text, font, size, max_w=940):
@@ -421,7 +433,7 @@ def _measure_runs(runs, default_font, default_size, tracking=TRACKING_DEFAULT, i
         for part, sz, fp in ln:
             max_sz = max(max_sz, sz)
             try:
-                f = ImageFont.truetype(fp, max(8, int(round(sz))))
+                f = _font_at(fp, sz)
                 w += f.getlength(part) + tracking * sz * max(0, len(part) - 1)
             except OSError:
                 w += len(part) * sz * 0.55

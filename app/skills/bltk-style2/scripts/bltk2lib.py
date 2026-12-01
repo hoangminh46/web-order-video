@@ -328,7 +328,7 @@ def _fp(f):
 def text_w(text, font="M", size=80, italic=True):
     """Pixel width of the widest line, Montserrat/JL italic slant included."""
     try:
-        f = ImageFont.truetype(_fp(font), max(8, int(round(size))))
+        f = ImageFont.truetype(_fp(font), max(8.0, size * CAPCUT_LINE / _metric_lh(font)))
         w = max(f.getlength(ln) for ln in str(text).split("\n"))
     except OSError:
         w = len(str(text)) * size * 0.6
@@ -338,8 +338,11 @@ def text_w(text, font="M", size=80, italic=True):
 _LH = {}
 
 
-def lh(font):
-    """Line height / font size of a font (ascent + descent), e.g. ~0.83 for Justice League, ~1.23 for Montserrat."""
+CAPCUT_LINE = 0.922  # CapCut renders every font with ascent+descent = 0.922 * size (app/scripts/calib_text.py)
+
+
+def _metric_lh(font):
+    """ascent + descent per em of the font file (~1.22 Montserrat, ~0.81 Justice League)."""
     if font not in _LH:
         try:
             a, d = ImageFont.truetype(_fp(font), 100).getmetrics()
@@ -347,6 +350,11 @@ def lh(font):
         except OSError:
             _LH[font] = 1.2
     return _LH[font]
+
+
+def lh(font):
+    """Rendered line height / size: the same for every font in CapCut."""
+    return CAPCUT_LINE
 
 
 def gap(font1, size1, font2, size2, pad=12):
