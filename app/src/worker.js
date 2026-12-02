@@ -117,7 +117,7 @@ function describeEvent(event) {
 }
 
 export function createWorker(db, config) {
-  let current = null;
+  const running = new Map();
   let stopped = false;
 
   const nextQueued = db.prepare(`SELECT * FROM orders WHERE status = 'queued' ORDER BY approved_at, id LIMIT 1`);
@@ -236,7 +236,7 @@ export function createWorker(db, config) {
     let files = filesOf.all(order.id);
 
     const state = { id: order.id, cancelled: false, timedOut: false, sessionId: order.session_id, tokens: null, costUsd: null, resultText: null, resultError: null, denials: [] };
-    current = state;
+    running.set(order.id, state);
 
     const timer = setTimeout(() => {
       state.timedOut = true;
@@ -287,7 +287,7 @@ export function createWorker(db, config) {
         if (status === 'done') settleCapcut(order.id);
       }
       log.end();
-      current = null;
+      running.delete(order.id);
       tick();
     };
 
@@ -467,9 +467,9 @@ export function createWorker(db, config) {
     const prepScript = !isRevision && config.preprocess !== false
       ? (skillPrep && fs.existsSync(skillPrep) ? skillPrep : (fs.existsSync(SHARED_PREPROCESS) ? SHARED_PREPROCESS : null))
       : null;
-    const aRoll = [...JSON.parse(order.source_paths), ...files.filter((f) => f.roll === 'a').map((f) => f.stored_path)];
-    const bRoll = [...JSON.parse(order.broll_paths), ...files.filter((f) => f.roll === 'b').map((f) => f.stored_path)];
-    const voice = [...JSON.parse(order.voice_paths), ...files.filter((f) => f.roll === 'v').map((f) => f.stored_path)];
+    const aRoll = files.filter((f) => f.roll === 'a').map((f) => f.stored_path);
+    const bRoll = files.filter((f) => f.roll === 'b').map((f) => f.stored_path);
+    const voice = files.filter((f) => f.roll === 'v').map((f) => f.stored_path);
 
     if (prepScript && hasRealMedia([...aRoll, ...voice])) {
       const workDir = path.join(dir, 'work');
@@ -539,18 +539,22 @@ export function createWorker(db, config) {
   }
 
   function tick() {
-    if (stopped || current) return;
-    const order = nextQueued.get();
-    if (order) run(order);
+    // run() marks the order running synchronously, so nextQueued never returns it twice.
+    while (!stopped && running.size < (config.maxConcurrent ?? 1)) {
+      const order = nextQueued.get();
+      if (!order) return;
+      run(order);
+    }
   }
 
   return {
     tick,
 
     cancelRunning(id) {
-      if (current?.id !== id) return false;
-      current.cancelled = true;
-      killTree(current.child);
+      const state = running.get(id);
+      if (!state) return false;
+      state.cancelled = true;
+      killTree(state.child);
       return true;
     },
 
@@ -565,9 +569,9 @@ export function createWorker(db, config) {
     stop() {
       stopped = true;
       clearInterval(capcutTimer);
-      if (current) {
-        current.cancelled = true;
-        killTree(current.child);
+      for (const state of running.values()) {
+        state.cancelled = true;
+        killTree(state.child);
       }
     },
   };

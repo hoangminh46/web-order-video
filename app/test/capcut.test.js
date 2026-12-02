@@ -130,7 +130,7 @@ test('native styles start from all raw clips in order and keep their work inside
     fs.writeFileSync(path.join(tempSkills, 'native-sample', 'skill.json'), JSON.stringify({ id: 'native-sample', enabled: true, capcutMode: 'native' }));
     fs.writeFileSync(path.join(tempSkills, 'native-sample', 'SKILL.md'), '# native-sample\n');
 
-    const order = { id: 9, title: 'Shop', style: 'native-sample', brief: '', source_paths: '[]', broll_paths: '[]' };
+    const order = { id: 9, title: 'Shop', style: 'native-sample', brief: '' };
     const prompt = buildPrompt(order, [], path.join('C:/data/orders/9', 'output'), { skillsDir: tempSkills });
     assert.ok(prompt.includes('`native-sample`'));
     assert.ok(prompt.includes('SKILL.md'));
@@ -167,7 +167,7 @@ test('only the owner’s web-image-enabled orders may search the web for images'
     fs.writeFileSync(path.join(tempSkills, 'web-off', 'skill.json'), JSON.stringify({ id: 'web-off', enabled: true, allowWebImages: false, capcutMode: 'native' }));
 
     const run = (style, client_id) => {
-      const order = { id: 9, title: 'X', style, client_id, brief: '', source_paths: '[]', broll_paths: '[]' };
+      const order = { id: 9, title: 'X', style, client_id, brief: '' };
       const args = buildArgs(order, [], { skillsDir: tempSkills }, 'C:/data/orders/9');
       return {
         args,
@@ -256,6 +256,13 @@ const call = async (url, { method = 'GET', body } = {}) => {
   return { status: res.status, data: await res.json() };
 };
 
+async function uploadSource(orderId) {
+  const form = new FormData();
+  form.append('files', new Blob(['x']), 'nguon.mp4');
+  const res = await fetch(`${base}/api/orders/${orderId}/files`, { method: 'POST', headers: { 'x-app-request': '1', cookie }, body: form });
+  assert.equal(res.status, 201);
+}
+
 async function waitUntil(id, check) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
@@ -267,9 +274,8 @@ async function waitUntil(id, check) {
 }
 
 async function startOrder(title, brief) {
-  const source = path.join(dir, 'nguon.mp4');
-  fs.writeFileSync(source, 'x');
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title, brief, source_paths: [source] } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title, brief } });
+  await uploadSource(order.id);
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   return order;
 }
@@ -310,9 +316,8 @@ test('a run that skips the project is asked once more, then reported as missing'
 });
 
 test('an untouched pre-seeded draft does not count as a built CapCut project', async () => {
-  const source = path.join(dir, 'nguon.mp4');
-  fs.writeFileSync(source, 'x');
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Seed thôi', brief: 'MODE_OK', source_paths: [source] } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Seed thôi', brief: 'MODE_OK' } });
+  await uploadSource(order.id);
   const stage = stageOf(order.id);
   const { buildDraft, stageDraft } = await import('../src/capcut.js');
   stageDraft(stage, buildDraft({ canvas: [1080, 1920], font: 'C:/Windows/Fonts/arial.ttf', tracks: [{ type: 'video', name: 'A-roll', items: [] }] }));

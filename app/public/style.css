@@ -723,7 +723,6 @@ dialog::backdrop { background: rgba(19, 35, 74, .45); backdrop-filter: blur(2px)
 .path-fold { margin-top: 8px; font-size: 13px; color: var(--muted); }
 .path-fold summary { width: fit-content; cursor: pointer; padding: 3px 0; transition: color .15s; }
 .path-fold summary:hover { color: var(--teal-dark); }
-.path-fold textarea { margin-top: 8px; font-size: 13.5px; }
 
 .style-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .runner-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
@@ -1107,6 +1106,7 @@ input.sheet-check {
 .sheet-meta { display: block; margin-top: 3px; color: var(--muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .sheet-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .sheet-side-actions { display: inline-flex; align-items: center; gap: 6px; }
+.sheet-duration { font-variant-numeric: tabular-nums; }
 button.sheet-del {
   display: inline-flex;
   align-items: center;

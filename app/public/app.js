@@ -662,8 +662,8 @@ const statusPill = (status, label = ORDER_STATUS[status]) => h('span', { class: 
 async function deleteOrdersFromList(targets) {
   if (!targets.length) return;
   const msg = targets.length === 1
-    ? `Xoá order "${targets[0].title}"? File upload và sản phẩm trong app sẽ bị xoá; file gốc theo đường dẫn trên máy vẫn giữ nguyên.`
-    : `Xoá ${targets.length} order đã chọn? File upload và sản phẩm trong app sẽ bị xoá; file gốc theo đường dẫn trên máy vẫn giữ nguyên.`;
+    ? `Xoá order "${targets[0].title}"? File upload và sản phẩm trong app sẽ bị xoá.`
+    : `Xoá ${targets.length} order đã chọn? File upload và sản phẩm trong app sẽ bị xoá.`;
   if (!await ask(msg, targets.length === 1 ? 'Xoá order' : `Xoá ${targets.length} order`, true)) return;
   for (const order of targets) {
     await api(`/orders/${order.id}`, { method: 'DELETE' });
@@ -705,7 +705,8 @@ function sheetRow(order) {
     h('span', { class: 'sheet-main' },
       h('span', { class: 'sheet-title' }, order.title),
       h('span', { class: 'sheet-meta' }, state.styles[order.style] ?? order.style,
-        !CLIENT && order.runner ? ` · ${runnerName(order.runner)}` : null,
+        !CLIENT && order.runner ? ` · ${RUNNER_NAMES[order.runner] ?? 'Agent'}` : null,
+        !CLIENT && order.started_at && order.finished_at ? h('span', { class: 'sheet-duration' }, ` · ${formatElapsed(sqliteTime(order.finished_at) - sqliteTime(order.started_at))}`) : null,
         order.client_name ? ` · Client: ${order.client_name}` : null,
         running ? h('span', { class: 'elapsed', 'data-since': order.started_at }, ` · ${formatElapsed(Date.now() - sqliteTime(order.started_at))}`) : null),
       progressBar(order)),
@@ -771,7 +772,7 @@ function renderSheet(orders, totalCount = orders.length, onResetFilter) {
   return h('div', { class: 'sheet-list' }, orders.map(sheetRow));
 }
 
-function rollInput(label, hint, paths) {
+function rollInput(label, hint) {
   const picked = [];
   const list = h('div', { class: 'roll-file-list' });
   const summary = h('div', { class: 'roll-file-summary' });
@@ -839,32 +840,18 @@ function rollInput(label, hint, paths) {
       addFiles([...e.dataTransfer.files]);
     },
   }, fileInput, icon('upload'), 'Kéo file hoặc bấm để chọn');
-  const pathBox = h('textarea', {
-    rows: 2,
-    value: paths.join('\n'),
-    'aria-label': `Đường dẫn ${label}`,
-    placeholder: 'D:\\Video\\clip.mp4, mỗi dòng một đường dẫn',
-    onchange: () => {
-      const first = pathBox.value.split('\n').map((p) => p.trim()).find(Boolean);
-      if (first) section.dispatchEvent(new CustomEvent('source', { detail: first.replace(/^"|"$/g, '') }));
-    },
-  });
   const section = h('section', { class: 'roll' },
     h('h3', {},
       h('span', { class: `roll-chip roll-chip-${label[0].toLowerCase()}` }, label[0]),
       label,
       h('span', { class: 'muted' }, hint)),
     drop,
-    wrap,
-    CLIENT ? null : h('details', { class: 'path-fold', open: paths.length > 0 },
-      h('summary', {}, 'Hoặc dán đường dẫn trên máy'),
-      pathBox));
+    wrap);
 
   return {
     section,
     picked,
     renderPicked,
-    paths: () => pathBox.value.split('\n').map((p) => p.trim()).filter(Boolean),
   };
 }
 
@@ -909,9 +896,9 @@ function orderForm(order, onDone) {
     placeholder: 'Ví dụ: BANLETAIKHO, bồn cầu VF-1862, Eco-X, 3.990.000đ, 123 Nguyễn Trãi',
   }, order?.glossary ?? '');
   const review = CLIENT ? null : h('input', { type: 'checkbox', name: 'storyboard_review', checked: Boolean(order?.storyboard_review) });
-  const aRoll = rollInput('A-roll', 'cảnh người nói', order?.source_paths ?? []);
-  const bRoll = rollInput('B-roll', 'cảnh chèn', order?.broll_paths ?? []);
-  const voice = rollInput('Giọng đọc', 'file ghi âm, tuỳ chọn', order?.voice_paths ?? []);
+  const aRoll = rollInput('A-roll', 'cảnh người nói');
+  const bRoll = rollInput('B-roll', 'cảnh chèn');
+  const voice = rollInput('Giọng đọc', 'file ghi âm, tuỳ chọn');
   aRoll.section.addEventListener('source', (e) => {
     if (!title.value.trim()) title.value = e.detail.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
   });
@@ -951,7 +938,7 @@ function orderForm(order, onDone) {
     onsubmit: async (e) => {
       e.preventDefault();
       error.hidden = true;
-      const has = (input, roll) => input.paths().length > 0 || input.picked.length > 0 || !!order?.files.some((file) => file.roll === roll);
+      const has = (input, roll) => input.picked.length > 0 || !!order?.files.some((file) => file.roll === roll);
       // Same rule as the server: a speaker on camera, or cover shots with a recorded voice.
       if (!has(aRoll, 'a') && !(has(bRoll, 'b') && has(voice, 'v'))) {
         showError(error, new Error('Cần A-roll, hoặc B-roll kèm file giọng đọc.'));
@@ -963,9 +950,6 @@ function orderForm(order, onDone) {
         style: styles.querySelector('input:checked').value,
         ...(runners ? { runner: runners.querySelector('input:checked').value } : {}),
         brief: prompt.value,
-        source_paths: aRoll.paths(),
-        broll_paths: bRoll.paths(),
-        voice_paths: voice.paths(),
         ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
       };
       try {
@@ -1226,28 +1210,6 @@ const CAPCUT_NOTES = {
   missing: (name, ai = 'Agent') => ['Chưa có project CapCut', `${ai} chưa xuất được project. Hãy gửi feedback để yêu cầu xuất lại.`],
 };
 
-async function learnCapcutEdit(order) {
-  page.error.hidden = true;
-  try {
-    const res = await api(`/orders/${order.id}/learn-capcut`, { method: 'POST', body: { skillId: order.style } });
-    const d = res.diff ?? {};
-    const parts = [
-      d.addedFonts?.length ? `font mới: ${d.addedFonts.join(', ')}` : null,
-      d.addedAnimations?.length ? `animation mới: ${d.addedAnimations.join(', ')}` : null,
-      d.addedTransitions?.length ? `transition mới: ${d.addedTransitions.join(', ')}` : null,
-      d.durationBeforeS !== d.durationAfterS ? `thời lượng ${d.durationBeforeS}s → ${d.durationAfterS}s` : null,
-    ].filter(Boolean);
-    await ask(
-      parts.length
-        ? `Đã cập nhật skill "${order.style}" từ bản sửa CapCut (${parts.join('; ')}).`
-        : `Đã đối chiếu bản CapCut cho skill "${order.style}" (không phát hiện thay đổi mới về font/animation/transition).`,
-      'Đóng',
-    );
-  } catch (err) {
-    showError(page.error, err);
-  }
-}
-
 function renderCapcut(order) {
   const note = CAPCUT_NOTES[order.capcut_status];
   if (!note) return null;
@@ -1284,27 +1246,6 @@ function renderDemo(order) {
         onclick: () => page.timeline.select(file),
       }, 'Xem') : null,
       h('a', { class: 'button small', href: urlOf(file) }, 'Tải về')))) : null,
-  ];
-}
-
-function renderSources(order) {
-  const group = (label, paths, files) => (paths.length || files.length ? [
-    h('h3', {}, label),
-    paths.map((p) => h('div', { class: 'file-row' }, h('span', { class: 'file-name' }, p))),
-    files.map((file) => h('div', { class: 'file-row' },
-      h('span', { class: 'file-name' }, file.original_name),
-      h('span', { class: 'muted small nowrap' }, formatSize(file.size)),
-      order.status === 'pending' ? act('Bỏ', async () => {
-        await api(`/orders/${order.id}/files/${file.id}`, { method: 'DELETE' });
-        await reloadOrder();
-      }, 'ghost small') : null)),
-  ] : null);
-  const empty = !order.source_paths.length && !order.broll_paths.length && !order.voice_paths.length && !order.files.length;
-  return [
-    group('A-roll', order.source_paths, order.files.filter((file) => file.roll === 'a')),
-    group('B-roll', order.broll_paths, order.files.filter((file) => file.roll === 'b')),
-    group('Giọng đọc', order.voice_paths, order.files.filter((file) => file.roll === 'v')),
-    empty ? h('p', { class: 'muted' }, 'Chưa có video nguồn. Bấm Sửa để thêm.') : null,
   ];
 }
 
@@ -1430,9 +1371,7 @@ function renderDenials(order) {
 function renderOrderActions(order) {
   if (CLIENT) return [];
   const id = order.id;
-  const canLearn = order.style && order.style !== 'auto' && ['installed', 'conflict'].includes(order.capcut_status);
   return [
-    canLearn ? h('button', { type: 'button', class: 'small', onclick: () => learnCapcutEdit(order) }, 'Học từ bản sửa CapCut') : null,
     FINISHED.includes(order.status) || order.status === 'storyboard' ? act('Làm lại từ đầu', async () => {
       const warning = order.messages.length ? ' Cuộc trò chuyện sửa sẽ bị xoá.' : '';
       if (!await ask(`Quay về bước chờ duyệt để chạy lại theo yêu cầu ban đầu?${warning}`, 'Làm lại')) return;
@@ -1440,7 +1379,7 @@ function renderOrderActions(order) {
       await reloadOrder();
     }, 'small') : null,
     order.status !== 'running' ? act('Xoá order', async () => {
-      if (!await ask(`Xoá order "${order.title}"? File upload và sản phẩm trong app sẽ bị xoá; file gốc theo đường dẫn trên máy vẫn giữ nguyên.`, 'Xoá order', true)) return;
+      if (!await ask(`Xoá order "${order.title}"? File upload và sản phẩm trong app sẽ bị xoá.`, 'Xoá order', true)) return;
       await api(`/orders/${id}`, { method: 'DELETE' });
       location.hash = '#/orders';
     }, 'danger-outline small') : null,

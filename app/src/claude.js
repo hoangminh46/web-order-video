@@ -171,25 +171,38 @@ function understandRule(order, outputDir, options = {}) {
   const stop = options.stopAtStoryboard ?? Boolean(order.storyboard_review);
   return `
 - HIỂU NỘI DUNG TRƯỚC KHI DỰNG (bắt buộc, làm trong \`${workDir}\` trước khi viết \`plan.py\`):
-  1. Lập chỉ mục B-roll (nếu có B-roll): xem LẦN LƯỢT TỪNG ảnh \`broll/grids/clip_NNN.jpg\` (mỗi ảnh 8 khung có ghi giây; chưa có thì tự trích khung hình) rồi ghi \`broll_index.json\`: \`[{"clip": 3, "summary": "clip này quay gì", "segments": [{"s": 0, "e": 2.5, "desc": "cận cảnh vòi sen mạ vàng, tay mở nước", "ok": true}, {"s": 2.5, "e": 4.0, "desc": "rung, lia nhanh", "ok": false}]}]\`. \`clip\` là số \`#\` trong \`broll/catalog.json\`. Mô tả cụ thể sản phẩm, hành động, cỡ cảnh; \`ok: false\` cho đoạn rung, mờ, lộ thứ không nên lên hình.
-  2. Viết kịch bản dựng \`storyboard.json\`: \`{"message": "điều người xem phải nhớ", "audience": "ai xem, họ cần gì", "beats": [{"role": "hook", "s": 0.3, "e": 2.9, "line": "lời nói đúng như transcript", "intent": "vì sao nhịp này có mặt, người xem phải cảm thấy gì", "on_screen": ["chữ sẽ hiện"], "shots": [{"clip": 3, "s": 0.5, "e": 2.0, "why": "lời đang nói về vòi sen, cảnh cho thấy đúng vòi sen"}]}]}\`. \`role\` thuộc hook, problem, solution, proof, detail, recap, offer, cta, other; nhịp cuối là cta, \`recap\` (câu tóm lại/kết luận) đứng sau các nhịp solution/proof/detail mà nó nhắc tới. Nhịp xếp theo đúng thứ tự sẽ phát; \`s\`/\`e\` của nhịp tính theo giây trên trục của \`transcript.json\` (giọng đọc nằm sau A-roll trên trục này nên giờ có thể lùi lại), chỉ gồm take tốt, không dùng lại cùng một đoạn tiếng. Không chắc thứ tự thì giữ thứ tự quay của A-roll; đảo thì ghi lý do vào \`intent\`. \`shots\` lấy từ đoạn \`ok: true\` của \`broll_index.json\`; để trống nếu muốn thấy người nói. Đoạn giọng đọc luôn phải có \`shots\`.${glossary}
+  1. Lập chỉ mục B-roll (nếu có B-roll): xem LẦN LƯỢT TỪNG ảnh \`broll/grids/clip_NNN.jpg\` (mỗi ảnh 8 khung có ghi giây; chưa có thì tự trích khung hình) rồi ghi \`broll_index.json\`: \`[{"clip": 3, "summary": "clip này quay gì", "segments": [{"s": 0, "e": 2.5, "desc": "cận cảnh vòi sen mạ vàng, tay mở nước", "ok": true}, {"s": 2.5, "e": 4.0, "desc": "rung, lia nhanh", "ok": false}]}]\`. \`clip\` là số \`#\` trong \`broll/catalog.json\`. Mô tả cụ thể sản phẩm, hành động, cỡ cảnh; \`ok: false\` cho đoạn rung, mờ, có vết bẩn/bụi/xước rõ trên bề mặt sản phẩm, hoặc lộ thứ không nên lên hình. Tránh dùng lặp lại cùng một góc B-roll nếu còn cảnh sạch khác phù hợp.
+  2. Viết kịch bản dựng \`storyboard.json\`: \`{"message": "điều người xem phải nhớ", "audience": "ai xem, họ cần gì", "beats": [{"role": "hook", "s": 0.3, "e": 2.9, "line": "lời nói đúng như transcript", "intent": "vì sao nhịp này có mặt, người xem phải cảm thấy gì", "on_screen": ["chữ sẽ hiện"], "shots": [{"clip": 3, "s": 0.5, "e": 2.0, "why": "lời đang nói về vòi sen, cảnh cho thấy đúng vòi sen"}]}]}\`. \`role\` thuộc hook, problem, solution, proof, detail, recap, offer, cta, other; nhịp cuối là cta, \`recap\` (câu tóm lại/kết luận) đứng sau các nhịp solution/proof/detail mà nó nhắc tới. Nhịp xếp theo đúng thứ tự sẽ phát; \`s\`/\`e\` của nhịp tính theo giây trên trục của \`transcript.json\` (giọng đọc nằm sau A-roll trên trục này nên giờ có thể lùi lại), chỉ gồm take tốt, không dùng lại cùng một đoạn tiếng. Không chắc thứ tự thì giữ thứ tự quay của A-roll; đảo thì ghi lý do vào \`intent\`. \`shots\` lấy từ đoạn \`ok: true\` của \`broll_index.json\`; để trống nếu muốn thấy người nói. Đoạn giọng đọc luôn phải có \`shots\`. Chữ \`on_screen\` của từng nhịp phải kết thúc đúng lúc dứt câu đó, không kéo lố sang ý sau.${glossary}
   3. Chạy \`${python} "${STORYBOARD_TOOL}"\` trong \`${workDir}\` và sửa đến khi in \`STORYBOARD OK\`. Cân nhắc cả các \`[WARN]\`.
   4. Khi dựng, bám đúng \`storyboard.json\`: thứ tự nhịp, đoạn cắt, B-roll và chữ. Chỗ nào phải lệch thì nêu lý do trong báo cáo.${stop ? `\n${STORYBOARD_STOP}` : ''}`;
 }
 
 const MAX_MULTIMODAL_BYTES = 50 * 1024 * 1024;
 
-function multimodalAuditRule(order, outputDir, options = {}, { includeInputAudio = true } = {}) {
+// Self-audit rounds after the first render; more would risk the order timeout for small gains.
+const MAX_AUDIT_ROUNDS = 2;
+
+function multimodalAuditRule(order, outputDir, options = {}, { includeInputAudio = true, includeDemoAudit = true } = {}) {
   const runner = normalizeRunner(options.runner || order.runner, 'claude');
   if (runner !== 'gemini') return '';
   const workDir = path.join(path.dirname(outputDir), 'work');
   const audioWav = path.join(workDir, 'audio.wav');
   const lines = [];
-  if (includeInputAudio && fs.existsSync(audioWav) && fs.statSync(audioWav).size <= MAX_MULTIMODAL_BYTES) {
+  const listensAudio = includeInputAudio && fs.existsSync(audioWav) && fs.statSync(audioWav).size <= MAX_MULTIMODAL_BYTES;
+  if (listensAudio) {
     lines.push(`- DUYỆT ÂM THANH GỐC (Multimodal): Ngoài đọc \`prep_summary.md\` và \`sheet_*.jpg\`, hãy đọc/nghe trực tiếp \`${audioWav}\` để nghe kiểm tra nói vấp, ngập ngừng, lặp câu hay giọng yếu (KHÔNG mở video 4K gốc trong \`input/\` để tránh tốn token), sau đó đối chiếu đúng mốc \`onset_s\` / \`onset_e\` trong \`prep_summary.md\` & \`clips.json\` để chọn take trôi chảy nhất và cắt chuẩn xác.`);
   }
-  const demoMp4 = path.join(outputDir, 'demo.mp4');
-  lines.push(`- TỰ KIỂM DUYỆT THÀNH PHẨM (Multimodal): Sau khi render xong video demo (thường là \`${demoMp4}\`), BẮT BUỘC đọc hết các ảnh \`demo_qa_*.jpg\` mà render_plan_demo.py in đường dẫn ra (khung chụp từ chính video demo lúc mỗi chữ vào = TEXT và mỗi nhịp cắt = CUT, có ghi giây) để kiểm tra chữ có đè mặt/thân người nói, tràn mép, lệch Safe-Zone, khó đọc, hay khung bị đen/nhòe không; đọc dòng \`Âm thanh:\` và các \`[WARN]\` khi render. Nếu công cụ của bạn đọc được video thì xem và nghe thêm file video demo (nếu dưới 50 MB) để kiểm tra 3 giây đầu có lặp/vấp không, nhạc nền/SFX có át thoại không. Nếu phát hiện lỗi, tự sửa \`plan.json\` (hoặc kịch bản dựng), build lại CapCut và render lại video demo trước khi kết thúc.`);
+  if (includeDemoAudit) {
+    const demoMp4 = path.join(outputDir, 'demo.mp4');
+    // The 360x640 frames of a CRF 28 demo cannot show surface dirt or source blur; the B-roll index checks those on the grids.
+    lines.push(`- TỰ KIỂM DUYỆT THÀNH PHẨM (Multimodal): Sau khi render xong video demo (thường là \`${demoMp4}\`), BẮT BUỘC đọc hết các ảnh \`demo_qa_*.jpg\` mà render_plan_demo.py in đường dẫn ra (khung chụp từ chính video demo lúc mỗi chữ vào = TEXT và mỗi nhịp cắt = CUT, có ghi giây) để kiểm tra chữ có đè mặt/thân/tóc người nói, cụm nhiều pill/chữ có cân đối khi hiện đủ, chữ trắng có chìm trên nền sản phẩm sáng không, khung có bị đen hay lệch Safe-Zone không; đọc dòng \`Âm thanh:\` và các \`[WARN]\` khi render. Ảnh QA nhỏ và demo nén mạnh nên KHÔNG dùng chúng để chấm độ nét hay độ sạch bề mặt sản phẩm (việc đó đã làm ở bước lập chỉ mục B-roll). Nếu công cụ của bạn đọc được video thì xem và nghe thêm file video demo (nếu dưới 50 MB) để kiểm tra 3 giây đầu có lặp/vấp không, chữ có tắt đúng lúc dứt câu (không trễ sang ý sau) không, nhạc nền/SFX có át thoại không. Nếu phát hiện lỗi, tự sửa \`plan.json\` (hoặc kịch bản dựng), build lại CapCut và render lại video demo; tối đa ${MAX_AUDIT_ROUNDS} vòng sửa như vậy. Hết ${MAX_AUDIT_ROUNDS} vòng mà còn lỗi thì dừng, giữ bản tốt nhất và liệt kê lỗi còn lại trong báo cáo.`);
+  }
+  if (!lines.length) return '';
+  const checks = [
+    includeDemoAudit && 'đã xem bao nhiêu ảnh `demo_qa_*.jpg`, đã xem được video demo hay không, đã sửa mấy vòng',
+    listensAudio && 'đã nghe được `audio.wav` hay không',
+  ].filter(Boolean).join('; ');
+  lines.push(`- Trong báo cáo cuối, thêm một dòng bắt đầu bằng \`Kiểm duyệt:\` ghi trung thực ${checks}. Không đọc/nghe được file nào thì ghi rõ là không được, không đoán.`);
   return `\n${lines.join('\n')}`;
 }
 
@@ -197,13 +210,10 @@ export function buildPrompt(order, files, outputDir, options = {}) {
   const { skill, skillsDir } = resolveSkillForOrder(order, options);
   const enabledSkills = loadSkills(skillsDir).filter((s) => s.enabled);
 
-  const sourcesOf = (paths, roll) => [
-    ...JSON.parse(paths).map((p) => `- ${p}`),
-    ...files.filter((f) => f.roll === roll).map((f) => `- ${f.stored_path} (tên gốc: ${f.original_name})`),
-  ];
-  const aRoll = sourcesOf(order.source_paths, 'a');
-  const bRoll = sourcesOf(order.broll_paths, 'b');
-  const voice = sourcesOf(order.voice_paths ?? '[]', 'v');
+  const sourcesOf = (roll) => files.filter((f) => f.roll === roll).map((f) => `- ${f.stored_path} (tên gốc: ${f.original_name})`);
+  const aRoll = sourcesOf('a');
+  const bRoll = sourcesOf('b');
+  const voice = sourcesOf('v');
   const voiceNote = !voice.length ? '' : aRoll.length
     ? '\nDạng video: A-roll + B-roll + giọng đọc riêng. Giọng đọc thường phủ phần B-roll (prompt ghi rõ đoạn nào thì làm theo); trong lúc giọng đọc chạy, tiếng A-roll phải tắt.'
     : '\nDạng video: chỉ B-roll + giọng đọc, không có người dẫn. Giọng đọc là trục thời gian chính; B-roll phải phủ kín toàn bộ video.';
@@ -264,7 +274,7 @@ Quy tắc:
 - Ghi video demo vào thư mục: ${outputDir}
 ${capcutRule(order, outputDir, skill, enabledSkills)}
 ${RENDER_RULE}
-${PROGRESS_RULE}${tokenRule}${understandRule(order, outputDir, options)}${multimodalAuditRule(order, outputDir, options)}${clientRule(order)}
+${PROGRESS_RULE}${tokenRule}${understandRule(order, outputDir, options)}${multimodalAuditRule(order, outputDir, options, { includeDemoAudit: !(options.stopAtStoryboard ?? Boolean(order.storyboard_review)) })}${clientRule(order)}
 - Kết thúc bằng báo cáo ngắn bằng tiếng Việt: đã làm gì, sản phẩm ở đâu, giả định nào đã dùng, phần nào chưa xong.`;
 }
 
@@ -279,7 +289,7 @@ Quy tắc cho lần sửa này:
 - Sửa trực tiếp trên sản phẩm đã làm ở lượt trước. Không tạo project mới, không tạo bản sao.
 - Project CapCut phải khớp với bản sửa: cập nhật plan.json rồi build lại, hoặc nếu dùng skill tự ghi project thì sửa bằng cách của skill trên project \`${STAGE_NAME}\`.
 ${capcutRule(order, outputDir, skill, enabledSkills)}
-- Nếu render lại, ghi đè đúng file sản phẩm cũ trong ${outputDir}, không tạo thêm file tên khác như -v2.
+- Nếu render lại, ghi đè đúng file sản phẩm cũ trong ${outputDir}, không tạo thêm file tên khác như -v2. Nếu skill có \`preview.py\`, chạy lại cả \`preview.py\` lẫn \`render_plan_demo.py\` rồi đọc hết ảnh kiểm duyệt mới (\`preview_*.jpg\` và \`demo_qa_*.jpg\`) trước khi kết thúc.
 - Không dừng lại chờ trả lời trong lúc chạy. Nếu còn phân vân, hãy tự chọn phương án hợp lý rồi nêu câu hỏi ở cuối báo cáo; chủ máy sẽ trả lời ở tin nhắn sau.
 - Vẫn không sửa hay xoá file video nguồn và B-roll.
 ${RENDER_RULE}
@@ -334,12 +344,7 @@ export function buildArgs(order, files, config, orderDir, resume = false, runner
   const extraDirs = [];
   if (skillsDir && fs.existsSync(skillsDir)) extraDirs.push(skillsDir);
 
-  const sourceDirs = new Set();
-  for (const source of [order.source_paths, order.broll_paths, order.voice_paths ?? '[]'].flatMap((v) => JSON.parse(v))) {
-    const isDir = fs.existsSync(source) && fs.statSync(source).isDirectory();
-    sourceDirs.add(isDir ? source : path.dirname(source));
-  }
-  const addDirs = [...extraDirs, ...sourceDirs];
+  const addDirs = extraDirs;
 
   if (runner === 'gemini') {
     return [

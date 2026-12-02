@@ -41,10 +41,7 @@ Khi tác vụ đang chạy, `pnpm start` chỉ báo server đã chạy sẵn r�
 
 ## Nguồn video
 
-Mỗi order có nguồn A-roll (bắt buộc) và B-roll (có thể bỏ trống). Mỗi loại nhận hai cách, có thể dùng cùng lúc:
-
-- **Đường dẫn trên máy:** file hoặc thư mục trên ổ của máy đang chạy server, gồm cả ổ cắm ngoài và ổ mạng. Không sao chép nên không tốn thêm dung lượng.
-- **Upload:** tải file lên qua web, tối đa 20 GB mỗi file và 50 file mỗi lần. File được lưu trong `data` cho đến khi xoá order.
+Mỗi order có nguồn A-roll (bắt buộc) và B-roll (có thể bỏ trống). Nguồn được tải lên qua web, tối đa 20 GB mỗi file và 50 file mỗi lần. File được lưu trong `data` cho đến khi xoá order.
 
 ## Prompt khi gửi nguồn
 
@@ -115,7 +112,7 @@ Claude chạy ngay khi client gửi, và chữ của client được chuyển th
 - `data/orders/<id>/output`: sản phẩm Claude tạo ra.
 - `data/orders/<id>/run.log`: nhật ký chạy, không hiện trên web, chỉ mở khi cần tìm lỗi.
 
-Xoá order chỉ xoá dữ liệu trong `data/orders/<id>`, không xoá file gốc theo đường dẫn trên máy.
+Xoá order chỉ xoá dữ liệu trong `data/orders/<id>`.
 
 ## Quyền của Claude
 

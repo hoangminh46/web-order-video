@@ -8,7 +8,7 @@ import multer from 'multer';
 import { createAuth } from './auth.js';
 import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
-import { createSkillLearner, learnFromOrderDiff, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
+import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
 import { adminStylesMap, clientStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
 import { createWorker, orderDir } from './worker.js';
 
@@ -47,20 +47,6 @@ function dueDate(value) {
   if (!value) return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError(400, 'Hạn không hợp lệ.');
   return value;
-}
-
-function parseSourcePaths(value) {
-  if (!Array.isArray(value)) throw new HttpError(400, 'Danh sách đường dẫn không hợp lệ.');
-  const paths = [...new Set(value.map((p) => String(p).trim().replace(/^"(.*)"$/, '$1')).filter(Boolean))];
-  checkSourcePaths(paths);
-  return paths;
-}
-
-function checkSourcePaths(paths) {
-  for (const p of paths) {
-    if (!path.isAbsolute(p)) throw new HttpError(400, `Cần đường dẫn đầy đủ: ${p}`);
-    if (!fs.existsSync(p)) throw new HttpError(400, `Không tìm thấy trên máy: ${p}`);
-  }
 }
 
 // Either a speaker on camera (A-roll), or cover shots with a recorded voice to carry them (B-roll + voice).
@@ -419,9 +405,6 @@ export function createApp(config) {
     ...order,
     runner: normalizeRunner(order.runner, defaultRunner),
     client_name: clientName(order.client_id),
-    source_paths: JSON.parse(order.source_paths),
-    broll_paths: JSON.parse(order.broll_paths),
-    voice_paths: JSON.parse(order.voice_paths),
     denials: JSON.parse(order.denials),
     files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
   });
@@ -479,20 +462,14 @@ export function createApp(config) {
   });
 
   api.post('/orders', (req, res) => {
-    const paths = parseSourcePaths(req.body?.source_paths ?? []);
-    const bRoll = parseSourcePaths(req.body?.broll_paths ?? []);
-    const voice = parseSourcePaths(req.body?.voice_paths ?? []);
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, source_paths, broll_paths, voice_paths, glossary, storyboard_review) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
       oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
       parseRunner(req.body?.runner, defaultRunner),
       text(req.body?.brief, 'yêu cầu'),
-      JSON.stringify(paths),
-      JSON.stringify(bRoll),
-      JSON.stringify(voice),
       text(req.body?.glossary, 'glossary', { max: GLOSSARY_MAX }),
       req.body?.storyboard_review ? 1 : 0,
     );
@@ -539,14 +516,11 @@ export function createApp(config) {
     const body = req.body ?? {};
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
-    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, source_paths = ?, broll_paths = ?, voice_paths = ?, glossary = ?, storyboard_review = ? WHERE id = ?').run(
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
       nextStyle,
       parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
       text(body.brief ?? order.brief, 'yêu cầu'),
-      JSON.stringify(body.source_paths ? parseSourcePaths(body.source_paths) : JSON.parse(order.source_paths)),
-      JSON.stringify(body.broll_paths ? parseSourcePaths(body.broll_paths) : JSON.parse(order.broll_paths)),
-      JSON.stringify(body.voice_paths ? parseSourcePaths(body.voice_paths) : JSON.parse(order.voice_paths)),
       text(body.glossary ?? order.glossary, 'glossary', { max: GLOSSARY_MAX }),
       body.storyboard_review === undefined ? order.storyboard_review : (body.storyboard_review ? 1 : 0),
       order.id,
@@ -560,14 +534,6 @@ export function createApp(config) {
     for (const file of req.files ?? []) {
       insert.run(req.params.id, file.originalname, file.path, file.size, roll);
     }
-  };
-
-  const removeUpload = (order, fileId) => {
-    if (order.status !== 'pending') throw new HttpError(409, 'Chỉ xoá file khi order đang chờ duyệt.');
-    const file = db.prepare('SELECT * FROM order_files WHERE id = ? AND order_id = ?').get(fileId, order.id);
-    if (!file) throw new HttpError(404, 'Không tìm thấy file.');
-    fs.rmSync(file.stored_path, { force: true });
-    db.prepare('DELETE FROM order_files WHERE id = ?').run(file.id);
   };
 
   const upload = multer({
@@ -594,19 +560,11 @@ export function createApp(config) {
     res.status(201).json(presentOrder(getOrder.get(req.params.id)));
   });
 
-  api.delete('/orders/:id/files/:fileId', (req, res) => {
-    const order = requireOrder(req.params.id);
-    removeUpload(order, req.params.fileId);
-    res.json(presentOrder(getOrder.get(order.id)));
-  });
-
   api.post('/orders/:id/approve', (req, res) => {
     const order = requireOrder(req.params.id);
-    const [paths, bPaths, voicePaths] = [order.source_paths, order.broll_paths, order.voice_paths].map((v) => JSON.parse(v));
     const rolls = new Set(filesOf.all(order.id).map((file) => file.roll));
-    const problem = sourceError(paths.length || rolls.has('a'), bPaths.length || rolls.has('b'), voicePaths.length || rolls.has('v'));
+    const problem = sourceError(rolls.has('a'), rolls.has('b'), rolls.has('v'));
     if (problem) throw new HttpError(400, problem);
-    checkSourcePaths([...paths, ...bPaths, ...voicePaths]);
     transition(order.id, ['pending'], 'queued', ", approved_at = datetime('now')");
     worker.tick();
     res.json(presentOrder(getOrder.get(order.id)));
@@ -722,22 +680,6 @@ export function createApp(config) {
     res.json(presentOrder(getOrder.get(order.id)));
   });
 
-  api.post('/orders/:id/learn-capcut', (req, res) => {
-    const order = requireOrder(req.params.id);
-    const skillId = text(req.body?.skillId || (order.style !== 'auto' ? order.style : ''), 'skill', { required: true, max: 64 });
-    const projectDirOverride = text(req.body?.projectDir, 'thư mục project CapCut', { max: 1000 });
-    const result = learnFromOrderDiff({
-      skillsDir: effectiveConfig.skillsDir,
-      orderDir: orderDir(effectiveConfig, order.id),
-      capcutDraftsDir: effectiveConfig.capcutDrafts,
-      capcutName: order.capcut_name,
-      skillId,
-      pythonBin: effectiveConfig.pythonBin,
-      projectDirOverride,
-    });
-    res.json(result);
-  });
-
   // Removes only the app's own copy under the data folder, never the source paths on the machine.
   api.delete('/orders/:id', (req, res) => {
     const order = requireOrder(req.params.id);
@@ -798,9 +740,6 @@ export function createApp(config) {
     brief: order.brief,
     result_text: null,
     error: null,
-    source_paths: [],
-    broll_paths: [],
-    voice_paths: [],
     denials: [],
     files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
   });
@@ -866,12 +805,6 @@ export function createApp(config) {
   }, upload.array('files'), (req, res) => {
     saveUploads(req);
     res.status(201).json(presentForClient(getOrder.get(req.params.id)));
-  });
-
-  clientApi.delete('/orders/:id/files/:fileId', (req, res) => {
-    const order = findClientOrder(req);
-    removeUpload(order, req.params.fileId);
-    res.json(presentForClient(order));
   });
 
   clientApi.post('/orders/:id/approve', (req, res) => {

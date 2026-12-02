@@ -63,8 +63,8 @@ API chính của `bltk2lib` (thời gian tính theo timeline đã cắt, trừ k
 
 Nguyên tắc:
 1. Chữ hook xuất hiện ngay giây 0, không chờ lời nói. Hook dài 2.7–3.9s.
-2. Đổi shot theo từng cụm lời; phụ đề đổi đúng lúc đổi shot. Tiêu đề trong một cặp vào cùng lúc (không stagger).
-3. Transition cho khoảng 1/4–1/3 số điểm cắt, chủ yếu `Glare II`, thêm 1 transition đặc biệt mỗi đoạn (`Comparison II` khi so sánh, `Color Glitch`, `Right Flip`, `Corner Tear`/`Blown Smoke` khi thoát hook). Điểm cắt thẳng thì dùng `cut_click()`.
+2. Đổi shot theo từng cụm lời; phụ đề đổi đúng lúc đổi shot. Tiêu đề trong một cặp vào cùng lúc (không stagger) và tắt đúng lúc dứt ý đang nói. Thống nhất chính tả tên riêng/mã sản phẩm giữa tiêu đề và phụ đề.
+3. Chọn B-roll sạch (loại `ok: false` nếu sản phẩm bám bụi/vết bẩn/xước rõ) và tránh lặp cùng một góc liên tiếp khi còn shot sạch khác. Transition cho khoảng 1/4–1/3 số điểm cắt, chủ yếu `Glare II`, thêm 1 transition đặc biệt mỗi đoạn (`Comparison II` khi so sánh, `Color Glitch`, `Right Flip`, `Corner Tear`/`Blown Smoke` khi thoát hook). Điểm cắt thẳng thì dùng `cut_click()`.
 4. Đặt SFX theo nghĩa (bảng ở `style.md` mục 2.4), mỗi 2–3s một tiếng, không đặt 2 tiếng cùng lúc (trừ lúc mở hook).
 5. Chỉ dùng 3 font, 3 màu của lib. Không sticker, không emoji.
 
@@ -80,7 +80,7 @@ $env:PYTHONUTF8=1; python "<SKILL_DIR>/scripts/preview.py" ../capcut/plan.json
 node "<đường_dẫn_capcut.mjs>" build "<order_dir>/capcut/plan.json"
 $env:PYTHONUTF8=1; python "<đường_dẫn_render_plan_demo.py>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4"
 ```
-Tự kiểm duyệt: đọc hết các ảnh `work/demo_qa_*.jpg` mà `render_plan_demo.py` in ra (khung chụp từ chính `demo.mp4` lúc mỗi chữ vào = `TEXT` và mỗi nhịp cắt = `CUT`, có ghi giây), đọc dòng `Âm thanh:` và các `[WARN]`; đọc được video thì xem và nghe thêm `output/demo.mp4`. Kiểm tra: hook bật chữ ngay, không vấp; chữ không đè mặt; phụ đề khớp lời; SFX đúng nghĩa và không át giọng; outro đúng lúc. Có lỗi thì sửa `plan.py` và chạy lại cả chuỗi.
+Tự kiểm duyệt: đọc hết các ảnh `work/demo_qa_*.jpg` mà `render_plan_demo.py` in ra (khung chụp từ chính `demo.mp4` lúc mỗi chữ vào = `TEXT` và mỗi nhịp cắt = `CUT`, có ghi giây), đọc dòng `Âm thanh:` và các `[WARN]`; đọc được video thì xem và nghe thêm `output/demo.mp4`. Kiểm tra: hook bật chữ ngay, không vấp; chữ không đè mặt/tóc và cụm nhiều chữ/pill cân đối khi hiện đủ; chữ trắng không chìm trên nền sản phẩm sáng; B-roll sạch không vết bẩn; phụ đề khớp lời và đúng chính tả mã sản phẩm; SFX đúng nghĩa và không át giọng; outro đúng lúc. Có lỗi (kể cả ở lượt sửa theo feedback) thì sửa `plan.py` và chạy lại cả chuỗi gồm `preview.py` → `capcut.mjs build` → `render_plan_demo.py`.
 - **Âm thanh tự chuẩn hoá trong `finish()`** (`scripts/preprocess/audio_master.py`): giọng A-roll được lọc ồn, làm đều và đưa về -14.5 LUFS trên track "Giọng A-roll" (tiếng gốc của video bị tắt), nhạc nền về -26.5 LUFS, SFX tự hạ khi trùng lời hoặc làm mix vượt -1 dBFS. `vol` của `music()` bị thay bằng mức chuẩn, và `vol` của SFX chỉ giảm chứ không tăng được. Đừng chỉnh volume để bù giọng to/nhỏ. Đọc các dòng `[AUDIO]` khi `finish()` chạy và dòng `Âm thanh:` khi render demo; có `[WARN]` thì báo lại trong câu trả lời.
 
 Trong báo cáo, nêu các hiệu ứng được thay thế gần đúng (`style.md` mục 2.5) nếu đã dùng.

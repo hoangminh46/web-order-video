@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { hashPassword } from '../src/auth.js';
-import { buildDraft, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
+import { buildDraft, validatePlan } from '../src/capcut.js';
 import { buildArgs, buildPrompt } from '../src/claude.js';
 import { openDb } from '../src/db.js';
 
@@ -30,6 +30,13 @@ async function call(url, { method = 'GET', body, cookie = adminCookie } = {}) {
   return { status: res.status, data: await res.json() };
 }
 
+async function uploadMedia(orderId) {
+  const form = new FormData();
+  form.append('files', new Blob([Buffer.alloc(2048, 1)]), 'real_like.mp4');
+  const res = await fetch(`${base}/api/orders/${orderId}/files`, { method: 'POST', headers: { 'x-app-request': '1', cookie: adminCookie }, body: form });
+  assert.equal(res.status, 201);
+}
+
 function seedSkill(id, meta, skillMd = '# ' + id, styleMd = '# style ' + id) {
   const dir = path.join(skillsDir, id);
   fs.mkdirSync(path.join(dir, 'references'), { recursive: true });
@@ -39,7 +46,7 @@ function seedSkill(id, meta, skillMd = '# ' + id, styleMd = '# style ' + id) {
   return dir;
 }
 
-function createSampleCapcutProject(name, { encrypted = false, extraText = null } = {}) {
+function createSampleCapcutProject(name, { encrypted = false } = {}) {
   const projDir = path.join(draftsDir, name);
   fs.mkdirSync(projDir, { recursive: true });
   if (encrypted) {
@@ -57,9 +64,6 @@ function createSampleCapcutProject(name, { encrypted = false, extraText = null }
   const items = [
     { text: 'Mở đầu cực cháy', at: 0, dur: 1.5, x: 540, y: 400, size: 100, color: '#FFEE00', in: 'Bật lên' },
   ];
-  if (extraText) {
-    items.push({ text: extraText, at: 1.6, dur: 1.4, x: 540, y: 1400, size: 80, color: '#FFFFFF' });
-  }
   const draft = buildDraft({
     canvas: [1080, 1920],
     font: fontFile,
@@ -160,7 +164,7 @@ test('styles and hints reflect enabled skills and respect admin vs client visibi
 });
 
 test('all AI runners receive the central skills directory and exact SKILL.md path', () => {
-  const order = { id: 1, title: 'Test', style: 'active-one', brief: '', source_paths: '[]', broll_paths: '[]' };
+  const order = { id: 1, title: 'Test', style: 'active-one', brief: '' };
   const prompt = buildPrompt(order, [], path.join(dataDir, 'orders', '1', 'output'), { skillsDir });
   assert.ok(prompt.includes(path.join(skillsDir, 'active-one', 'SKILL.md')));
 
@@ -241,7 +245,7 @@ test('system lists CapCut projects, rejects encrypted drafts, and learns a new s
 
   // Learned skill in plan mode receives plan.json + template instructions in buildPrompt
   const learnedPrompt = buildPrompt(
-    { id: 77, title: 'Test Learned', style: 'shop-phone', brief: '', source_paths: '[]', broll_paths: '[]' },
+    { id: 77, title: 'Test Learned', style: 'shop-phone', brief: '' },
     [],
     path.join(dataDir, 'orders', '77', 'output'),
     { skillsDir },
@@ -272,38 +276,6 @@ test('system lists CapCut projects, rejects encrypted drafts, and learns a new s
   assert.equal(job.status, 'done');
 });
 
-test('learning from a hand-edited CapCut order records differences into references/style.md', async () => {
-  const source = path.join(dataDir, 'clip.mp4');
-  const { data: order } = await call('/api/orders', {
-    method: 'POST',
-    body: { title: 'Order Diff', style: 'active-one', brief: 'MODE_OK', source_paths: [source] },
-  });
-  // Stage a baseline CapCut draft inside the order and an edited version in draftsDir
-  const stageRoot = path.join(dataDir, 'orders', String(order.id), 'capcut');
-  const probe = () => ({ duration: 30, width: 1080, height: 1920, hasAudio: true });
-  const fontFile = path.join(dataDir, 'DemoFont.ttf');
-  const baseDraft = buildDraft({
-    canvas: [1080, 1920],
-    font: fontFile,
-    tracks: [
-      { type: 'video', name: 'A-roll', items: [{ file: source, at: 0, dur: 3, from: 0 }] },
-      { type: 'text', name: 'Text', items: [{ text: 'Câu gốc', at: 0, dur: 2, x: 540, y: 1400, size: 80 }] },
-    ],
-  }, probe);
-  stageDraft(stageRoot, baseDraft);
-  assert.ok(fs.existsSync(stagedDraftFile(stageRoot)));
-
-  const editedDir = createSampleCapcutProject('Edited Order', { extraText: 'Chữ thêm bằng tay' });
-  const res = await call(`/api/orders/${order.id}/learn-capcut`, {
-    method: 'POST',
-    body: { skillId: 'active-one', projectDir: editedDir },
-  });
-  assert.equal(res.status, 200);
-  assert.ok(res.data.diff.addedAnimations.includes('Bật lên'));
-  assert.ok(res.data.skill.styleMd.includes('Cập nhật học từ bản sửa'));
-  assert.ok(res.data.skill.styleMd.includes('Bật lên'));
-});
-
 test('buildPrompt uses prep_summary.md fast-path and worker runs skill preprocess.py before agent', async () => {
   const prepSkillDir = seedSkill('prep-skill', {
     enabled: true,
@@ -321,15 +293,12 @@ test('buildPrompt uses prep_summary.md fast-path and worker runs skill preproces
     'open("prep_summary.md", "w", encoding="utf-8").write("# Ready\\nClips: " + str(len(inp["a_roll"])))',
   ].join('\n'), 'utf8');
 
-  const mediaFile = path.join(dataDir, 'real_like.mp4');
-  fs.writeFileSync(mediaFile, Buffer.alloc(2048, 1));
-
   // Verify buildPrompt detects prep_summary.md when present.
   const workDir = path.join(dataDir, 'orders', '999', 'work');
   fs.mkdirSync(workDir, { recursive: true });
   fs.writeFileSync(path.join(workDir, 'prep_summary.md'), '# Ready');
   const fastPrompt = buildPrompt(
-    { id: 999, title: 'T', style: 'prep-skill', brief: '', source_paths: '[]', broll_paths: '[]' },
+    { id: 999, title: 'T', style: 'prep-skill', brief: '' },
     [],
     path.join(dataDir, 'orders', '999', 'output'),
     { skillsDir, pythonBin: 'python' },
@@ -342,7 +311,7 @@ test('buildPrompt uses prep_summary.md fast-path and worker runs skill preproces
   // Verify Gemini runner receives multimodal audio.wav + demo.mp4 self-audit instructions when audio.wav exists.
   fs.writeFileSync(path.join(workDir, 'audio.wav'), Buffer.alloc(1024, 0));
   const geminiPrompt = buildPrompt(
-    { id: 999, title: 'T', style: 'prep-skill', brief: '', source_paths: '[]', broll_paths: '[]' },
+    { id: 999, title: 'T', style: 'prep-skill', brief: '' },
     [],
     path.join(dataDir, 'orders', '999', 'output'),
     { skillsDir, pythonBin: 'python', runner: 'gemini' },
@@ -351,12 +320,28 @@ test('buildPrompt uses prep_summary.md fast-path and worker runs skill preproces
   assert.ok(geminiPrompt.includes(path.join(workDir, 'audio.wav')));
   assert.ok(geminiPrompt.includes('TỰ KIỂM DUYỆT THÀNH PHẨM'));
   assert.ok(geminiPrompt.includes(path.join(dataDir, 'orders', '999', 'output', 'demo.mp4')));
+  assert.ok(geminiPrompt.includes('tối đa 2 vòng'));
+  assert.ok(geminiPrompt.includes('`Kiểm duyệt:`'));
+  assert.ok(!geminiPrompt.includes('bề mặt sản phẩm trên B-roll có sạch không'));
+
+  // A storyboard-review order must not be told to audit a demo it is forbidden to render, but still listens to the audio.
+  const storyboardPrompt = buildPrompt(
+    { id: 999, title: 'T', style: 'prep-skill', brief: '', storyboard_review: 1 },
+    [],
+    path.join(dataDir, 'orders', '999', 'output'),
+    { skillsDir, pythonBin: 'python', runner: 'gemini' },
+  );
+  assert.ok(storyboardPrompt.includes('DỪNG SAU KỊCH BẢN'));
+  assert.ok(!storyboardPrompt.includes('TỰ KIỂM DUYỆT THÀNH PHẨM'));
+  assert.ok(storyboardPrompt.includes('DUYỆT ÂM THANH GỐC'));
+  assert.ok(storyboardPrompt.includes('`Kiểm duyệt:`'));
 
   // Verify worker runs preprocess.py on real-sized source before spawning agent.
   const { data: order } = await call('/api/orders', {
     method: 'POST',
-    body: { title: 'Prep Order', style: 'prep-skill', brief: 'MODE_OK', source_paths: [mediaFile] },
+    body: { title: 'Prep Order', style: 'prep-skill', brief: 'MODE_OK' },
   });
+  await uploadMedia(order.id);
   assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 200);
   const deadline = Date.now() + 15_000;
   let detail;
@@ -379,8 +364,9 @@ test('buildPrompt uses prep_summary.md fast-path and worker runs skill preproces
 
   const { data: orderShared } = await call('/api/orders', {
     method: 'POST',
-    body: { title: 'Shared Prep', style: 'active-one', brief: 'MODE_OK', source_paths: [mediaFile] },
+    body: { title: 'Shared Prep', style: 'active-one', brief: 'MODE_OK' },
   });
+  await uploadMedia(orderShared.id);
   assert.equal((await call(`/api/orders/${orderShared.id}/approve`, { method: 'POST' })).status, 200);
   let sharedDetail;
   const deadline2 = Date.now() + 15_000;

@@ -77,11 +77,12 @@ Nếu `work/plan.py` chưa có (tức chưa tiền xử lý), chép `scripts/pla
 
 **Nguyên tắc biên tập cốt lõi:**
 1. **A-roll sạch và có lực:** Bỏ hết đoạn vấp hoặc ngập ngừng, ưu tiên take trọn câu (tránh mảnh `< 0.9s`). Đoạn A-roll lộ ra dùng `push_zoom`. Nếu có B-roll mặt tiền, bảng hiệu hoặc toàn cảnh showroom, ưu tiên phủ lên đoạn đọc địa chỉ/CTA qua transition `Glare II` hoặc `Right Flip`.
-2. **B-roll luôn có chuyển động và đúng ngữ cảnh:** Xem `broll/sheet_*.jpg` để chọn cảnh nét, hợp lời thoại.
+2. **B-roll luôn có chuyển động, sạch sẽ và đúng ngữ cảnh:** Xem kỹ `broll/grids/clip_*.jpg` và `broll/sheet_*.jpg` để chọn cảnh nét, hợp lời thoại; loại (`ok: false`) những đoạn sản phẩm có vết bẩn, bụi, xước rõ trên bề mặt và hạn chế lặp lại cùng một góc/cảnh liên tiếp khi còn shot sạch khác.
 3. **Kỷ luật 3 font, 3 màu (giống bltk-style2):** Montserrat Bold nghiêng (`P`/`BB`/`M` đều trỏ về font này), SVN-Justice League (`JL`, vế so sánh Hook), SVN-Nexa Rush Black (`NX`, phụ đề). Màu chữ chỉ có trắng, đỏ `#FF3000`, vàng `#FFF089` (chỉ trong phụ đề). Viền/bóng do lib tự đặt theo màu. Hộp tiêu đề duy nhất là Pill đỏ `#FF3000`. Không hộp đen (trừ phụ đề), không sticker/emoji, không chữ gold/script, không scrim.
-4. **Đặt chữ đúng vùng:**
-   - **Trên A-roll:** theo `scan_zones.py` / `best_y(t)`. Ưu tiên `Upper 460–680` nếu thoáng, tự né khi đầu hoặc thân người dẫn chiếm vùng đó.
+4. **Đặt chữ đúng vùng & đúng nhịp:**
+   - **Trên A-roll:** theo `scan_zones.py` / `best_y(t)`. Ưu tiên `Upper 460–680` nếu thoáng, tự né khi đầu, tóc hoặc thân người dẫn chiếm vùng đó; khi xếp nhiều `pill()`, kiểm tra trạng thái hiện đủ cả cụm sao cho cân đối.
    - **Trên B-roll:** giữ chữ ở `Upper 460–680` (`pair` mặc định `y_top=490`), không dời xuống `Center`, để phần giữa khung khoe sản phẩm.
+   - **Khớp nhịp nói & chính tả:** `pair()`/`pill()` phải tắt đúng lúc dứt ý đang nói, không kéo trễ sang câu tiếp theo; giữ nguyên cách viết mã sản phẩm/tên riêng (ví dụ `AC-902VN`) thống nhất giữa tiêu đề và phụ đề.
    - **Tách vai trò:** Thân bài dùng `pair()` chữ trần. `pill()` chỉ cho danh sách 2–4 món, không trộn với chữ hero đỏ. CTA dùng 1 cụm `label_2tier()`.
    - **Animation, transition, SFX theo bltk-style2:** `Mini Zoom` cho gần như mọi chữ, 2 dòng của một cặp vào cùng lúc; `Glare II` cho khoảng 1/4–1/3 số điểm cắt; SFX theo nghĩa, khoảng 1 tiếng mỗi 2–3s (bảng ở `style.md` mục 2.4).
 5. **Chạy `plan.py` và xử lý hết `[WARN]`:**
@@ -109,5 +110,5 @@ Nếu `work/plan.py` chưa có (tức chưa tiền xử lý), chép `scripts/pla
    ```powershell
    $env:PYTHONUTF8=1; python "<đường_dẫn_render_plan_demo.py>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4"
    ```
-4. **Tự kiểm duyệt thành phẩm:** Đọc hết các ảnh `work/demo_qa_*.jpg` mà `render_plan_demo.py` in ra (khung chụp từ chính `demo.mp4` lúc mỗi chữ vào = `TEXT` và mỗi nhịp cắt = `CUT`, có ghi giây): chữ không đè mặt/thân người dẫn, không tràn mép hay lệch Safe-Zone, khung không đen/nhòe. Đọc dòng `Âm thanh:` và các `[WARN]`. Đọc được video thì xem và nghe thêm `output/demo.mp4`. Kiểm tra: mở đầu sạch không vấp, chữ vào đúng nhịp nói, tương phản rõ, zoom mượt, SFX tự nhiên và không át thoại. Nếu chưa đạt, sửa `work/plan.py` rồi chạy lại chuỗi `plan.py` → `capcut.mjs build` → `render_plan_demo.py`.
+4. **Tự kiểm duyệt thành phẩm:** Đọc hết các ảnh `work/demo_qa_*.jpg` mà `render_plan_demo.py` in ra (khung chụp từ chính `demo.mp4` lúc mỗi chữ vào = `TEXT` và mỗi nhịp cắt = `CUT`, có ghi giây): chữ không đè mặt/thân/tóc người dẫn, cụm nhiều pill cân đối khi hiện đủ, chữ trắng không chìm trên nền sản phẩm trắng, B-roll sạch không bám bụi/vết bẩn, không tràn mép hay lệch Safe-Zone, khung không đen/nhòe. Đọc dòng `Âm thanh:` và các `[WARN]`. Đọc được video thì xem và nghe thêm `output/demo.mp4`. Kiểm tra: mở đầu sạch không vấp, chữ vào và tắt đúng nhịp nói, tương phản rõ, zoom mượt, SFX tự nhiên và không át thoại. Nếu chưa đạt (kể cả ở lượt sửa theo feedback), sửa `work/plan.py` rồi chạy lại cả `preview.py` → `capcut.mjs build` → `render_plan_demo.py`.
 - **Âm thanh tự chuẩn hoá trong `finish()`** (`scripts/preprocess/audio_master.py`): giọng A-roll được lọc ồn, làm đều và đưa về -14.5 LUFS trên track "Giọng A-roll" (tiếng gốc của video bị tắt), nhạc nền về -26.5 LUFS, SFX tự hạ khi trùng lời hoặc làm mix vượt -1 dBFS. `vol` của `music()` bị thay bằng mức chuẩn, và `vol` của SFX chỉ giảm chứ không tăng được. Đừng chỉnh volume để bù giọng to/nhỏ. Đọc các dòng `[AUDIO]` khi `finish()` chạy và dòng `Âm thanh:` khi render demo; có `[WARN]` thì báo lại trong câu trả lời.

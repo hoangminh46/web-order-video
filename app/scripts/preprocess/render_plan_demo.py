@@ -642,7 +642,7 @@ def main():
           + ", ".join(os.path.abspath(s) for s in sheets))
 
 
-def qa_times(plan, total, gap=0.6):
+def qa_times(plan, total, gap=0.6, text_gap=0.25):
     """Seconds worth checking in the render: just after each text/image entry (TEXT) and each video cut (CUT)."""
     marks = []
     for tr in plan.get("tracks", []):
@@ -653,16 +653,20 @@ def qa_times(plan, total, gap=0.6):
             marks.append((min(max(0.05, it["at"] + off), max(0.05, total - 0.05)), kind))
     out = []
     for t, kind in sorted(marks):
-        if out and t - out[-1][0] < gap:
-            if kind == "TEXT" and out[-1][1] == "CUT":
-                out[-1] = (t, kind)  # text over a face is the main thing to catch, so it wins a near-tie
-            continue
+        if out:
+            dt = t - out[-1][0]
+            # Staggered pills/lines enter 0.25-0.6s apart; keep each step so the full group state is visible.
+            min_gap = text_gap if (kind == "TEXT" and out[-1][1] == "TEXT") else gap
+            if dt < min_gap:
+                if kind == "TEXT" and out[-1][1] == "CUT":
+                    out[-1] = (t, kind)  # text over a face is the main thing to catch, so it wins a near-tie
+                continue
         out.append((t, kind))
     return out
 
 
-def qa_sheets(mp4, times, per=8, cols=4, fw=270, fh=480):
-    """Contact sheets of the rendered demo (4x2 frames, ~1400 image tokens each) saved as demo_qa_N.jpg in the cwd."""
+def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640):
+    """Contact sheets of the rendered demo (4x2 frames) saved as demo_qa_N.jpg in the cwd."""
     for old in os.listdir("."):
         if old.startswith("demo_qa_") and old.endswith(".jpg"):
             os.remove(old)
@@ -678,10 +682,10 @@ def qa_sheets(mp4, times, per=8, cols=4, fw=270, fh=480):
                                 f"scale={fw}:{fh}:force_original_aspect_ratio=decrease,pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2", tmp_jpg], check=True)
                 x, y = (k % cols) * fw, (k // cols) * fh
                 sheet.paste(Image.open(tmp_jpg), (x, y))
-                draw.rectangle((x, y, x + 92, y + 18), fill="black")
-                draw.text((x + 4, y + 3), f"{ts:.2f}s {kind}", fill="yellow")
+                draw.rectangle((x, y, x + 108, y + 20), fill="black")
+                draw.text((x + 4, y + 4), f"{ts:.2f}s {kind}", fill="yellow")
             paths.append(f"demo_qa_{n // per}.jpg")
-            sheet.save(paths[-1], quality=85)
+            sheet.save(paths[-1], quality=90)
     return paths
 
 

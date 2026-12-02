@@ -10,7 +10,7 @@ import { createApp } from '../src/app.js';
 import { buildRevisionPrompt } from '../src/claude.js';
 import { zaloUrl } from '../src/config.js';
 import { openDb } from '../src/db.js';
-import { estimateProgress } from '../src/worker.js';
+import { createWorker, estimateProgress } from '../src/worker.js';
 
 const PASSWORD = 'test-password';
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
@@ -38,9 +38,18 @@ async function call(url, { method = 'GET', body, form, auth = true, appHeader = 
   return { res, status: res.status, data: contentType.includes('json') ? await res.json() : await res.text() };
 }
 
-const createOrder = async (brief, source_paths = [dataDir]) => {
-  const { status, data } = await call('/api/orders', { method: 'POST', body: { title: 'Order', brief, source_paths } });
+const uploadFile = async (orderId, name, { content = 'video', roll = 'a' } = {}) => {
+  const form = new FormData();
+  form.append('files', new Blob([content]), name);
+  const { status, data } = await call(`/api/orders/${orderId}/files?roll=${roll}`, { method: 'POST', form });
   assert.equal(status, 201);
+  return data;
+};
+
+const createOrder = async (brief) => {
+  const { status, data } = await call('/api/orders', { method: 'POST', body: { title: 'Order', brief } });
+  assert.equal(status, 201);
+  await uploadFile(data.id, 'nguon.mp4');
   return data;
 };
 
@@ -115,17 +124,8 @@ test('tasks can be created, updated and deleted', async () => {
   assert.equal((await call(`/api/tasks/${created.data.id}`, { method: 'DELETE' })).status, 404);
 });
 
-test('an order rejects source paths that do not exist or are relative', async () => {
-  const missing = await call('/api/orders', { method: 'POST', body: { title: 'x', source_paths: [path.join(dataDir, 'missing.mp4')] } });
-  assert.equal(missing.status, 400);
-  const relative = await call('/api/orders', { method: 'POST', body: { title: 'x', source_paths: ['clip.mp4'] } });
-  assert.equal(relative.status, 400);
-});
-
 test('an order does not run until approved, then produces downloadable output', async () => {
-  const sourceFile = path.join(dataDir, 'nguon.mp4');
-  fs.writeFileSync(sourceFile, 'source');
-  const order = await createOrder('MODE_OK cắt 60 giây', [sourceFile]);
+  const order = await createOrder('MODE_OK cắt 60 giây');
   const dir = path.join(dataDir, 'orders', String(order.id));
 
   await new Promise((r) => setTimeout(r, 200));
@@ -141,12 +141,11 @@ test('an order does not run until approved, then produces downloadable output', 
   assert.deepEqual(finished.outputs.map(({ modified, ...file }) => file), [{ path: 'sub/ket-qua.mp4', size: 10, isVideo: true }]);
 
   const prompt = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
-  assert.ok(prompt.includes(sourceFile));
+  assert.ok(prompt.includes('nguon.mp4'));
   assert.ok(prompt.includes('cắt 60 giây'));
   assert.ok(prompt.includes(path.join(dir, 'output')));
   assert.ok(prompt.includes('--workers 1'));
   const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
-  assert.ok(args.includes(dataDir));
   assert.ok(args.includes('--dangerously-skip-permissions'));
   assert.ok(!args.includes('--allowedTools'));
 
@@ -189,62 +188,43 @@ test('uploads keep Vietnamese names, reach the prompt and are limited to pending
   assert.equal((await call(`/api/orders/${order.id}/files`, { method: 'POST', form: late })).status, 409);
 });
 
-test('A-roll and B-roll stay separate in the prompt and B-roll folders are readable', async () => {
-  const bDir = path.join(dataDir, 'broll');
-  fs.mkdirSync(bDir, { recursive: true });
-  const aFile = path.join(dataDir, 'a-roll.mp4');
-  const bFile = path.join(bDir, 'b-roll.mp4');
-  fs.writeFileSync(aFile, 'a');
-  fs.writeFileSync(bFile, 'b');
-
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'AB', brief: 'MODE_OK', source_paths: [aFile], broll_paths: [bFile] } });
-  assert.deepEqual(order.broll_paths, [bFile]);
-  const form = new FormData();
-  form.append('files', new Blob(['x']), 'chen-them.mp4');
-  const uploaded = await call(`/api/orders/${order.id}/files?roll=b`, { method: 'POST', form });
-  assert.equal(uploaded.data.files[0].roll, 'b');
+test('A-roll and B-roll stay separate in the prompt', async () => {
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'AB', brief: 'MODE_OK' } });
+  await uploadFile(order.id, 'a-roll.mp4', { roll: 'a' });
+  await uploadFile(order.id, 'chen-them.mp4', { roll: 'b' });
 
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   await waitForStatus(order.id, 'done');
   const dir = path.join(dataDir, 'orders', String(order.id));
   const prompt = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
   const [aPart, bPart] = prompt.split('Nguồn B-roll');
-  assert.ok(aPart.includes(aFile));
-  assert.ok(bPart.includes(bFile) && bPart.includes('chen-them.mp4'));
-  assert.ok(!aPart.includes(bFile));
-  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')).includes(bDir));
+  assert.ok(aPart.includes('a-roll.mp4'));
+  assert.ok(bPart.includes('chen-them.mp4'));
+  assert.ok(!aPart.includes('chen-them.mp4'));
 });
 
 test('an order with only B-roll cannot run', async () => {
-  const bFile = path.join(dataDir, 'chi-b.mp4');
-  fs.writeFileSync(bFile, 'b');
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'B', broll_paths: [bFile] } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'B' } });
+  await uploadFile(order.id, 'chi-b.mp4', { roll: 'b' });
   assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 400);
 });
 
 test('B-roll with a voice recording runs and the voice reaches the prompt', async () => {
-  const bFile = path.join(dataDir, 'canh-b.mp4');
-  const vFile = path.join(dataDir, 'giong-doc.wav');
-  fs.writeFileSync(bFile, 'b');
-  fs.writeFileSync(vFile, 'v');
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'BV', brief: 'MODE_OK', broll_paths: [bFile], voice_paths: [vFile] } });
-  assert.deepEqual(order.voice_paths, [vFile]);
-  const form = new FormData();
-  form.append('files', new Blob(['x']), 'doc-them.m4a');
-  assert.equal((await call(`/api/orders/${order.id}/files?roll=v`, { method: 'POST', form })).data.files[0].roll, 'v');
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'BV', brief: 'MODE_OK' } });
+  await uploadFile(order.id, 'canh-b.mp4', { roll: 'b' });
+  await uploadFile(order.id, 'giong-doc.wav', { roll: 'v' });
 
   assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 200);
   await waitForStatus(order.id, 'done');
   const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
   const voicePart = prompt.split('Nguồn giọng đọc')[1];
-  assert.ok(voicePart.includes(vFile) && voicePart.includes('doc-them.m4a'));
+  assert.ok(voicePart.includes('giong-doc.wav'));
   assert.ok(voicePart.includes('chỉ B-roll + giọng đọc'));
 });
 
 test('a voice recording without B-roll cannot run', async () => {
-  const vFile = path.join(dataDir, 'chi-giong.wav');
-  fs.writeFileSync(vFile, 'v');
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'V', voice_paths: [vFile] } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'V' } });
+  await uploadFile(order.id, 'chi-giong.wav', { roll: 'v' });
   assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 400);
 });
 
@@ -507,8 +487,9 @@ test('starting over forgets the chat and the Claude session', async () => {
 test('a storyboard review order stops for approval, takes feedback, then builds in the same session', async () => {
   const { data: order } = await call('/api/orders', {
     method: 'POST',
-    body: { title: 'Order', brief: 'MODE_STORYBOARD', source_paths: [dataDir], glossary: 'VF-1862', storyboard_review: true },
+    body: { title: 'Order', brief: 'MODE_STORYBOARD', glossary: 'VF-1862', storyboard_review: true },
   });
+  await uploadFile(order.id, 'nguon.mp4');
   const dir = path.join(dataDir, 'orders', String(order.id));
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
 
@@ -544,8 +525,9 @@ test('a storyboard review order stops for approval, takes feedback, then builds 
 test('a storyboard review order fails when the storyboard check did not pass', async () => {
   const { data: order } = await call('/api/orders', {
     method: 'POST',
-    body: { title: 'Order', brief: 'MODE_STORYBOARD MODE_BAD_STORYBOARD', source_paths: [dataDir], storyboard_review: true },
+    body: { title: 'Order', brief: 'MODE_STORYBOARD MODE_BAD_STORYBOARD', storyboard_review: true },
   });
+  await uploadFile(order.id, 'nguon.mp4');
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   const failed = await waitForStatus(order.id, 'failed');
   assert.match(failed.error, /storyboard\.py/);
@@ -609,12 +591,14 @@ test('render_plan_demo.py picks QA frames at text entries and cuts and writes co
   const code = `import json, sys; sys.path.insert(0, ${JSON.stringify(path.join(APP_ROOT, 'scripts', 'preprocess'))})
 import render_plan_demo as r
 times = r.qa_times(json.loads(sys.argv[1]), 3.0)
-print(json.dumps({"times": times, "sheets": r.qa_sheets(sys.argv[2], times * 3)}))`;
+stagger = r.qa_times({"tracks": [{"type": "text", "items": [{"at": 0.0, "dur": 1.6}, {"at": 0.45, "dur": 1.15}, {"at": 0.9, "dur": 0.7}]}]}, 2.0)
+print(json.dumps({"times": times, "stagger": stagger, "sheets": r.qa_sheets(sys.argv[2], times * 3)}))`;
   const res = spawnSync(PYTHON_BIN, ['-c', code, JSON.stringify(plan), mp4], { cwd: work, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
   assert.equal(res.status, 0, res.stderr);
   const out = JSON.parse(res.stdout.trim().split('\n').pop());
   // Each text lands within 0.6s of a cut and replaces it; the short text settles at dur/2.
   assert.deepEqual(out.times.map(([t, k]) => [Number(t.toFixed(2)), k]), [[0.55, 'TEXT'], [1.8, 'TEXT']]);
+  assert.deepEqual(out.stagger.map(([t, k]) => [Number(t.toFixed(2)), k]), [[0.45, 'TEXT'], [0.9, 'TEXT'], [1.25, 'TEXT']]);
   assert.deepEqual(out.sheets, ['demo_qa_0.jpg']);
   assert.ok(fs.statSync(path.join(work, 'demo_qa_0.jpg')).size > 0);
   fs.rmSync(work, { recursive: true, force: true });
@@ -626,7 +610,8 @@ test('installed skill SKILL.md path reaches the runner prompt without stopping',
   assert.ok(styles['bltk-style1']);
   assert.equal(styles['video-shotcraft'], undefined, 'uninstalled hardcoded styles are no longer shown');
 
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'bltk-style1', brief: 'MODE_OK', source_paths: [dataDir] } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'bltk-style1', brief: 'MODE_OK' } });
+  await uploadFile(order.id, 'nguon.mp4');
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   await waitForStatus(order.id, 'done');
   const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
@@ -678,8 +663,6 @@ test('the time estimate rises steadily and never claims to be finished', () => {
 
 test('a silent run keeps climbing on its own, and Claude reporting more wins', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-'));
-  const source = path.join(dir, 'nguon.mp4');
-  fs.writeFileSync(source, 'x');
   const created = createApp({ password: 'x', dataDir: dir, claudeBin: FAKE, allowedTools: 'Read', orderTimeoutMs: 60_000, maxUploadBytes: 1024, expectedRunMs: 300, progressTickMs: 20 });
   const plain = await new Promise((resolve) => { const s = created.app.listen(0, '127.0.0.1', () => resolve(s)); });
   const url = `http://127.0.0.1:${plain.address().port}/api`;
@@ -688,7 +671,10 @@ test('a silent run keeps climbing on its own, and Claude reporting more wins', a
   headers.cookie = login.headers.getSetCookie()[0].split(';')[0];
   const post = (p, body) => fetch(`${url}${p}`, { method: 'POST', headers, body: JSON.stringify(body ?? {}) });
 
-  const order = await (await post('/orders', { title: 'Im lặng', brief: 'MODE_HANG', source_paths: [source] })).json();
+  const order = await (await post('/orders', { title: 'Im lặng', brief: 'MODE_HANG' })).json();
+  const form = new FormData();
+  form.append('files', new Blob(['x']), 'nguon.mp4');
+  await fetch(`${url}/orders/${order.id}/files`, { method: 'POST', headers: { 'x-app-request': '1', cookie: headers.cookie }, body: form });
   await post(`/orders/${order.id}/approve`);
   const seen = [];
   const deadline = Date.now() + 8000;
@@ -707,7 +693,7 @@ test('a silent run keeps climbing on its own, and Claude reporting more wins', a
 });
 
 test('a revision without a saved session repeats the original order in its prompt', () => {
-  const order = { title: 'Cũ', style: 'auto', brief: 'cắt 60 giây', source_paths: '[]', broll_paths: '[]', session_id: null, result_text: 'báo cáo cũ' };
+  const order = { title: 'Cũ', style: 'auto', brief: 'cắt 60 giây', session_id: null, result_text: 'báo cáo cũ' };
   const prompt = buildRevisionPrompt(order, [], 'out', 'nhạc nhỏ lại');
   for (const part of ['cắt 60 giây', 'báo cáo cũ', 'nhạc nhỏ lại']) assert.ok(prompt.includes(part));
   const resumed = buildRevisionPrompt({ ...order, session_id: 's' }, [], 'out', 'nhạc nhỏ lại');
@@ -739,14 +725,11 @@ test('the retired Google Drive table is removed from an older database', () => {
   fs.rmSync(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-test('deleting an order keeps the source files on the machine', async () => {
-  const source = path.join(dataDir, 'giu-nguyen.mp4');
-  fs.writeFileSync(source, 'keep');
-  const order = await createOrder('MODE_OK', [source]);
+test('deleting an order removes its uploads', async () => {
+  const order = await createOrder('MODE_OK');
   const dir = path.join(dataDir, 'orders', String(order.id));
   assert.equal((await call(`/api/orders/${order.id}`, { method: 'DELETE' })).status, 200);
   assert.equal(fs.existsSync(dir), false);
-  assert.equal(fs.existsSync(source), true);
 });
 
 test('repeated wrong passwords lock the login, even for the right password', async () => {
@@ -780,8 +763,6 @@ test('logout ends the session', async () => {
 
 test('per-order AI runner supports claude and gemini (agy) on the same server', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-runners-'));
-  const source = path.join(dir, 'nguon.mp4');
-  fs.writeFileSync(source, 'src');
   const fakeAgy = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agy.js');
   const created = createApp({
     password: 'x',
@@ -803,6 +784,13 @@ test('per-order AI runner supports claude and gemini (agy) on the same server', 
     const res = await fetch(`${url}${p}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: res.status, data: await res.json() };
   };
+  const createWithSource = async (body) => {
+    const { data } = await reqJson('/orders', 'POST', body);
+    const form = new FormData();
+    form.append('files', new Blob(['src']), 'nguon.mp4');
+    await fetch(`${url}/orders/${data.id}/files`, { method: 'POST', headers: { 'x-app-request': '1', cookie: headers.cookie }, body: form });
+    return data;
+  };
   const wait = async (id, wanted) => {
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
@@ -819,11 +807,11 @@ test('per-order AI runner supports claude and gemini (agy) on the same server', 
     assert.equal(runnersResp.data.default, 'gemini');
     assert.deepEqual(Object.keys(runnersResp.data.runners), ['claude', 'gemini']);
 
-    const badRunner = await reqJson('/orders', 'POST', { title: 'Bad', runner: 'unknown', source_paths: [source] });
+    const badRunner = await reqJson('/orders', 'POST', { title: 'Bad', runner: 'unknown' });
     assert.equal(badRunner.status, 400);
 
     // 1. Gemini (Antigravity) order
-    const { data: gemOrder } = await reqJson('/orders', 'POST', { title: 'Gemini Order', runner: 'gemini', brief: 'cắt nhanh', source_paths: [source] });
+    const gemOrder = await createWithSource({ title: 'Gemini Order', runner: 'gemini', brief: 'cắt nhanh' });
     await reqJson(`/orders/${gemOrder.id}/approve`, 'POST', {});
     const gemDone = await wait(gemOrder.id, 'done');
     assert.equal(gemDone.runner, 'gemini');
@@ -849,7 +837,7 @@ test('per-order AI runner supports claude and gemini (agy) on the same server', 
     assert.equal(gemLost.session_id, null);
 
     // 1b. Gemini exits 0 with empty response / missing demo video
-    const { data: gemEmpty } = await reqJson('/orders', 'POST', { title: 'Gemini Empty', runner: 'gemini', brief: 'MODE_EMPTY', source_paths: [source] });
+    const gemEmpty = await createWithSource({ title: 'Gemini Empty', runner: 'gemini', brief: 'MODE_EMPTY' });
     await reqJson(`/orders/${gemEmpty.id}/approve`, 'POST', {});
     const gemEmptyFailed = await wait(gemEmpty.id, 'failed');
     assert.match(gemEmptyFailed.error, /không tạo video demo và câu trả lời/);
@@ -861,14 +849,14 @@ test('per-order AI runner supports claude and gemini (agy) on the same server', 
     assert.equal(gemRecovered.outputs[0].path, 'ket-qua.mp4');
     assert.equal(gemRecovered.messages.at(-1).text, 'Đã sửa bằng agy');
 
-    const { data: gemNoVid } = await reqJson('/orders', 'POST', { title: 'Gemini No Video', runner: 'gemini', brief: 'MODE_NO_VIDEO', source_paths: [source] });
+    const gemNoVid = await createWithSource({ title: 'Gemini No Video', runner: 'gemini', brief: 'MODE_NO_VIDEO' });
     await reqJson(`/orders/${gemNoVid.id}/approve`, 'POST', {});
     const gemNoVidFailed = await wait(gemNoVid.id, 'failed');
     assert.match(gemNoVidFailed.error, /không tạo video demo/);
     assert.equal(gemNoVidFailed.result_text, 'Chưa render video demo');
 
     // 2. Claude order on the same server
-    const { data: claudeOrder } = await reqJson('/orders', 'POST', { title: 'Claude Order', runner: 'claude', brief: 'MODE_OK', source_paths: [source] });
+    const claudeOrder = await createWithSource({ title: 'Claude Order', runner: 'claude', brief: 'MODE_OK' });
     await reqJson(`/orders/${claudeOrder.id}/approve`, 'POST', {});
     const claudeDone = await wait(claudeOrder.id, 'done');
     assert.equal(claudeDone.runner, 'claude');
@@ -882,4 +870,23 @@ test('per-order AI runner supports claude and gemini (agy) on the same server', 
     await new Promise((resolve) => plain.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
+});
+
+test('worker runs up to maxConcurrent orders at once and keeps the rest queued', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-par-'));
+  const db = openDb(dir);
+  const add = db.prepare(`INSERT INTO orders (title, brief, status, approved_at) VALUES ('x', 'MODE_HANG', 'queued', datetime('now'))`);
+  for (let i = 0; i < 3; i++) add.run();
+  const worker = createWorker(db, { dataDir: dir, claudeBin: FAKE, allowedTools: 'Read', orderTimeoutMs: 60_000, preprocess: false, maxConcurrent: 2 });
+  worker.tick();
+  const counts = () => Object.fromEntries(db.prepare('SELECT status, COUNT(*) n FROM orders GROUP BY status').all().map((r) => [r.status, r.n]));
+  assert.deepEqual(counts(), { running: 2, queued: 1 });
+  worker.cancelRunning(1);
+  const deadline = Date.now() + 15_000;
+  while (counts().queued && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(counts(), { cancelled: 1, running: 2 });
+  worker.stop();
+  await new Promise((r) => setTimeout(r, 300));
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });

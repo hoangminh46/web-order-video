@@ -25,6 +25,8 @@ PORT=3210
 # AGY_MODEL=Gemini 4 Hydrogen (High)
 # CLAUDE_BIN=C:\\duong\\dan\\claude.exe
 # ORDER_TIMEOUT_MIN=240
+# Số order chạy song song (mặc định 1). Tăng theo RAM/VRAM của máy.
+# MAX_CONCURRENT_ORDERS=2
 # MAX_UPLOAD_MB=20480
 # ZALO_PHONE=0912345678
 `, { flag: 'wx' });

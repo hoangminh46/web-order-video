@@ -3,13 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { installedDraftFile, stagedDraftFile } from './capcut.js';
 import { formatRunnerInput, normalizeRunner, resolveRunnerBin } from './claude.js';
-import { getSkill, getSkillDetail, isValidSkillId, slugifySkillId } from './skills.js';
+import { getSkillDetail, isValidSkillId, slugifySkillId } from './skills.js';
 
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const LEARN_SCRIPT = path.join(SCRIPTS_DIR, 'learn-capcut.py');
-const DIFF_SCRIPT = path.join(SCRIPTS_DIR, 'diff-capcut.py');
 const SHARED_ASSETS = path.resolve(SCRIPTS_DIR, '..', 'assets', 'shared');
 
 export class SkillLearnError extends Error {
@@ -95,59 +93,6 @@ export function learnSkillFromProject({
     fs.rmSync(outDir, { recursive: true, force: true });
     throw err;
   }
-}
-
-export function learnFromOrderDiff({
-  skillsDir,
-  orderDir,
-  capcutDraftsDir,
-  capcutName,
-  skillId,
-  pythonBin = 'python',
-  projectDirOverride = '',
-}) {
-  const skill = getSkill(skillsDir, skillId);
-  if (!skill) throw new SkillLearnError(404, `Không tìm thấy skill "${skillId}".`);
-  const baseDraft = stagedDraftFile(path.join(orderDir, 'capcut'));
-  if (!fs.existsSync(baseDraft)) {
-    throw new SkillLearnError(400, 'Order này chưa có bản draft CapCut gốc để đối chiếu.');
-  }
-  const editedDraft = projectDirOverride
-    ? path.join(path.resolve(projectDirOverride), 'draft_content.json')
-    : capcutDraftsDir && capcutName
-      ? installedDraftFile(capcutDraftsDir, capcutName)
-      : '';
-  if (!editedDraft || !fs.existsSync(editedDraft)) {
-    throw new SkillLearnError(400, 'Không tìm thấy project CapCut đã sửa để học.');
-  }
-
-  const tplArg = fs.existsSync(skill.tplPath) ? ['--merge-tpl', skill.tplPath] : [];
-  const diff = runPythonJson(DIFF_SCRIPT, ['--base', baseDraft, '--edited', editedDraft, ...tplArg], pythonBin);
-
-  const lines = [];
-  if (diff.durationBeforeS !== diff.durationAfterS) {
-    lines.push(`- Thời lượng đổi từ ${diff.durationBeforeS}s thành ${diff.durationAfterS}s.`);
-  }
-  if (diff.addedFonts?.length) lines.push(`- Font thêm mới: ${diff.addedFonts.join(', ')}.`);
-  if (diff.removedFonts?.length) lines.push(`- Font đã bỏ: ${diff.removedFonts.join(', ')}.`);
-  if (diff.addedAnimations?.length) lines.push(`- Text animation mới: ${diff.addedAnimations.join(', ')}.`);
-  if (diff.addedTransitions?.length) lines.push(`- Transition mới: ${diff.addedTransitions.join(', ')}.`);
-  if (diff.hiddenTexts?.length) lines.push(`- Lớp chữ bị ẩn: ${diff.hiddenTexts.slice(0, 5).join(' | ')}.`);
-  if (diff.musicVolumeAfter?.length && JSON.stringify(diff.musicVolumeBefore) !== JSON.stringify(diff.musicVolumeAfter)) {
-    lines.push(`- Âm lượng nhạc đổi từ ${diff.musicVolumeBefore.join('/')} thành ${diff.musicVolumeAfter.join('/')}.`);
-  }
-
-  if (lines.length) {
-    fs.mkdirSync(path.dirname(skill.styleMdPath), { recursive: true });
-    const stamp = new Date().toISOString().slice(0, 10);
-    const block = `\n\n## Cập nhật học từ bản sửa (${stamp}, ${capcutName || 'CapCut'})\n${lines.join('\n')}\n`;
-    fs.appendFileSync(skill.styleMdPath, block, 'utf8');
-  }
-
-  return {
-    diff,
-    skill: getSkillDetail(skillsDir, skillId),
-  };
 }
 
 function buildLearnPrompt(skill, { notes = '', fixedRules = '', videoPath = '' } = {}) {
