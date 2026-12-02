@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { buildDraft, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
 import { buildArgs, buildPrompt } from '../src/claude.js';
-import { adminStylesMap, clientStylesMap } from '../src/skills.js';
+import { adminStylesMap } from '../src/skills.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
 const probe = () => ({ duration: 60, width: 1080, height: 1920, hasAudio: true });
@@ -122,7 +122,6 @@ test('native styles start from all raw clips in order and keep their work inside
 
   const defaultSkillsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills');
   assert.ok(adminStylesMap(defaultSkillsDir)['bltk-style1']);
-  assert.ok(clientStylesMap(defaultSkillsDir)['bltk-style1']);
 
   const tempSkills = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-native-'));
   try {
@@ -158,7 +157,7 @@ test('a project installs through a junction, as the CapCut folder can be one', {
   assert.ok(entry.draft_fold_path.includes('/link/Qua junction'), 'the index keeps the path CapCut uses');
 });
 
-test('only the owner’s web-image-enabled orders may search the web for images', () => {
+test('only orders on web-image-enabled skills may search the web for images', () => {
   const tempSkills = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-skills-'));
   try {
     fs.mkdirSync(path.join(tempSkills, 'web-on'));
@@ -166,7 +165,7 @@ test('only the owner’s web-image-enabled orders may search the web for images'
     fs.mkdirSync(path.join(tempSkills, 'web-off'));
     fs.writeFileSync(path.join(tempSkills, 'web-off', 'skill.json'), JSON.stringify({ id: 'web-off', enabled: true, allowWebImages: false, capcutMode: 'native' }));
 
-    const run = (style, client_id) => {
+    const run = (style, client_id = null) => {
       const order = { id: 9, title: 'X', style, client_id, brief: '' };
       const args = buildArgs(order, [], { skillsDir: tempSkills }, 'C:/data/orders/9');
       return {
@@ -180,9 +179,7 @@ test('only the owner’s web-image-enabled orders may search the web for images'
     assert.ok(owner.args.includes('--dangerously-skip-permissions'));
     assert.ok(owner.args.includes(tempSkills));
     assert.ok(owner.prompt.includes('Được tìm ảnh'));
-    const client = run('web-on', 3);
-    assert.equal(client.blocked, 'WebSearch,WebFetch');
-    assert.ok(client.prompt.includes('không được tải ảnh'));
+    assert.equal(run('web-on', 3).blocked, '', 'an order made by another account gets the same rights');
     const other = run('web-off', null);
     assert.equal(other.blocked, 'WebSearch,WebFetch');
     assert.ok(!other.prompt.includes('fetch_asset.py'));

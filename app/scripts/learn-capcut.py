@@ -1046,7 +1046,6 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
             "id": skill_id,
             "enabled": False,
             "adminLabel": display_label,
-            "clientLabel": display_label,
             "hint": style_hint,
             "capcutMode": "plan",
             "allowWebImages": False,

@@ -30,29 +30,26 @@ function readCookie(req) {
 
 export function createAuth(db, password) {
   const insert = db.prepare('INSERT INTO sessions (token_hash, expires_at, client_id) VALUES (?, ?, ?)');
-  const find = db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ? AND client_id IS NULL');
-  const findClient = db.prepare(`
-    SELECT clients.* FROM sessions JOIN clients ON clients.id = sessions.client_id
-    WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+  // Every account has the same rights; client_id only says who is signed in (NULL is the built-in admin).
+  const find = db.prepare(`
+    SELECT sessions.client_id AS id, clients.name, clients.username FROM sessions LEFT JOIN clients ON clients.id = sessions.client_id
+    WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND (sessions.client_id IS NULL OR clients.id IS NOT NULL)
   `);
   const clientByName = db.prepare('SELECT * FROM clients WHERE username = ?');
   const remove = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
   const purge = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
 
-  // Locked per account so that guessing at a client cannot lock the admin out. Client IPs are not usable behind a tunnel.
+  // Locked per account so that guessing at one account cannot lock the others out. Client IPs are not usable behind a tunnel.
   const attempts = new Map();
 
   const hashToken = (token) => sha256(token).toString('hex');
 
   return {
-    isAuthenticated(req) {
+    // The signed-in account as { id, name }, or undefined when signed out.
+    user(req) {
       const token = readCookie(req);
-      return Boolean(token && find.get(hashToken(token), Date.now()));
-    },
-
-    client(req) {
-      const token = readCookie(req);
-      return token ? findClient.get(hashToken(token), Date.now()) : undefined;
+      const row = token ? find.get(hashToken(token), Date.now()) : undefined;
+      return row && { id: row.id, name: row.id === null ? 'Admin' : row.name || row.username };
     },
 
     login(req, res) {

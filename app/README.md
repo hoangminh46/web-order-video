@@ -45,7 +45,7 @@ Mỗi order có nguồn A-roll (bắt buộc) và B-roll (có thể bỏ trống
 
 ## Prompt khi gửi nguồn
 
-Form order có ô prompt: video nói về gì, ai đang nói, thứ tự clip, đoạn cần giữ hoặc cắt. Claude dùng nó để hiểu nguồn và ưu tiên hơn mặc định của style. Nếu prompt không khớp với nguồn, Claude làm theo nguồn và ghi lại trong báo cáo. Client cũng có ô này, tối đa 5000 ký tự, và chỉ thấy prompt của chính mình.
+Form order có ô prompt: video nói về gì, ai đang nói, thứ tự clip, đoạn cần giữ hoặc cắt. Claude dùng nó để hiểu nguồn và ưu tiên hơn mặc định của style. Nếu prompt không khớp với nguồn, Claude làm theo nguồn và ghi lại trong báo cáo.
 
 ## Sửa bằng chat
 
@@ -78,7 +78,7 @@ Mọi style đều phải xuất project CapCut, trong đó mỗi đoạn cắt,
 
 ## Ảnh từ internet
 
-Order thuộc các style được bật quyền `allowWebImages` của admin được tìm và tải ảnh sản phẩm, sticker trên mạng (`WebSearch`, `WebFetch`), và báo cáo liệt kê nguồn ảnh. Order của khách và các style khác không có quyền này.
+Order thuộc các style được bật quyền `allowWebImages` được tìm và tải ảnh sản phẩm, sticker trên mạng (`WebSearch`, `WebFetch`), và báo cáo liệt kê nguồn ảnh. Các style khác không có quyền này.
 
 ## Tốc độ
 
@@ -94,16 +94,16 @@ Trang **Sessions** cho biết Claude đang làm gì ở từng order: lượt đ
 
 ## Tài khoản
 
-- **Admin:** tên đăng nhập `admin`, mật khẩu là `APP_PASSWORD` trong `.env`. Thấy toàn bộ order và trang Sessions, kể cả của client.
-- **Client:** chỉ thấy order của mình, không có trang Sessions, chỉ upload được file chứ không dán được đường dẫn trên máy, chỉ thấy trạng thái và video chứ không thấy báo cáo hay lỗi của Claude. Mỗi client có tối đa 3 order đang chạy.
+Mọi tài khoản có quyền như nhau: thấy và sửa toàn bộ order, trang Sessions và Skills. Order ghi lại người tạo. Nguồn video chỉ vào được bằng upload, không dán được đường dẫn trên máy.
 
-Tạo client (mật khẩu được in ra một lần):
+- Tài khoản có sẵn: tên đăng nhập `admin`, mật khẩu là `APP_PASSWORD` trong `.env`.
+- Thêm tài khoản (mật khẩu được in ra một lần):
 
 ```bash
 node scripts/create-client.mjs ten-dang-nhap "Tên hiển thị"
 ```
 
-Claude chạy ngay khi client gửi, và chữ của client được chuyển thẳng cho Claude, mà Claude chạy được Python và Node trên máy này. Vì vậy chỉ tạo tài khoản cho người bạn tin tưởng.
+Chữ của người dùng được chuyển thẳng cho agent, mà agent chạy được Python và Node trên máy này. Vì vậy chỉ tạo tài khoản cho người bạn tin tưởng.
 
 ## Dữ liệu
 
@@ -121,7 +121,7 @@ Cả ba runner đều chạy không giới hạn quyền, vì các skill edit c�
 - Claude: `claude -p --dangerously-skip-permissions`
 - Gemini: `--dangerously-skip-permissions`
 
-Ngoại lệ duy nhất: Claude chỉ được dùng `WebSearch`/`WebFetch` ở order của chủ máy với skill bật tìm ảnh web; các order khác bị chặn hai công cụ này bằng `--disallowedTools`.
+Ngoại lệ duy nhất: Claude chỉ được dùng `WebSearch`/`WebFetch` ở order có skill bật tìm ảnh web; các order khác bị chặn hai công cụ này bằng `--disallowedTools`.
 
 Agent có thể chạy mã tuỳ ý trên máy, nên hãy giữ mật khẩu cẩn thận và chỉ duyệt order bạn đã đọc.
 

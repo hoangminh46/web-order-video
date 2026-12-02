@@ -9,7 +9,7 @@ import { createAuth } from './auth.js';
 import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
-import { adminStylesMap, clientStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
+import { adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
 import { createWorker, orderDir } from './worker.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,8 +18,6 @@ const TASK_STATUSES = ['todo', 'doing', 'done'];
 const PRIORITIES = ['low', 'normal', 'high'];
 const LOG_TAIL_BYTES = 64 * 1024;
 const VIDEO_EXT = new Set(['.mp4', '.webm', '.mov', '.m4v']);
-const CLIENT_MAX_RUNNING = 3;
-const CLIENT_MAX_PENDING = 3;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -28,7 +26,6 @@ class HttpError extends Error {
   }
 }
 
-const CLIENT_BRIEF_MAX = 5000;
 const GLOSSARY_MAX = 2000;
 
 function text(value, field, { required = false, max = 20_000 } = {}) {
@@ -169,34 +166,31 @@ export function createApp(config) {
   app.use(express.static(PUBLIC_DIR));
 
   const api = express.Router();
-  const clientApi = express.Router();
 
   // Browsers cannot attach this header cross-site without a preflight this server never approves.
-  for (const router of [clientApi, api]) {
-    router.use(express.json({ limit: '1mb' }));
-    router.use((req, res, next) => {
-      if (req.method !== 'GET' && req.get('x-app-request') !== '1') {
-        return res.status(403).json({ error: 'Yêu cầu không hợp lệ.' });
-      }
-      next();
-    });
-  }
+  api.use(express.json({ limit: '1mb' }));
+  api.use((req, res, next) => {
+    if (req.method !== 'GET' && req.get('x-app-request') !== '1') {
+      return res.status(403).json({ error: 'Yêu cầu không hợp lệ.' });
+    }
+    next();
+  });
 
   api.post('/login', (req, res) => auth.login(req, res));
   api.get('/me', (req, res) => {
-    if (auth.isAuthenticated(req)) return res.json({ authenticated: true, role: 'admin', name: 'Admin' });
-    const client = auth.client(req);
-    res.json(client ? { authenticated: true, role: 'client', name: client.name || client.username } : { authenticated: false });
+    const user = auth.user(req);
+    res.json(user ? { authenticated: true, name: user.name } : { authenticated: false });
   });
 
   api.use((req, res, next) => {
-    if (!auth.isAuthenticated(req)) return res.status(401).json({ error: 'Cần đăng nhập.' });
+    req.user = auth.user(req);
+    if (!req.user) return res.status(401).json({ error: 'Cần đăng nhập.' });
     next();
   });
 
   api.post('/logout', (req, res) => auth.logout(req, res));
   api.get('/styles', (req, res) => res.json(adminStylesMap(effectiveConfig.skillsDir)));
-  api.get('/style-hints', (req, res) => res.json(styleHintsMap(effectiveConfig.skillsDir, false)));
+  api.get('/style-hints', (req, res) => res.json(styleHintsMap(effectiveConfig.skillsDir)));
   api.get('/runners', (req, res) => res.json({ runners: RUNNERS, default: defaultRunner }));
   api.get('/contact', (req, res) => res.json({ zalo: effectiveConfig.zaloUrl ?? null }));
 
@@ -221,11 +215,6 @@ export function createApp(config) {
     const patch = {};
     if ('enabled' in body) patch.enabled = Boolean(body.enabled);
     if ('adminLabel' in body) patch.adminLabel = text(body.adminLabel, 'tên hiển thị', { required: true, max: 120 });
-    if ('clientLabel' in body) {
-      patch.clientLabel = body.clientLabel === null || String(body.clientLabel).trim() === ''
-        ? null
-        : text(body.clientLabel, 'tên hiển thị cho khách', { max: 120 });
-    }
     if ('hint' in body) patch.hint = text(body.hint, 'mô tả ngắn', { max: 500 });
     if ('capcutMode' in body) patch.capcutMode = oneOf(body.capcutMode, ['native', 'plan'], 'Chế độ CapCut');
     if ('allowWebImages' in body) patch.allowWebImages = Boolean(body.allowWebImages);
@@ -464,7 +453,7 @@ export function createApp(config) {
   api.post('/orders', (req, res) => {
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, client_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
       oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
@@ -472,6 +461,7 @@ export function createApp(config) {
       text(req.body?.brief, 'yêu cầu'),
       text(req.body?.glossary, 'glossary', { max: GLOSSARY_MAX }),
       req.body?.storyboard_review ? 1 : 0,
+      req.user.id,
     );
     fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
     res.status(201).json(presentOrder(getOrder.get(lastInsertRowid)));
@@ -606,7 +596,7 @@ export function createApp(config) {
     res.status(201).json(presentOrder(getOrder.get(order.id)));
   });
 
-  const sendMarks = (order, file) => {
+  const sendMarks = (order, file, note) => {
     const marks = marksOf.all(order.id).filter((mark) => mark.path === file);
     if (!marks.length) throw new HttpError(400, 'Chưa có mark nào để gửi.');
     const lines = marks.map((mark) => {
@@ -615,12 +605,13 @@ export function createApp(config) {
         : `${formatTimecode(mark.start_seconds)} đến ${formatTimecode(mark.end_seconds)}`;
       return `- ${time}: ${mark.text}`;
     });
-    sendRevision(order, `Feedback theo mốc thời gian trên file ${file}:\n${lines.join('\n')}`);
+    const extra = note ? `\n\nGóp ý chung: ${note}` : '';
+    sendRevision(order, `Feedback theo mốc thời gian trên file ${file}:\n${lines.join('\n')}${extra}`);
     db.prepare('DELETE FROM order_marks WHERE order_id = ? AND path = ?').run(order.id, file);
     worker.tick();
   };
 
-  const mountMarks = (router, findOrder, beforeRun) => {
+  const mountMarks = (router, findOrder) => {
   router.post('/orders/:id/marks', (req, res) => {
     const order = findOrder(req);
     const file = String(req.body?.path ?? '');
@@ -665,8 +656,7 @@ export function createApp(config) {
     // The marks become one feedback message; the timecodes only hold for the file they were made on, so it is named.
     router.post('/orders/:id/marks/send', (req, res) => {
       const order = findOrder(req);
-      beforeRun?.(req);
-      sendMarks(order, String(req.body?.path ?? ''));
+      sendMarks(order, String(req.body?.path ?? ''), text(req.body?.text, 'nội dung'));
       res.status(201).json({ ok: true });
     });
   };
@@ -689,11 +679,11 @@ export function createApp(config) {
     res.json({ ok: true });
   });
 
-  const sendOutput = (order, req, res, videosOnly = false) => {
+  const sendOutput = (order, req, res) => {
     const root = path.resolve(orderDir(config, order.id), 'output');
     const full = path.resolve(root, String(req.query.path ?? ''));
     const isVideo = VIDEO_EXT.has(path.extname(full).toLowerCase());
-    if (!full.startsWith(root + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile() || (videosOnly && !isVideo)) {
+    if (!full.startsWith(root + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
       throw new HttpError(404, 'Không tìm thấy file.');
     }
     // Only videos play inline; everything else downloads so its content never runs on this origin.
@@ -705,138 +695,6 @@ export function createApp(config) {
 
   api.get('/orders/:id/output', (req, res) => sendOutput(requireOrder(req.params.id), req, res));
 
-  // Client API: every order lookup is scoped to the signed-in client, and only presentForClient's fields leave.
-
-  clientApi.use((req, res, next) => {
-    req.client = auth.client(req);
-    if (!req.client) return res.status(401).json({ error: 'Cần đăng nhập.' });
-    next();
-  });
-
-  clientApi.post('/logout', (req, res) => auth.logout(req, res));
-  clientApi.get('/styles', (req, res) => res.json(clientStylesMap(effectiveConfig.skillsDir)));
-  clientApi.get('/style-hints', (req, res) => res.json(styleHintsMap(effectiveConfig.skillsDir, true)));
-  clientApi.get('/contact', (req, res) => res.json({ zalo: effectiveConfig.zaloUrl ?? null }));
-
-  const findClientOrder = (req) => {
-    const order = getOrder.get(req.params.id);
-    if (!order || order.client_id !== req.client.id) throw new HttpError(404, 'Không tìm thấy order.');
-    return order;
-  };
-
-  const videoOutputs = (order) => listFiles(path.join(orderDir(config, order.id), 'output'))
-    .filter((file) => file.isVideo)
-    .sort((a, b) => b.modified - a.modified);
-
-  // Claude's replies, errors and logs carry machine paths and internal details, so clients only ever get status and video.
-  const presentForClient = (order) => ({
-    id: order.id,
-    title: order.title,
-    style: order.style,
-    status: order.status,
-    progress: order.progress,
-    started_at: order.started_at,
-    finished_at: order.finished_at,
-    brief: order.brief,
-    result_text: null,
-    error: null,
-    denials: [],
-    files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
-  });
-
-  const presentClientDetail = (order) => ({
-    ...presentForClient(order),
-    outputs: videoOutputs(order),
-    messages: messagesOf.all(order.id).filter((message) => message.role === 'user'),
-    marks: marksOf.all(order.id),
-  });
-
-  const countClientOrders = (clientId, statuses) => db.prepare(
-    `SELECT count(*) AS total FROM orders WHERE client_id = ? AND status IN (${statuses.map(() => '?').join(', ')})`,
-  ).get(clientId, ...statuses).total;
-
-  const limitClientRuns = (req) => {
-    if (countClientOrders(req.client.id, ['queued', 'running']) >= CLIENT_MAX_RUNNING) {
-      throw new HttpError(429, `Bạn đang có ${CLIENT_MAX_RUNNING} video đang làm, hãy đợi xong rồi gửi tiếp.`);
-    }
-  };
-
-  clientApi.get('/orders', (req, res) => {
-    const orders = db.prepare('SELECT * FROM orders WHERE client_id = ? ORDER BY id DESC').all(req.client.id);
-    res.json(orders.map((order) => ({ ...presentForClient(order), demo: videoOutputs(order)[0] ?? null })));
-  });
-
-  // No paths: those would let a client point Claude at files on this machine. The brief reaches Claude under the same client rule as their feedback.
-  clientApi.post('/orders', (req, res) => {
-    if (countClientOrders(req.client.id, ['pending']) >= CLIENT_MAX_PENDING) {
-      throw new HttpError(429, 'Bạn có nhiều order chưa gửi, hãy hoàn tất các order đó trước.');
-    }
-    const allowedStyles = Object.keys(clientStylesMap(effectiveConfig.skillsDir));
-    const { lastInsertRowid } = db.prepare('INSERT INTO orders (title, style, runner, brief, client_id) VALUES (?, ?, ?, ?, ?)').run(
-      text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
-      oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
-      defaultRunner,
-      text(req.body?.brief, 'prompt', { max: CLIENT_BRIEF_MAX }),
-      req.client.id,
-    );
-    fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
-    res.status(201).json(presentForClient(getOrder.get(lastInsertRowid)));
-  });
-
-  clientApi.get('/orders/:id', (req, res) => res.json(presentClientDetail(findClientOrder(req))));
-
-  clientApi.patch('/orders/:id', (req, res) => {
-    const order = findClientOrder(req);
-    if (order.status !== 'pending') throw new HttpError(409, 'Order này đã gửi nên không sửa được.');
-    const allowedStyles = Object.keys(clientStylesMap(effectiveConfig.skillsDir));
-    const nextStyle = req.body?.style !== undefined ? oneOf(req.body.style, allowedStyles, 'Style') : order.style;
-    db.prepare('UPDATE orders SET title = ?, style = ?, brief = ? WHERE id = ?').run(
-      text(req.body?.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
-      nextStyle,
-      text(req.body?.brief ?? order.brief, 'prompt', { max: CLIENT_BRIEF_MAX }),
-      order.id,
-    );
-    res.json(presentForClient(getOrder.get(order.id)));
-  });
-
-  clientApi.post('/orders/:id/files', (req, res, next) => {
-    if (findClientOrder(req).status !== 'pending') throw new HttpError(409, 'Chỉ thêm file trước khi gửi order.');
-    next();
-  }, upload.array('files'), (req, res) => {
-    saveUploads(req);
-    res.status(201).json(presentForClient(getOrder.get(req.params.id)));
-  });
-
-  clientApi.post('/orders/:id/approve', (req, res) => {
-    const order = findClientOrder(req);
-    const rolls = new Set(filesOf.all(order.id).map((file) => file.roll));
-    const problem = sourceError(rolls.has('a'), rolls.has('b'), rolls.has('v'));
-    if (problem) throw new HttpError(400, problem);
-    limitClientRuns(req);
-    transition(order.id, ['pending'], 'queued', ", approved_at = datetime('now')");
-    worker.tick();
-    res.json(presentForClient(getOrder.get(order.id)));
-  });
-
-  clientApi.post('/orders/:id/cancel', (req, res) => {
-    const order = findClientOrder(req);
-    cancelOrder(order);
-    res.json(presentForClient(getOrder.get(order.id)));
-  });
-
-  clientApi.post('/orders/:id/messages', (req, res) => {
-    const order = findClientOrder(req);
-    limitClientRuns(req);
-    sendRevision(order, text(req.body?.text, 'nội dung', { required: true }));
-    worker.tick();
-    res.status(201).json(presentForClient(getOrder.get(order.id)));
-  });
-
-  mountMarks(clientApi, findClientOrder, limitClientRuns);
-
-  clientApi.get('/orders/:id/output', (req, res) => sendOutput(findClientOrder(req), req, res, true));
-
-  app.use('/api/client', clientApi);
   app.use('/api', api);
 
   app.use((err, req, res, next) => {

@@ -5,10 +5,8 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { hashPassword } from '../src/auth.js';
 import { buildDraft, validatePlan } from '../src/capcut.js';
 import { buildArgs, buildPrompt } from '../src/claude.js';
-import { openDb } from '../src/db.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
 
@@ -19,7 +17,6 @@ let base;
 let server;
 let close;
 let adminCookie = '';
-let clientCookie = '';
 
 const cookieOf = (res) => res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
 
@@ -90,7 +87,6 @@ before(async () => {
   seedSkill('active-one', {
     enabled: true,
     adminLabel: 'Active One',
-    clientLabel: 'Gói Một',
     hint: 'Mô tả gói một',
     capcutMode: 'native',
     allowWebImages: false,
@@ -98,7 +94,6 @@ before(async () => {
   seedSkill('admin-only', {
     enabled: true,
     adminLabel: 'Admin Only',
-    clientLabel: null,
     hint: 'Chỉ admin thấy',
     capcutMode: 'plan',
     allowWebImages: true,
@@ -106,13 +101,8 @@ before(async () => {
   seedSkill('hidden-one', {
     enabled: false,
     adminLabel: 'Hidden One',
-    clientLabel: 'Ẩn',
     hint: 'Đang tắt',
   });
-
-  const db = openDb(dataDir);
-  db.prepare('INSERT INTO clients (username, name, password_hash) VALUES (?, ?, ?)').run('khach', 'Khách', hashPassword('pass-khach'));
-  db.close();
 
   const created = createApp({
     password: 'admin-pass',
@@ -133,11 +123,6 @@ before(async () => {
     headers: { 'x-app-request': '1', 'content-type': 'application/json' },
     body: JSON.stringify({ password: 'admin-pass' }),
   })));
-  clientCookie = cookieOf((await fetch(`${base}/api/login`, {
-    method: 'POST',
-    headers: { 'x-app-request': '1', 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'khach', password: 'pass-khach' }),
-  })));
 });
 
 after(async () => {
@@ -146,21 +131,12 @@ after(async () => {
   fs.rmSync(path.dirname(dataDir), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-test('styles and hints reflect enabled skills and respect admin vs client visibility', async () => {
-  const adminStyles = (await call('/api/styles')).data;
-  assert.deepEqual(Object.keys(adminStyles), ['auto', 'active-one', 'admin-only']);
-  const adminHints = (await call('/api/style-hints')).data;
-  assert.equal(adminHints['active-one'], 'Mô tả gói một');
-
-  const clientStyles = (await call('/api/client/styles', { cookie: clientCookie })).data;
-  assert.deepEqual(Object.keys(clientStyles), ['auto', 'active-one']);
-
-  // Client cannot order disabled or admin-only skill
-  assert.equal((await call('/api/client/orders', { method: 'POST', body: { title: 'X', style: 'admin-only' }, cookie: clientCookie })).status, 400);
-  assert.equal((await call('/api/client/orders', { method: 'POST', body: { title: 'X', style: 'hidden-one' }, cookie: clientCookie })).status, 400);
-
-  // Client cannot access admin skill endpoints
-  assert.equal((await call('/api/skills', { cookie: clientCookie })).status, 401);
+test('styles and hints list the enabled skills, and a disabled skill cannot be ordered', async () => {
+  const styles = (await call('/api/styles')).data;
+  assert.deepEqual(Object.keys(styles), ['auto', 'active-one', 'admin-only']);
+  const hints = (await call('/api/style-hints')).data;
+  assert.equal(hints['active-one'], 'Mô tả gói một');
+  assert.equal((await call('/api/orders', { method: 'POST', body: { title: 'X', style: 'hidden-one' } })).status, 400);
 });
 
 test('all AI runners receive the central skills directory and exact SKILL.md path', () => {
@@ -280,7 +256,6 @@ test('buildPrompt uses prep_summary.md fast-path and worker runs skill preproces
   const prepSkillDir = seedSkill('prep-skill', {
     enabled: true,
     adminLabel: 'Prep Skill',
-    clientLabel: 'Prep',
     hint: 'Has preprocess',
     capcutMode: 'native',
   });
@@ -548,7 +523,6 @@ test('worker updates order_files stored_path and size when preprocess replaces h
   const repSkillDir = seedSkill('replace-upload-skill', {
     enabled: true,
     adminLabel: 'Replace Upload',
-    clientLabel: 'Replace Upload',
     hint: 'Replaces heavy upload',
     capcutMode: 'native',
   });

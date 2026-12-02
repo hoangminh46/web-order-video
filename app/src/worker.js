@@ -14,6 +14,15 @@ const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
 const DEFAULT_RUN_MS = { first: 30 * 60_000, revision: 15 * 60_000, storyboard: 8 * 60_000, build: 25 * 60_000 };
 const MIN_EXPECTED_MS = 60_000;
 const PROGRESS_TICK_MS = 5_000;
+
+// Gemini's response joins every message of the run, narration included; only the closing report belongs to the user.
+export function geminiReport(response, lastStep) {
+  const text = response.replace(PROGRESS_MARK, '').trim();
+  const start = Math.max(text.lastIndexOf('**Kết quả:**'), text.lastIndexOf('**Đã sửa:**'));
+  if (start >= 0) return text.slice(start);
+  const last = lastStep.replace(PROGRESS_MARK, '').trim();
+  return last && text.endsWith(last) ? last : text;
+}
 const CAPCUT_POLL_MS = 30_000;
 const CAPCUT_RETRY_REQUEST = 'Lượt vừa rồi chưa xuất project CapCut. Không cần sửa video demo, hãy xuất project CapCut theo đúng quy tắc bên dưới.';
 
@@ -343,6 +352,7 @@ export function createWorker(db, config) {
 
       let agyStepIndex = null;
       let agyStepText = '';
+      let agyLastStep = '';
       let agyStarted = false;
       let stderrText = '';
 
@@ -381,7 +391,10 @@ export function createWorker(db, config) {
               }
               if (update.state === 'DONE') {
                 const cleaned = agyStepText.replace(PROGRESS_MARK, '').trim();
-                if (cleaned) log.write(`${cleaned}\n`);
+                if (cleaned) {
+                  log.write(`${cleaned}\n`);
+                  agyLastStep = cleaned;
+                }
               }
             } else if (update.step_type === 'tool' && update.state === 'ACTIVE') {
               const summary = describeAgyToolInput(update.tool_info?.parameters);
@@ -402,7 +415,7 @@ export function createWorker(db, config) {
             if (result.status === 'ERROR') {
               state.resultError = result.error || result.response || 'Gemini báo lỗi.';
             } else {
-              state.resultText = result.response?.replace(PROGRESS_MARK, '').trim() ?? null;
+              state.resultText = result.response == null ? null : geminiReport(result.response, agyLastStep);
             }
             return;
           }

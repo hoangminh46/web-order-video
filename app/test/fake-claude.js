@@ -28,7 +28,7 @@ if (prompt.includes('MODE_CAPCUT')) {
   stageDraft('capcut', buildDraft({ canvas: [1080, 1920], font: 'C:/Windows/Fonts/arial.ttf', tracks: [{ type: 'text', items: [{ text: 'chữ', at: 0, dur: 1 }] }] }));
 }
 
-if (prompt.includes('MODE_STORYBOARD') || prompt.includes('Chủ máy góp ý kịch bản')) {
+if (prompt.includes('MODE_STORYBOARD') || prompt.includes('Người dùng góp ý kịch bản')) {
   // Stands in for the agent and storyboard.py: a storyboard plus a passing check, and no video.
   fs.mkdirSync('work', { recursive: true });
   fs.writeFileSync('work/storyboard.json', JSON.stringify({ message: 'Bồn cầu tiết kiệm nước', beats: [{ role: 'hook', s: 0, e: 2, line: 'xin chào', intent: 'mở đầu' }] }));

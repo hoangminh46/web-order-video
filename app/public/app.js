@@ -1,11 +1,12 @@
-// Who is signed in decides which API and which screens this page uses; signing in or out reloads the page.
+// Every account sees the same screens; signing in or out reloads the page.
 const ME = await fetch('/api/me').then((res) => res.json()).catch(() => ({ authenticated: false }));
-const CLIENT = ME.role === 'client';
-const API_BASE = CLIENT ? '/api/client' : '/api';
-const EDITOR = CLIENT ? 'Editor' : 'Agent';
+const API_BASE = '/api';
+const EDITOR = 'Agent';
+// Must match REPORT_SEPARATOR in src/claude.js: the agent's report puts its technical part after this line.
+const REPORT_SEPARATOR = '--- Chi tiết kỹ thuật ---';
 const RUNNER_NAMES = { claude: 'Claude', gemini: 'Gemini' };
-const runnerName = () => (CLIENT ? 'Editor' : 'Agent');
-const statusLabel = (order) => (order.status === 'running' && !CLIENT ? 'Agent đang edit' : ORDER_STATUS[order.status]);
+const runnerName = () => 'Agent';
+const statusLabel = (order) => (order.status === 'running' ? 'Agent đang edit' : ORDER_STATUS[order.status]);
 
 const root = document.getElementById('root');
 const dialog = document.getElementById('dialog');
@@ -22,7 +23,8 @@ const ORDER_STATUS = {
 const ACTIVE = ['queued', 'running'];
 const FINISHED = ['done', 'failed', 'cancelled'];
 const POLL_MS = 3000;
-if (CLIENT) ORDER_STATUS.running = 'Đang edit';
+const ORDER_PAGE_SIZE = 5;
+const SESSION_PAGE_SIZE = 5;
 
 const state = {
   authed: false,
@@ -41,6 +43,8 @@ const state = {
   baseTitle: 'Web Order Video',
   orderFilter: 'all',
   orderSearch: '',
+  orderPage: 1,
+  sessionPage: 1,
 };
 // What is on screen now; a page that was left must not be updated by a late response.
 let page = null;
@@ -74,8 +78,7 @@ const ICONS = {
   film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4',
   back: 'M19 12H5m6-6-6 6 6 6',
   send: 'M12 19V5m-6 6 6-6 6 6',
-  pause: 'M9 5v14M15 5v14',
-  flag: 'M6 21V4m0 1h11l-2.5 4 2.5 4H6',
+  pause: 'M9 5v14M15 5v14',  flag: 'M6 21V4m0 1h11l-2.5 4 2.5 4H6',
   close: 'M6 6l12 12M18 6 6 18',
   chat: 'M21 12a8 8 0 0 1-8 8H4l2.2-3A8 8 0 1 1 21 12z',
   pencil: 'M4 20h4L19 9l-4-4L4 16v4z',
@@ -97,6 +100,8 @@ const ICONS = {
   download: 'M12 4v11m0 0-4-4m4 4 4-4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2',
   trash: 'M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6h12z',
   chevronDown: 'm6 9 6 6 6-6',
+  video: 'M2 7a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7zM17 10l5-3v10l-5-3v-4z',
+  mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8',
 };
 
 const NOTIFY_STORAGE_KEY = 'bltk_notify';
@@ -193,7 +198,7 @@ function notifyOrderComplete(order) {
   const isStoryboard = order.status === 'storyboard';
   const title = isFailed ? `Order gặp lỗi: ${order.title}` : isStoryboard ? `Kịch bản chờ duyệt: ${order.title}` : `Hoàn thành: ${order.title}`;
   const body = isFailed
-    ? (CLIENT ? 'Hãy mở order để xem chi tiết hoặc gửi góp ý.' : (order.error || 'Hãy kiểm tra lỗi trong chi tiết order.'))
+    ? (order.error || 'Hãy kiểm tra lỗi trong chi tiết order.')
     : isStoryboard ? 'Bấm để xem và duyệt kịch bản.' : 'Bấm để xem kết quả.';
 
   playDoneChime(isFailed);
@@ -350,7 +355,10 @@ const formatElapsed = (ms) => {
 };
 
 // Claude reports in Markdown; only bold and inline code matter here, and nothing is parsed as HTML.
-const inlineText = (value) => value.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map((part) => {
+// Links point at paths on the server machine, so only their label is shown.
+const inlineText = (value) => value.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\))/).map((part) => {
+  const link = part.match(/^\[([^\]\n]+)\]\([^)\n]+\)$/);
+  if (link) return h('code', {}, link[1]);
   if (part.startsWith('**') && part.endsWith('**') && part.length > 4) return h('strong', {}, part.slice(2, -2));
   if (part.startsWith('`') && part.endsWith('`') && part.length > 2) return h('code', {}, part.slice(1, -1));
   return part;
@@ -522,7 +530,7 @@ function renderNotifyButton() {
 function applySidebarStats() {
   if (!shellRefs) return;
   const { activeOrderCount: active, runningOrderCount: running, queuedOrderCount: queued } = state;
-  const badges = [shellRefs.navEditBadge, shellRefs.subOrdersBadge, shellRefs.subSessionsBadge].filter(Boolean);
+  const badges = [shellRefs.navEditBadge];
   for (const badge of badges) {
     badge.hidden = active === 0;
     badge.textContent = String(active);
@@ -535,7 +543,7 @@ function applySidebarStats() {
         queued > 0 ? `${queued} xếp hàng` : null,
       ].filter(Boolean).join(' · ');
       shellRefs.sidefoot.replaceChildren(
-        h('a', { class: 'sidefoot-status is-active', href: CLIENT ? '#/orders' : '#/sessions' },
+        h('a', { class: 'sidefoot-status is-active', href: '#/sessions' },
           h('span', { class: `sidefoot-dot ${running > 0 ? 'is-running' : ''}` }),
           h('span', {}, parts)));
     } else {
@@ -556,43 +564,19 @@ function syncGlobalOrders(orders) {
   applySidebarStats();
 }
 
-function shell(content, { title = 'Web Order Video', navKey = 'edit', subKey = 'orders', back = null, subnavExtra = null } = {}) {
+function shell(content, { title = 'Web Order Video', navKey = 'edit', back = null, subnavExtra = null } = {}) {
   const inEdit = navKey === 'edit';
   const navEditBadge = h('span', { class: 'nav-badge', hidden: true });
-  const subOrdersBadge = !CLIENT && inEdit ? h('span', { class: 'subnav-badge', hidden: true }) : null;
-  const subSessionsBadge = !CLIENT && inEdit ? h('span', { class: 'subnav-badge', hidden: true }) : null;
   const sidefoot = h('div', { class: 'sidefoot' });
-  if (state.editMenuOpen === undefined) state.editMenuOpen = true;
 
   const userName = ME.name || 'Admin';
   state.baseTitle = title === 'Web Order Video' ? title : `${title} — Web Order Video`;
   updateDocumentTitle();
 
-  shellRefs = { navEditBadge, subOrdersBadge, subSessionsBadge, sidefoot };
+  shellRefs = { navEditBadge, sidefoot };
 
-  let editNav;
-  if (CLIENT) {
-    editNav = h('a', { href: '#/orders', class: inEdit ? 'on' : '' }, icon('edit'), h('span', { class: 'nav-label' }, 'Order video'), navEditBadge);
-  } else {
-    const toggleBtn = h('button', {
-      type: 'button',
-      class: `nav-parent ${inEdit ? 'on' : ''}`,
-      'aria-expanded': state.editMenuOpen ? 'true' : 'false',
-      onclick: () => {
-        state.editMenuOpen = !state.editMenuOpen;
-        editNav.classList.toggle('is-collapsed', !state.editMenuOpen);
-        toggleBtn.setAttribute('aria-expanded', state.editMenuOpen ? 'true' : 'false');
-      },
-    }, icon('edit'), h('span', { class: 'nav-label' }, 'Edit video'), navEditBadge, h('span', { class: 'nav-chevron' }, icon('chevronDown')));
-
-    editNav = h('div', { class: `nav-group ${state.editMenuOpen ? '' : 'is-collapsed'}` },
-      toggleBtn,
-      h('div', { class: 'nav-sub-wrap' },
-        h('div', { class: 'nav-sub' },
-          h('a', { href: '#/orders', class: inEdit && subKey === 'orders' ? 'on' : '' }, icon('order'), h('span', { class: 'nav-label' }, 'Order video'), subOrdersBadge),
-          h('a', { href: '#/sessions', class: inEdit && subKey === 'sessions' ? 'on' : '' }, icon('task'), h('span', { class: 'nav-label' }, 'Sessions'), subSessionsBadge),
-          h('a', { href: '#/skills', class: inEdit && subKey === 'skills' ? 'on' : '' }, icon('troly'), h('span', { class: 'nav-label' }, 'Skills')))));
-  }
+  // shortcut: Skills is hidden from the nav (route #/skills still works); re-add a link here to bring it back.
+  const editNav = h('a', { href: '#/orders', class: inEdit ? 'on' : '' }, icon('edit'), h('span', { class: 'nav-label' }, 'Edit video'), navEditBadge);
 
   root.replaceChildren(h('div', { class: 'app' },
     h('nav', { class: 'sidebar' },
@@ -631,8 +615,8 @@ async function show() {
   const order = hash.match(/^#\/orders\/(\d+)(\/edit)?$/);
   try {
     if (hash === '#/theme') showTheme();
-    else if (hash === '#/sessions' && !CLIENT) await showSessions();
-    else if (hash === '#/skills' && !CLIENT) await showSkills();
+    else if (hash === '#/sessions') await showSessions();
+    else if (hash === '#/skills') await showSkills();
     else if (order?.[2]) await showOrderEdit(order[1]);
     else if (order) await showOrder(order[1]);
     else await showOrders();
@@ -680,8 +664,8 @@ function sheetRow(order) {
   const active = ACTIVE.includes(order.status);
   const running = order.status === 'running' && order.started_at;
   const demoUrl = order.demo && `${API_BASE}/orders/${order.id}/output?path=${encodeURIComponent(order.demo.path)}&inline=1&v=${order.demo.modified}#t=0.5`;
-  const selectMode = !CLIENT && Boolean(page?.selectMode);
-  const canDelete = !CLIENT && order.status !== 'running';
+  const selectMode = Boolean(page?.selectMode);
+  const canDelete = order.status !== 'running';
   const checked = selectMode && Boolean(page?.selectedIds?.has(order.id));
 
   const body = [
@@ -703,11 +687,11 @@ function sheetRow(order) {
         : h('span', { class: 'thumb-empty' }, icon('film')),
       demoUrl && !active ? h('span', { class: 'thumb-play' }, icon('play')) : null),
     h('span', { class: 'sheet-main' },
-      h('span', { class: 'sheet-title' }, order.title),
+      h('span', { class: 'sheet-title', title: order.title }, order.title),
       h('span', { class: 'sheet-meta' }, state.styles[order.style] ?? order.style,
-        !CLIENT && order.runner ? ` · ${RUNNER_NAMES[order.runner] ?? 'Agent'}` : null,
-        !CLIENT && order.started_at && order.finished_at ? h('span', { class: 'sheet-duration' }, ` · ${formatElapsed(sqliteTime(order.finished_at) - sqliteTime(order.started_at))}`) : null,
-        order.client_name ? ` · Client: ${order.client_name}` : null,
+        order.runner ? ` · ${RUNNER_NAMES[order.runner] ?? 'Agent'}` : null,
+        order.started_at && order.finished_at ? h('span', { class: 'sheet-duration' }, ` · ${formatElapsed(sqliteTime(order.finished_at) - sqliteTime(order.started_at))}`) : null,
+        order.client_name ? ` · Người tạo: ${order.client_name}` : null,
         running ? h('span', { class: 'elapsed', 'data-since': order.started_at }, ` · ${formatElapsed(Date.now() - sqliteTime(order.started_at))}`) : null),
       progressBar(order)),
     h('span', { class: 'sheet-side' },
@@ -762,17 +746,59 @@ function filterOrders(orders) {
   });
 }
 
-function renderSheet(orders, totalCount = orders.length, onResetFilter) {
+function pageRange(current, total) {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const out = [];
+  for (const p of sorted) {
+    if (out.length && p - out[out.length - 1] > 1) out.push('…');
+    out.push(p);
+  }
+  return out;
+}
+
+function renderPagination(currentPage, totalPages, onPageChange, ariaLabel = 'Phân trang danh sách order') {
+  if (totalPages <= 1) return null;
+  return h('nav', { class: 'sheet-pagination', 'aria-label': ariaLabel },
+    h('button', {
+      type: 'button',
+      class: 'page-btn',
+      disabled: currentPage <= 1,
+      'aria-label': 'Trang trước',
+      onclick: () => onPageChange(currentPage - 1),
+    }, '‹'),
+    ...pageRange(currentPage, totalPages).map((item) => (item === '…'
+      ? h('span', { class: 'page-dots', 'aria-hidden': 'true' }, '…')
+      : h('button', {
+          type: 'button',
+          class: `page-btn ${item === currentPage ? 'on' : ''}`,
+          'aria-current': item === currentPage ? 'page' : null,
+          onclick: () => onPageChange(item),
+        }, String(item)))),
+    h('button', {
+      type: 'button',
+      class: 'page-btn',
+      disabled: currentPage >= totalPages,
+      'aria-label': 'Trang sau',
+      onclick: () => onPageChange(currentPage + 1),
+    }, '›'));
+}
+
+function renderSheet(orders, totalCount = orders.length, onResetFilter, pagination = null) {
   if (!totalCount) return h('p', { class: 'card empty' }, 'Chưa có order nào. Demo sẽ hiện ở đây sau khi bạn gửi order đầu tiên.');
   if (!orders.length) {
     return h('div', { class: 'card empty' },
       h('p', {}, 'Không có order nào khớp bộ lọc hiện tại.'),
       onResetFilter ? h('button', { type: 'button', class: 'small', onclick: onResetFilter }, 'Xem tất cả') : null);
   }
-  return h('div', { class: 'sheet-list' }, orders.map(sheetRow));
+  return [
+    h('div', { class: 'sheet-list' }, orders.map(sheetRow)),
+    pagination,
+  ];
 }
 
-function rollInput(label, hint) {
+function rollInput(label, hint, iconName) {
   const picked = [];
   const list = h('div', { class: 'roll-file-list' });
   const summary = h('div', { class: 'roll-file-summary' });
@@ -788,7 +814,7 @@ function rollInput(label, hint) {
     }
     wrap.hidden = false;
     const totalSize = picked.reduce((sum, f) => sum + (f.size || 0), 0);
-    summary.replaceChildren(
+    summary.replaceChildren(...[
       h('span', { class: 'muted small' }, `${picked.length} file • ${formatSize(totalSize)}`),
       picked.length > 1 ? h('button', {
         type: 'button',
@@ -797,7 +823,8 @@ function rollInput(label, hint) {
           picked.length = 0;
           renderPicked();
         },
-      }, 'Bỏ tất cả') : null);
+      }, 'Bỏ tất cả') : null,
+    ].filter(Boolean));
 
     list.replaceChildren(...picked.map((file, index) => h('div', { class: 'file-row' },
       h('span', { class: 'file-name', title: file.name }, file.name),
@@ -842,8 +869,9 @@ function rollInput(label, hint) {
   }, fileInput, icon('upload'), 'Kéo file hoặc bấm để chọn');
   const section = h('section', { class: 'roll' },
     h('h3', {},
-      h('span', { class: `roll-chip roll-chip-${label[0].toLowerCase()}` }, label[0]),
-      label,
+      h('span', { class: 'roll-label' },
+        h('span', { class: `roll-chip roll-chip-${label[0].toLowerCase()}` }, icon(iconName)),
+        label),
       h('span', { class: 'muted' }, hint)),
     drop,
     wrap);
@@ -857,13 +885,119 @@ function rollInput(label, hint) {
 
 const BRIEF_MAX = 5000;
 const ROLL_NAMES = { a: 'A-roll', b: 'B-roll', v: 'giọng đọc' };
+// Hint text sits behind a "?" button: click "?" to toggle it, so the form stays short.
+let helpSeq = 0;
+function closeHelpTips(except = null) {
+  for (const openWrap of document.querySelectorAll('.help-wrap.open')) {
+    if (openWrap === except) continue;
+    openWrap.classList.remove('open');
+    openWrap.querySelector('.help-tip')?.setAttribute('aria-expanded', 'false');
+  }
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest?.('.help-wrap')) closeHelpTips();
+  if (!e.target.closest?.('.agent-select')) closeAgentSelects();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeHelpTips();
+    closeAgentSelects();
+  }
+});
+function closeAgentSelects(except = null) {
+  for (const openSelect of document.querySelectorAll('.agent-select.open')) {
+    if (openSelect === except) continue;
+    openSelect.classList.remove('open');
+    openSelect.querySelector('.agent-select-btn')?.setAttribute('aria-expanded', 'false');
+  }
+}
+window.addEventListener('resize', () => closeHelpTips());
+function positionHelpPop(btn, pop) {
+  pop.style.left = '';
+  pop.style.top = '';
+  pop.style.transform = '';
+  const pad = 12;
+  const gap = 8;
+  const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+  const btnRect = btn.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+
+  // Default: appear to the right of the "?" button. Fall back below/above only if right space is clipped (e.g. mobile).
+  if (popRect.right > window.innerWidth - pad) {
+    pop.style.transform = 'none';
+    pop.style.left = '0px';
+    pop.style.top = '0px';
+    const origin = pop.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - btnRect.bottom - pad - gap;
+    const spaceAbove = btnRect.top - pad - gap;
+    const openAbove = origin.height > spaceBelow && spaceAbove > spaceBelow;
+    const targetLeft = Math.min(Math.max(pad, btnRect.left - 6), Math.max(pad, window.innerWidth - origin.width - pad));
+    const targetTop = openAbove
+      ? Math.max(pad, btnRect.top - origin.height - gap)
+      : Math.min(btnRect.bottom + gap, Math.max(pad, window.innerHeight - origin.height - pad));
+    pop.style.left = `${Math.round((targetLeft - origin.left) / zoom)}px`;
+    pop.style.top = `${Math.round((targetTop - origin.top) / zoom)}px`;
+    return;
+  }
+
+  let dy = 0;
+  if (popRect.bottom > window.innerHeight - pad) dy = (window.innerHeight - pad) - popRect.bottom;
+  else if (popRect.top < pad) dy = pad - popRect.top;
+  if (dy !== 0) {
+    pop.style.transform = `translateY(calc(-50% + ${Math.round(dy / zoom)}px))`;
+  }
+}
+function renderHelpContent(pop, content) {
+  if (typeof content === 'string') {
+    pop.textContent = content;
+    return;
+  }
+  const nodes = [];
+  if (content?.lead) nodes.push(h('p', { class: 'help-lead' }, content.lead));
+  if (content?.items?.length) {
+    nodes.push(h('ul', { class: 'help-list' }, content.items.map((item) => h('li', {}, item))));
+  }
+  pop.replaceChildren(...nodes);
+}
+function helpTip(content) {
+  const id = `help-pop-${++helpSeq}`;
+  const pop = h('span', {
+    class: 'help-pop',
+    id,
+    role: 'tooltip',
+    // Keep clicks inside the tooltip from closing it via the document listener.
+    onclick: (e) => { e.stopPropagation(); },
+  });
+  renderHelpContent(pop, content);
+  const btn = h('button', {
+    type: 'button',
+    class: 'help-tip',
+    'aria-label': 'Xem gợi ý',
+    'aria-expanded': 'false',
+    'aria-describedby': id,
+    onclick: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeHelpTips(wrap);
+      const isOpen = wrap.classList.toggle('open');
+      btn.setAttribute('aria-expanded', String(isOpen));
+      if (isOpen) positionHelpPop(btn, pop);
+    },
+  }, '?');
+  const wrap = h('span', { class: 'help-wrap' }, btn, pop);
+  return wrap;
+}
 
 function orderForm(order, onDone) {
   const error = errorBox();
   const progressLabel = h('p', { class: 'muted small', hidden: true });
   const progress = h('progress', { max: 1, value: 0, hidden: true });
   const currentRunner = order?.runner ?? state.defaultRunner ?? 'claude';
-  const promptTitle = h('span', {}, `${CLIENT ? 'Yêu cầu' : 'Prompt'} cho ${runnerName()} (nên có)`);
+  const promptId = `order-brief-${helpSeq + 1}`;
+  const glossaryId = `order-glossary-${helpSeq + 1}`;
+  const promptTitle = h('span', {},
+    h('label', { for: promptId }, `Prompt cho ${runnerName()} (nên có)`),
+    helpTip('Ghi ngắn gọn nội dung, người nói, thứ tự cảnh và đoạn cần giữ hoặc cắt.'));
   const submit = h('button', { class: 'primary btn-big', type: 'submit' }, order ? 'Lưu và chạy' : `Gửi cho ${runnerName()} edit`);
   const tileLabel = (text) => {
     const m = String(text).match(/^(.+?)\s*\((.+)\)$/);
@@ -872,40 +1006,74 @@ function orderForm(order, onDone) {
       : h('span', { class: 'tile-body' }, h('span', { class: 'tile-name' }, text));
   };
   const runnerEntries = Object.entries(Object.keys(state.runners).length ? state.runners : RUNNER_NAMES);
-  const runners = CLIENT ? null : h('div', { class: 'runner-tiles', role: 'radiogroup', 'aria-label': 'Chọn Agent' },
-    runnerEntries.map(([value, label]) => h('label', { class: 'style-tile' },
-      h('input', {
-        type: 'radio',
-        name: 'runner',
-        value,
-        class: 'visually-hidden',
-        checked: value === currentRunner,
-      }),
-      tileLabel(label))));
+  const runnerSelect = (() => {
+    let selected = runnerEntries.some(([v]) => v === currentRunner) ? currentRunner : (runnerEntries[0]?.[0] ?? 'claude');
+    const labelText = (val) => runnerEntries.find(([v]) => v === val)?.[1] ?? val;
+    const btnLabel = h('span', { class: 'agent-select-label' }, labelText(selected));
+    const btn = h('button', {
+      type: 'button',
+      class: 'agent-select-btn',
+      'aria-haspopup': 'listbox',
+      'aria-expanded': 'false',
+      'aria-label': 'Chọn Agent',
+      onclick: (e) => {
+        e.stopPropagation();
+        closeAgentSelects(wrap);
+        const isOpen = wrap.classList.toggle('open');
+        btn.setAttribute('aria-expanded', String(isOpen));
+      },
+    }, btnLabel, icon('chevronDown'));
+    const options = runnerEntries.map(([value, label]) => {
+      const opt = h('button', {
+        type: 'button',
+        role: 'option',
+        class: `agent-option ${value === selected ? 'on' : ''}`,
+        'aria-selected': value === selected ? 'true' : 'false',
+        onclick: () => {
+          selected = value;
+          btnLabel.textContent = label;
+          for (const item of options) {
+            const active = item === opt;
+            item.classList.toggle('on', active);
+            item.setAttribute('aria-selected', active ? 'true' : 'false');
+          }
+          closeAgentSelects();
+          btn.focus();
+        },
+      }, tileLabel(label), icon('check'));
+      return opt;
+    });
+    const menu = h('div', { class: 'agent-select-menu', role: 'listbox', 'aria-label': 'Chọn Agent' }, ...options);
+    const wrap = h('div', { class: 'agent-select' }, btn, menu);
+    Object.defineProperty(wrap, 'value', { get: () => selected });
+    return wrap;
+  })();
   const title = h('input', { name: 'title', value: order?.title ?? '', required: true, maxLength: 300, placeholder: 'Ví dụ: Video giới thiệu quán' });
   const prompt = h('textarea', {
+    id: promptId,
     name: 'brief',
     rows: 3,
     maxLength: BRIEF_MAX,
     placeholder: 'Ví dụ: Video về quán phở, chị áo đỏ là chủ quán. Quay theo thứ tự tên file. Giữ đoạn nói về giá, cắt đoạn đi lấy đồ. Kết bằng lời mời ghé quán.',
   }, order?.brief ?? '');
-  const glossary = CLIENT ? null : h('textarea', {
+  const glossary = h('textarea', {
+    id: glossaryId,
     name: 'glossary',
     rows: 2,
     maxLength: 2000,
     placeholder: 'Ví dụ: BANLETAIKHO, bồn cầu VF-1862, Eco-X, 3.990.000đ, 123 Nguyễn Trãi',
   }, order?.glossary ?? '');
-  const review = CLIENT ? null : h('input', { type: 'checkbox', name: 'storyboard_review', checked: Boolean(order?.storyboard_review) });
-  const aRoll = rollInput('A-roll', 'cảnh người nói');
-  const bRoll = rollInput('B-roll', 'cảnh chèn');
-  const voice = rollInput('Giọng đọc', 'file ghi âm, tuỳ chọn');
+  const review = h('input', { type: 'checkbox', name: 'storyboard_review', checked: Boolean(order?.storyboard_review) });
+  const aRoll = rollInput('A-roll', 'cảnh người nói', 'video');
+  const bRoll = rollInput('B-roll', 'cảnh chèn', 'film');
+  const voice = rollInput('Giọng đọc', 'file ghi âm, tuỳ chọn', 'mic');
   aRoll.section.addEventListener('source', (e) => {
     if (!title.value.trim()) title.value = e.detail.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
   });
 
   const styleKeys = Object.keys(state.styles);
   const currentStyle = styleKeys.includes(order?.style) ? order.style : (styleKeys.includes('auto') ? 'auto' : styleKeys[0] ?? 'auto');
-  const styleHint = h('p', { class: 'muted small style-hint' }, state.styleHints[currentStyle] ?? '');
+  const styleHelp = helpTip(state.styleHints[currentStyle] ?? '');
   const styles = h('div', { class: 'style-tiles', role: 'radiogroup', 'aria-label': 'Style edit' },
     Object.entries(state.styles).map(([value, label]) => h('label', { class: 'style-tile' },
       h('input', {
@@ -915,7 +1083,7 @@ function orderForm(order, onDone) {
         class: 'visually-hidden',
         checked: value === currentStyle,
         onchange: () => {
-          styleHint.textContent = state.styleHints[value] ?? '';
+          styleHelp.querySelector('.help-pop').textContent = state.styleHints[value] ?? '';
         },
       }),
       tileLabel(label))));
@@ -948,7 +1116,7 @@ function orderForm(order, onDone) {
       const body = {
         title: title.value,
         style: styles.querySelector('input:checked').value,
-        ...(runners ? { runner: runners.querySelector('input:checked').value } : {}),
+        ...(runnerSelect ? { runner: runnerSelect.value } : {}),
         brief: prompt.value,
         ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
       };
@@ -970,20 +1138,24 @@ function orderForm(order, onDone) {
       }
     },
   },
-  h('label', { class: 'field' }, h('span', {}, 'Tên video'), title),
+  runnerSelect
+    ? h('div', { class: 'title-agent-row' },
+        h('label', { class: 'field' }, h('span', {}, 'Tên video'), title),
+        h('div', { class: 'field' }, h('span', {}, 'Chọn Agent'), runnerSelect))
+    : h('label', { class: 'field' }, h('span', {}, 'Tên video'), title),
   h('div', { class: 'rolls-grid' }, aRoll.section, bRoll.section, voice.section),
-  runners ? h('div', { class: 'field' }, h('span', {}, 'Chọn Agent'), runners) : null,
-  h('div', { class: 'field' }, h('span', {}, 'Style edit'), styles, styleHint),
-  h('label', { class: 'field' },
+  h('div', { class: 'field' }, h('span', {}, 'Style edit', styleHelp), styles),
+  h('div', { class: 'field' },
     promptTitle,
-    prompt,
-    h('span', { class: 'muted small' }, 'Gợi ý: nêu nội dung chính, thứ tự clip và đoạn cần giữ/cắt.')),
-  glossary ? h('label', { class: 'field' },
-    h('span', {}, 'Tên riêng, mã sản phẩm, giá (tuỳ chọn)'),
-    glossary,
-    h('span', { class: 'muted small' }, 'Giúp nhận diện lời nói đúng chính tả và giữ chữ trên video không sai tên, sai giá.')) : null,
-  review ? h('label', { class: 'check-field' }, review,
-    h('span', {}, 'Duyệt kịch bản trước khi dựng', h('span', { class: 'muted small' }, ` (${runnerName()} dừng lại sau khi lên kịch bản, bạn duyệt xong mới dựng)`))) : null,
+    prompt),
+  glossary ? h('div', { class: 'field' },
+    h('span', {},
+      h('label', { for: glossaryId }, 'Tên riêng, mã sản phẩm, giá (tuỳ chọn)'),
+      helpTip('Nhập tên thương hiệu, mã sản phẩm, giá… (cách nhau bằng dấu phẩy) để AI nhận diện giọng nói và viết đúng chính tả.')),
+    glossary) : null,
+  review ? h('div', { class: 'check-field' },
+    h('label', { class: 'check-label' }, review, h('span', {}, 'Duyệt kịch bản trước khi dựng')),
+    helpTip(`${runnerName()} sẽ lên kịch bản trước để bạn xem và duyệt, rồi mới dựng video.`)) : null,
   error,
   progressLabel,
   progress,
@@ -1003,6 +1175,7 @@ async function showOrders(prefetchedOrders = null) {
     hidden: !state.orderSearch,
     onclick: () => {
       state.orderSearch = '';
+      state.orderPage = 1;
       searchInput.value = '';
       clearSearch.hidden = true;
       updateOrderList(page.orders);
@@ -1017,6 +1190,7 @@ async function showOrders(prefetchedOrders = null) {
     'aria-label': 'Tìm order',
     oninput: () => {
       state.orderSearch = searchInput.value;
+      state.orderPage = 1;
       clearSearch.hidden = !state.orderSearch;
       updateOrderList(page.orders);
     },
@@ -1024,7 +1198,7 @@ async function showOrders(prefetchedOrders = null) {
   const toolbar = h('div', { class: 'sheet-toolbar' },
     filters,
     h('div', { class: 'sheet-search-wrap' }, icon('search'), searchInput, clearSearch));
-  const selectBtn = CLIENT ? null : h('button', {
+  const selectBtn = h('button', {
     type: 'button',
     class: 'ghost small sheet-select-btn',
     onclick: () => {
@@ -1033,18 +1207,25 @@ async function showOrders(prefetchedOrders = null) {
       updateOrderList(page.orders);
     },
   }, 'Chọn nhiều');
-  const bulkBar = CLIENT ? null : h('div', { class: 'sheet-bulk', hidden: true });
+  const sessionsBtn = h('a', { class: 'button ghost small', href: '#/sessions', title: 'Theo dõi agent, hàng chờ, token' }, icon('task'), 'Quản lý phiên');
+  const bulkBar = h('div', { class: 'sheet-bulk', hidden: true });
 
   page = { kind: 'orders', list, count, filters, toolbar, selectBtn, bulkBar, selectMode: false, selectedIds: new Set(), orders };
   shell(h('div', { class: 'home' },
     h('div', { class: 'home-col-form' },
       h('div', { class: 'home-head' }, h('h1', {}, 'Order mới')),
-      orderForm(null, () => showOrders())),
+      orderForm(null, () => {
+        state.orderPage = 1;
+        return showOrders();
+      })),
     h('div', { class: 'home-col-sheet' },
-      h('div', { class: 'home-head' }, h('h1', {}, 'Danh sách order'), count, selectBtn),
+      h('div', { class: 'home-head' },
+        h('h1', {}, 'Danh sách order'),
+        count,
+        h('div', { class: 'home-head-actions' }, selectBtn, sessionsBtn)),
       toolbar,
       bulkBar,
-      list)), { title: 'Order video', navKey: 'edit', subKey: 'orders' });
+      list)), { title: 'Order video', navKey: 'edit' });
   updateOrderList(orders);
 }
 
@@ -1067,6 +1248,7 @@ function updateOrderList(orders) {
       class: `filter-pill ${active ? 'on' : ''}`,
       onclick: () => {
         state.orderFilter = f.key;
+        state.orderPage = 1;
         updateOrderList(page.orders);
       },
     }, f.label, h('span', { class: 'filter-pill-count' }, String(counts[f.key])));
@@ -1117,14 +1299,28 @@ function updateOrderList(orders) {
   const resetFilter = () => {
     state.orderFilter = 'all';
     state.orderSearch = '';
+    state.orderPage = 1;
     const input = page.toolbar.querySelector('.sheet-search');
     const clear = page.toolbar.querySelector('.sheet-search-clear');
     if (input) input.value = '';
     if (clear) clear.hidden = true;
     updateOrderList(page.orders);
   };
+  const totalPages = Math.max(1, Math.ceil(filtered.length / ORDER_PAGE_SIZE));
+  if (state.orderPage > totalPages) state.orderPage = totalPages;
+  if (state.orderPage < 1) state.orderPage = 1;
+  const start = (state.orderPage - 1) * ORDER_PAGE_SIZE;
+  const paged = filtered.slice(start, start + ORDER_PAGE_SIZE);
+  const pagination = renderPagination(state.orderPage, totalPages, (nextPage) => {
+    state.orderPage = nextPage;
+    updateOrderList(page.orders);
+  });
   const selectedKey = page.selectMode ? [...page.selectedIds].sort((a, b) => a - b) : [];
-  patch(page.list, JSON.stringify([filtered, state.orderFilter, state.orderSearch, Boolean(page.selectMode), selectedKey]), () => renderSheet(filtered, orders.length, resetFilter));
+  patch(
+    page.list,
+    JSON.stringify([paged, state.orderPage, totalPages, state.orderFilter, state.orderSearch, Boolean(page.selectMode), selectedKey]),
+    () => renderSheet(paged, orders.length, resetFilter, pagination),
+  );
 }
 
 async function showOrderEdit(id) {
@@ -1140,7 +1336,7 @@ async function showOrderEdit(id) {
     orderForm(order, (saved) => {
       location.hash = `#/orders/${saved.id}`;
     }),
-  ], { title: `Sửa: ${order.title}`, navKey: 'edit', subKey: 'orders' });
+  ], { title: `Sửa: ${order.title}`, navKey: 'edit' });
 }
 
 // Order page
@@ -1150,10 +1346,10 @@ const bannerOf = (order) => {
   return ({
     pending: ['Chưa chạy', `Bấm Chạy để ${ai} bắt đầu edit.`],
     queued: ['Đang xếp hàng', `${ai} sẽ làm ngay khi xong order trước.`],
-    running: [CLIENT ? 'Đang edit video của bạn' : `${ai} đang làm`, CLIENT ? 'Bạn có thể đóng trang này, demo sẽ hiện ở đây khi xong.' : `Bạn có thể đóng trang này. ${ai} vẫn làm tiếp miễn là máy và server còn bật.`],
-    failed: ['Lần chạy này gặp lỗi', CLIENT ? 'Hãy gửi lại góp ý để thử tiếp, hoặc liên hệ qua Zalo.' : `Bạn có thể nhắn ${ai} để thử tiếp, hoặc làm lại từ đầu.`],
-    cancelled: ['Order đã huỷ', CLIENT ? 'Hãy gửi góp ý nếu muốn làm tiếp.' : `Bạn có thể nhắn ${ai} để làm tiếp, hoặc làm lại từ đầu.`],
-    storyboard: ['Kịch bản dựng đang chờ bạn duyệt', `Xem kịch bản bên dưới: duyệt để ${ai} dựng video, hoặc góp ý để ${ai} sửa kịch bản.`],
+    running: [`${ai} đang làm`, `Bạn có thể đóng trang này. ${ai} vẫn làm tiếp miễn là máy và server còn bật.`],
+    failed: ['Lần chạy này gặp lỗi', `Bạn có thể nhắn ${ai} để thử tiếp, hoặc làm lại từ đầu.`],
+    cancelled: ['Order đã huỷ', `Bạn có thể nhắn ${ai} để làm tiếp, hoặc làm lại từ đầu.`],
+    storyboard: ['Kịch bản dựng đang chờ bạn duyệt', `Bấm "Duyệt kịch bản" ở trên: duyệt để ${ai} dựng video, hoặc góp ý để ${ai} sửa kịch bản.`],
   })[order.status];
 };
 
@@ -1235,7 +1431,7 @@ function renderDemo(order) {
   return [
     !videos.length ? h('div', { class: `placeholder ${ACTIVE.includes(order.status) ? 'is-active' : ''}` }, icon('film'), h('span', {},
       order.status === 'done'
-        ? (CLIENT ? 'Bản demo chưa có video, hãy liên hệ qua Zalo.' : `${ai} không tạo video demo trong thư mục sản phẩm.`)
+        ? `${ai} không tạo video demo trong thư mục sản phẩm.`
         : ACTIVE.includes(order.status) || order.status === 'pending' ? `Demo sẽ hiện ở đây khi ${ai} làm xong.` : 'Lần chạy này chưa có demo.')) : null,
     showOutputsList ? h('div', { class: 'outputs' }, order.outputs.map((file) => h('div', { class: 'file-row' },
       h('span', { class: 'file-name' }, file.path),
@@ -1251,9 +1447,8 @@ function renderDemo(order) {
 
 const BEAT_ROLES = { hook: 'Hook', problem: 'Vấn đề', solution: 'Giải pháp', proof: 'Bằng chứng', detail: 'Chi tiết', offer: 'Ưu đãi', cta: 'Kêu gọi', other: 'Khác' };
 
-function renderStoryboard(order) {
+function openStoryboard(order) {
   const board = order.storyboard;
-  if (CLIENT || !board) return null;
   const waiting = order.status === 'storyboard';
   const ai = runnerName(order.runner);
   const check = board.check ?? {};
@@ -1280,14 +1475,19 @@ function renderStoryboard(order) {
     }
     try {
       await api(`/orders/${order.id}/storyboard`, { method: 'POST', body: { approve, text: note.value } });
+      dialog.close();
       await reloadOrder();
     } catch (err) {
       showError(error, err);
     }
   };
 
-  return h('details', { class: 'card fold storyboard', open: waiting },
-    h('summary', {}, `Kịch bản dựng (${board.beats.length} nhịp)`),
+  dialog.addEventListener('close', () => dialog.classList.remove('wide'), { once: true });
+  dialog.classList.add('wide');
+  dialog.replaceChildren(h('div', { class: 'storyboard' },
+    h('div', { class: 'storyboard-head' },
+      h('h2', {}, `Kịch bản dựng (${board.beats.length} nhịp)`),
+      h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: () => dialog.close() }, icon('close'))),
     board.message ? h('p', {}, h('strong', {}, 'Thông điệp: '), board.message) : null,
     board.audience ? h('p', { class: 'muted small' }, 'Người xem: ', board.audience) : null,
     (check.errors ?? []).length ? h('p', { class: 'error small' }, `Kiểm tra còn lỗi: ${check.errors.join(' · ')}`) : null,
@@ -1298,14 +1498,33 @@ function renderStoryboard(order) {
       error,
       h('div', { class: 'row end' },
         h('button', { type: 'button', onclick: send(false) }, 'Gửi góp ý'),
-        h('button', { type: 'button', class: 'primary', onclick: send(true) }, `Duyệt và để ${ai} dựng`))) : null);
+        h('button', { type: 'button', class: 'primary', onclick: send(true) }, `Duyệt và để ${ai} dựng`))) : null));
+  dialog.showModal();
 }
 
 function renderThread(order) {
   const ai = runnerName(order.runner);
-  const bubble = (role, label, text) => h('div', { class: `message ${role}` },
-    h('div', { class: 'muted small' }, label),
-    h('p', { class: 'prose' }, richText(text)));
+  const bubble = (role, label, raw) => {
+    const tidy = (value) => value.replace(/\n\s*\n(\s*\n)+/g, '\n\n').trim();
+    const cut = role === 'user' ? -1 : raw.indexOf(REPORT_SEPARATOR);
+    const text = tidy(cut < 0 ? raw : raw.slice(0, cut));
+    const tech = cut < 0 ? '' : tidy(raw.slice(cut + REPORT_SEPARATOR.length));
+    // Reports from before the standard have no separator, so long ones are clamped instead.
+    // shortcut: a length/line count stands in for measuring the rendered height.
+    const long = role !== 'user' && cut < 0 && (text.length > 360 || text.split('\n').length > 5);
+    const body = h('p', { class: `prose ${long ? 'is-clamped' : ''}` }, richText(text));
+    const more = long ? h('button', {
+      type: 'button',
+      class: 'link-button small',
+      onclick: () => {
+        more.textContent = body.classList.toggle('is-clamped') ? 'Xem thêm' : 'Thu gọn';
+      },
+    }, 'Xem thêm') : null;
+    const details = tech ? h('details', { class: 'message-tech' },
+      h('summary', {}, 'Chi tiết kỹ thuật'),
+      h('p', { class: 'prose small' }, richText(tech))) : null;
+    return h('div', { class: `message ${role}` }, h('div', { class: 'muted small' }, label), body, more, details);
+  };
   return [
     order.brief ? bubble('user', 'Yêu cầu ban đầu', order.brief) : null,
     order.result_text ? bubble('claude', ai, order.result_text) : null,
@@ -1314,19 +1533,27 @@ function renderThread(order) {
       ? h('p', { class: 'muted' }, 'Chưa có góp ý nào.') : null,
     ACTIVE.includes(order.status) ? h('div', { class: 'message claude typing' },
       h('div', { class: 'muted small' }, ai),
-      h('p', {}, order.status === 'queued' ? 'Đang chờ đến lượt…' : CLIENT ? 'Đang sửa, bản mới sẽ hiện khi xong…' : 'Đang làm, trả lời sẽ hiện ở đây…')) : null,
+      h('p', {}, order.status === 'queued' ? 'Đang chờ đến lượt…' : 'Đang làm, trả lời sẽ hiện ở đây…')) : null,
   ];
 }
 
 function renderComposer(order) {
   if (!FINISHED.includes(order.status) || !order.started_at) return null;
   const error = errorBox();
-  const send = h('button', { class: 'primary send', type: 'submit', 'aria-label': 'Gửi góp ý', title: 'Gửi góp ý (Enter)' }, icon('send'));
+  const badge = h('span', { class: 'send-count', hidden: true });
+  const send = h('button', { class: 'primary send', type: 'submit', 'aria-label': 'Gửi góp ý', title: 'Gửi góp ý (Enter)' }, icon('send'), badge);
+  const PLACEHOLDER = 'Ví dụ: đoạn đầu cắt nhanh hơn, phụ đề to hơn…';
+  // Marks change without rebuilding the composer, so updateOrder calls this after every reload.
+  page.syncComposer = () => {
+    const count = page.timeline.markCount();
+    badge.hidden = !count;
+    badge.textContent = String(count);
+    input.placeholder = count ? `Góp ý thêm (không bắt buộc), sẽ gửi kèm ${count} mark` : PLACEHOLDER;
+    send.title = count ? `Gửi góp ý kèm ${count} mark (Enter)` : 'Gửi góp ý (Enter)';
+  };
   const input = h('textarea', {
     rows: 1,
     'aria-label': 'Góp ý',
-    required: true,
-    placeholder: 'Ví dụ: đoạn đầu cắt nhanh hơn, phụ đề to hơn…',
     oninput: () => {
       input.style.height = 'auto';
       input.style.height = `${Math.min(input.scrollHeight, 110)}px`;
@@ -1343,10 +1570,20 @@ function renderComposer(order) {
     class: 'composer',
     onsubmit: async (e) => {
       e.preventDefault();
-      send.disabled = true;
       error.hidden = true;
+      const markPath = page.timeline.markPath();
+      if (!markPath && !input.value.trim()) {
+        showError(error, new Error('Hãy ghi góp ý hoặc đánh dấu trên timeline trước khi gửi.'));
+        return;
+      }
+      send.disabled = true;
       try {
-        await api(`/orders/${order.id}/messages`, { method: 'POST', body: { text: input.value } });
+        if (markPath) {
+          page.timeline.sent();
+          await api(`/orders/${order.id}/marks/send`, { method: 'POST', body: { path: markPath, text: input.value } });
+        } else {
+          await api(`/orders/${order.id}/messages`, { method: 'POST', body: { text: input.value } });
+        }
         await reloadOrder();
       } catch (err) {
         showError(error, err);
@@ -1356,6 +1593,7 @@ function renderComposer(order) {
   },
   error,
   h('div', { class: 'composer-row' }, input, send));
+  page.syncComposer();
   return form;
 }
 
@@ -1369,9 +1607,11 @@ function renderDenials(order) {
 }
 
 function renderOrderActions(order) {
-  if (CLIENT) return [];
   const id = order.id;
+  const waiting = order.status === 'storyboard';
   return [
+    order.storyboard ? act(waiting ? 'Duyệt kịch bản' : `Xem kịch bản (${order.storyboard.beats.length} nhịp)`,
+      () => openStoryboard(page.order), waiting ? 'primary small' : 'small') : null,
     FINISHED.includes(order.status) || order.status === 'storyboard' ? act('Làm lại từ đầu', async () => {
       const warning = order.messages.length ? ' Cuộc trò chuyện sửa sẽ bị xoá.' : '';
       if (!await ask(`Quay về bước chờ duyệt để chạy lại theo yêu cầu ban đầu?${warning}`, 'Làm lại')) return;
@@ -1733,14 +1973,9 @@ function createTimeline(orderId) {
     const canSend = FINISHED.includes(order.status) && order.started_at;
     return [
       h('ol', { class: 'tl-list' }, marks.map(renderMarkRow)),
-      h('div', { class: 'tl-footer' },
-        h('p', { class: 'muted small' }, canSend ? `Gửi xong, ${EDITOR} sửa trực tiếp và bản trước sẽ bị ghi đè.` : `${EDITOR} đang làm, hãy gửi khi lần chạy này xong.`),
-        act(`Gửi ${marks.length} mark cho ${EDITOR}`, async () => {
-          video.pause();
-          selectedId = null;
-          await api(`/orders/${orderId}/marks/send`, { method: 'POST', body: { path: file.path } });
-          await reloadOrder();
-        }, `primary ${canSend ? '' : 'is-disabled'}`)),
+      h('p', { class: 'muted small tl-footer' }, canSend
+        ? `${marks.length} mark sẽ được gửi cùng góp ý bên dưới. Gửi xong, ${EDITOR} sửa trực tiếp và bản trước sẽ bị ghi đè.`
+        : `${EDITOR} đang làm, hãy gửi khi lần chạy này xong.`),
     ];
   }
 
@@ -2041,7 +2276,7 @@ function createTimeline(orderId) {
   stage.addEventListener('fullscreenchange', () => {
     vpFsIcon.replaceChildren(icon(document.fullscreenElement === stage ? 'fullscreenExit' : 'fullscreen'));
   });
-  const panel = h('section', { class: 'card tl-panel', hidden: true },
+  const panel = h('div', { class: 'tl-panel', hidden: true },
     h('div', { class: 'tl-controls' },
       h('button', { type: 'button', class: 'small tl-icon', 'aria-label': 'Phát hoặc dừng', onclick: togglePlay }, playIcon),
       h('button', { type: 'button', class: 'small', title: 'Phím ,', onclick: () => { video.pause(); seek(video.currentTime - FRAME_SECONDS); } }, '−1 khung'),
@@ -2061,6 +2296,13 @@ function createTimeline(orderId) {
     stage,
     panel,
     select: selectFile,
+    // The file whose marks go out with the next message, or null when it has none.
+    markPath: () => (file && fileMarks().length ? file.path : null),
+    markCount: () => (file ? fileMarks().length : 0),
+    sent() {
+      video.pause();
+      selectedId = null;
+    },
     update(next) {
       order = next;
       const videos = next.outputs.filter((output) => output.isVideo);
@@ -2111,7 +2353,6 @@ async function showOrder(id) {
     error: errorBox(),
     banner: slot(''),
     capcut: slot(''),
-    storyboard: slot(''),
     demo: slot('demo'),
     thread: slot('thread'),
     chatStatus: slot('chat-status'),
@@ -2125,7 +2366,6 @@ async function showOrder(id) {
     current.banner,
     current.capcut,
     current.error,
-    current.storyboard,
     h('div', { class: 'order-grid' },
       h('div', { class: 'order-left' },
         h('div', { class: 'demo-wrap' }, current.timeline.stage, current.demo)),
@@ -2135,13 +2375,12 @@ async function showOrder(id) {
             h('h2', {}, `Trao đổi với ${runnerName(order.runner)}`),
             current.chatStatus),
           current.thread,
-          current.composer),
-        current.timeline.panel)),
+          current.timeline.panel,
+          current.composer))),
     current.denials,
   ], {
     title: order.title,
     navKey: 'edit',
-    subKey: 'orders',
     back: { href: '#/orders', label: 'Danh sách order' },
     subnavExtra: current.actions,
   });
@@ -2158,8 +2397,7 @@ function updateOrder(order) {
   page.timeline.update(order);
   patch(page.chatStatus, `${order.status}|${order.progress_label ?? ''}`, () => statusPill(order.status, statusLabel(order)));
   patch(page.banner, `${order.status}|${order.runner ?? ''}|${order.error}|${order.started_at}|${order.progress}|${order.progress_label}`, () => renderBanner(order));
-  if (!CLIENT) patch(page.capcut, `${order.capcut_status}|${order.capcut_name}`, () => renderCapcut(order));
-  patch(page.storyboard, JSON.stringify([order.status, order.storyboard]), () => renderStoryboard(order));
+  patch(page.capcut, `${order.capcut_status}|${order.capcut_name}`, () => renderCapcut(order));
   // The player lives in the timeline, so rebuilding this list never interrupts it.
   patch(page.demo, JSON.stringify([order.outputs.map((file) => [file.path, file.size, file.isVideo]), order.status]), () => renderDemo(order));
 
@@ -2170,8 +2408,9 @@ function updateOrder(order) {
   }
 
   patch(page.composer, `${FINISHED.includes(order.status) && Boolean(order.started_at)}|${order.messages.length}`, () => renderComposer(order));
+  if (page.composer.firstChild) page.syncComposer?.();
   patch(page.denials, JSON.stringify(order.denials), () => renderDenials(order));
-  patch(page.actions, `${order.status}|${order.messages.length}|${order.capcut_status ?? ''}|${order.style ?? ''}`, () => renderOrderActions(order));
+  patch(page.actions, `${order.status}|${order.messages.length}|${order.capcut_status ?? ''}|${order.style ?? ''}|${order.storyboard?.beats.length ?? ''}`, () => renderOrderActions(order));
 }
 
 // Skills
@@ -2184,7 +2423,6 @@ function renderSkillEditor(detail, onSaved, onCancel) {
   const errBox = errorBox();
   const enabled = h('input', { type: 'checkbox', checked: detail.enabled });
   const adminLabel = h('input', { value: detail.adminLabel ?? '', required: true, maxLength: 120 });
-  const clientLabel = h('input', { value: detail.clientLabel ?? '', placeholder: 'Để trống nếu ẩn khỏi khách', maxLength: 120 });
   const hint = h('input', { value: detail.hint ?? '', maxLength: 500 });
   const promptNote = h('textarea', { rows: 2, maxLength: 2000 }, detail.promptNote ?? '');
   const capcutMode = h('select', {},
@@ -2207,7 +2445,6 @@ function renderSkillEditor(detail, onSaved, onCancel) {
           body: {
             enabled: enabled.checked,
             adminLabel: adminLabel.value,
-            clientLabel: clientLabel.value.trim() ? clientLabel.value.trim() : null,
             hint: hint.value,
             promptNote: promptNote.value,
             capcutMode: capcutMode.value,
@@ -2226,7 +2463,6 @@ function renderSkillEditor(detail, onSaved, onCancel) {
   errBox,
   h('div', { class: 'skill-editor-grid' },
     h('label', { class: 'field' }, h('span', {}, 'Tên hiển thị (Admin)'), adminLabel),
-    h('label', { class: 'field' }, h('span', {}, 'Tên hiển thị cho Khách'), clientLabel),
     h('label', { class: 'field' }, h('span', {}, 'Mô tả ngắn (Hint)'), hint),
     h('label', { class: 'field' }, h('span', {}, 'Chế độ xuất CapCut'), capcutMode)),
   h('div', { class: 'row skill-checks' },
@@ -2528,7 +2764,6 @@ async function showSkills() {
               `ID: ${skill.id}`,
               ` · ${skill.capcutMode === 'native' ? 'CapCut Native' : 'Plan JSON'}`,
               skill.allowWebImages ? ' · Tìm ảnh web' : '',
-              skill.clientLabel ? ` · Khách thấy: "${skill.clientLabel}"` : ' · Ẩn với khách',
               skill.learnedFrom ? ` · Học từ: ${skill.learnedFrom}` : ''),
             skill.hint ? h('p', { class: 'muted small', style: 'margin:4px 0 0' }, skill.hint) : null),
           statusPill(skill.enabled ? 'done' : 'cancelled', skill.enabled ? 'Đang bật' : 'Đang tắt'),
@@ -2561,7 +2796,7 @@ async function showSkills() {
     errBox,
     learnCard,
     jobsSlot,
-    listSlot), { title: 'Skills', navKey: 'edit', subKey: 'skills' });
+    listSlot), { title: 'Skills', navKey: 'edit' });
   renderSkillsView();
 }
 
@@ -2578,24 +2813,27 @@ const formatTokens = (tokens) => {
 
 const sumRuns = (runs, field) => runs.reduce((total, run) => total + (run[field] ?? 0), 0);
 
-const runDuration = (run) => (run.finished_at ? formatElapsed(sqliteTime(run.finished_at) - sqliteTime(run.started_at)) : '');
+const runMs = (run) => (run.finished_at ? sqliteTime(run.finished_at) - sqliteTime(run.started_at) : 0);
 
+// Token and run time side by side; the run time sums finished runs only.
 function usageText(runs) {
   const tokens = sumRuns(runs, 'tokens');
-  const cost = sumRuns(runs, 'cost_usd');
-  return [tokens ? formatTokens(tokens) : null, cost ? `≈ $${cost.toFixed(2)}` : null].filter(Boolean).join(' · ');
+  const ms = runs.reduce((total, run) => total + runMs(run), 0);
+  return [tokens ? formatTokens(tokens) : null, ms ? `chạy ${formatElapsed(ms)}` : null].filter(Boolean).join(' · ');
 }
 
-function renderRunHistory(item) {
-  if (!item.runs.length) return null;
-  return h('details', { class: 'session-fold', 'data-fold': `runs-${item.id}` },
-    h('summary', {}, `Lịch sử ${item.runs.length} lượt`),
-    h('ul', { class: 'run-list' }, item.runs.map((run) => h('li', {},
+// One fold per card: run history first, the CLI resume command (advanced) last.
+function renderDetails(item) {
+  if (!item.runs.length && !item.resume_command) return null;
+  return h('details', { class: 'session-fold', 'data-fold': `details-${item.id}` },
+    h('summary', {}, item.runs.length ? `Xem chi tiết ${item.runs.length} lượt chạy` : 'Xem chi tiết'),
+    item.runs.length ? h('ul', { class: 'run-list' }, item.runs.map((run) => h('li', {},
       h('div', { class: 'run-head' },
         h('strong', {}, RUN_KIND[run.kind] ?? run.kind),
         h('span', { class: `run-status run-${run.status}` }, RUN_STATUS[run.status] ?? run.status),
-        h('span', { class: 'muted small' }, [runDuration(run), usageText([run]), run.model].filter(Boolean).join(' · '))),
-      run.request ? h('p', { class: 'muted small prose' }, run.request) : null))));
+        h('span', { class: 'muted small' }, usageText([run]))),
+      run.request ? h('p', { class: 'muted small prose' }, run.request) : null))) : null,
+    renderResume(item));
 }
 
 function renderResume(item) {
@@ -2615,8 +2853,8 @@ function renderResume(item) {
   }, 'Chép lệnh');
   const input = h('input', { readOnly: true, value: item.resume_command, 'aria-label': 'Lệnh mở session', spellcheck: false });
   const ai = runnerName(item.runner);
-  return h('details', { class: 'session-fold', 'data-fold': `resume-${item.id}` },
-    h('summary', {}, 'Mở session này trong CLI'),
+  return h('div', { class: 'session-resume' },
+    h('strong', { class: 'small' }, 'Nâng cao: mở tiếp trong CLI'),
     h('p', { class: 'muted small' }, `Dán lệnh vào PowerShell để tự nói chuyện tiếp với ${ai}. Đừng gửi feedback trên web trong lúc đang mở.`),
     h('div', { class: 'resume-row' }, input, copy));
 }
@@ -2636,56 +2874,82 @@ function sessionCard(item, error) {
       showError(error, err);
     }
   };
-  const usage = usageText(item.runs);
+  const running = item.status === 'running';
+  const queued = item.status === 'queued';
   const meta = [
-    item.runner ? ai : null,
-    item.client_name ? `Client: ${item.client_name}` : null,
-    item.session_id ? `Session ${item.session_id.slice(0, 8)}` : 'Chưa có session',
+    item.client_name ? `Người tạo: ${item.client_name}` : null,
+    queued ? `Vị trí ${item.queue_position} trong hàng chờ` : null,
     item.runs.length ? `${item.runs.length} lượt` : null,
-    usage || null,
+    usageText(item.runs) || null,
   ].filter(Boolean).join(' · ');
+  const capcut = CAPCUT_NOTES[item.capcut_status]?.(item.capcut_name)[0];
 
   return h('article', { class: 'card session-card' },
     h('div', { class: 'session-head' },
       h('div', { class: 'session-title' },
-        h('a', { href: `#/orders/${item.id}` }, item.title),
-        h('span', { class: 'muted small', title: item.session_id ?? '' }, meta)),
+        h('a', { href: `#/orders/${item.id}`, title: item.session_id ? `Session ${item.session_id}` : '' }, item.title),
+        meta ? h('span', { class: 'muted small' }, meta) : null),
       statusPill(item.status, statusLabel(item)),
-      item.status === 'running' ? h('button', { type: 'button', class: 'small danger-outline', onclick: stop }, 'Dừng') : null,
-      item.status === 'queued' ? h('button', { type: 'button', class: 'small', onclick: stop }, 'Bỏ khỏi hàng chờ') : null,
-      h('a', { class: 'button small session-open', href: `#/orders/${item.id}` }, 'Xem order ', h('span', { 'aria-hidden': 'true' }, '→'))),
-    item.status !== 'done' ? progressBar(item) : null,
-    CAPCUT_NOTES[item.capcut_status] ? h('p', { class: 'muted small' }, CAPCUT_NOTES[item.capcut_status](item.capcut_name)[0]) : null,
-    item.status === 'running' ? h('div', { class: 'session-live' },
-      h('span', { class: 'muted small' }, 'Đang chạy',
+      h('div', { class: 'session-actions' },
+        running ? h('button', { type: 'button', class: 'small danger-outline', onclick: stop }, 'Dừng') : null,
+        queued ? h('button', { type: 'button', class: 'small', onclick: stop }, 'Bỏ khỏi hàng chờ') : null,
+        h('a', { class: 'button small', href: `#/orders/${item.id}` }, 'Xem order'))),
+    running ? h('div', { class: 'session-live' },
+      progressBar(item),
+      h('p', { class: 'small' }, item.progress_label ? `Bước hiện tại: ${item.progress_label}` : 'Đang chạy',
         item.started_at ? h('span', { class: 'elapsed', 'data-since': item.started_at }, ` · ${formatElapsed(Date.now() - sqliteTime(item.started_at))}`) : null),
-      item.progress_label ? h('p', { class: 'small' }, `Bước hiện tại: ${item.progress_label}`) : null,
-      item.activity ? h('code', {}, item.activity) : null) : null,
-    item.status === 'queued' ? h('p', { class: 'muted small session-live' }, `Đang chờ, vị trí ${item.queue_position} trong hàng`) : null,
-    (item.runs.length || item.resume_command) ? h('div', { class: 'session-folds' }, renderRunHistory(item), renderResume(item)) : null);
+      item.activity ? h('p', { class: 'muted small session-activity', title: item.activity }, item.activity) : null) : null,
+    capcut ? h('p', { class: 'small session-note' }, capcut) : null,
+    renderDetails(item));
 }
 
-function renderSessions(items, error) {
-  if (!items.length) return h('p', { class: 'card empty' }, 'Chưa có session nào. Session xuất hiện khi Agent bắt đầu làm một order.');
-  const groups = [
+function groupSessions(items) {
+  return [
     ['Đang chạy', items.filter((item) => item.status === 'running')],
     ['Hàng chờ', items.filter((item) => item.status === 'queued').sort((a, b) => a.queue_position - b.queue_position)],
-    ['Đã chạy', items.filter((item) => !ACTIVE.includes(item.status))],
+    ['Đã kết thúc', items.filter((item) => !ACTIVE.includes(item.status))],
   ];
-  return groups.map(([title, list]) => (list.length ? h('section', { class: 'session-group' },
-    h('h2', {}, `${title} (${list.length})`),
-    list.map((item) => sessionCard(item, error))) : null));
+}
+
+function renderSessions(items, error, pagination = null) {
+  if (!items.length) return h('p', { class: 'card empty' }, 'Chưa có session nào. Session xuất hiện khi Agent bắt đầu làm một order.');
+  const groups = groupSessions(items);
+  return [
+    groups.map(([title, list]) => (list.length ? h('section', { class: 'session-group' },
+      h('h2', {}, title, h('span', { class: 'count' }, String(list.length))),
+      list.map((item) => sessionCard(item, error))) : null)),
+    pagination,
+  ];
 }
 
 function updateSessions(items) {
   page.items = items;
+  const ordered = groupSessions(items).flatMap(([, list]) => list);
+  const totalPages = Math.max(1, Math.ceil(ordered.length / SESSION_PAGE_SIZE));
+  if (state.sessionPage > totalPages) state.sessionPage = totalPages;
+  if (state.sessionPage < 1) state.sessionPage = 1;
+  const start = (state.sessionPage - 1) * SESSION_PAGE_SIZE;
+  const paged = ordered.slice(start, start + SESSION_PAGE_SIZE);
+  const pagination = renderPagination(state.sessionPage, totalPages, (nextPage) => {
+    state.sessionPage = nextPage;
+    updateSessions(page.items);
+  }, 'Phân trang danh sách session');
   const open = new Set([...page.list.querySelectorAll('details[open]')].map((el) => el.dataset.fold));
-  patch(page.list, JSON.stringify(items), () => renderSessions(items, page.error));
+  patch(
+    page.list,
+    JSON.stringify([paged, state.sessionPage, totalPages]),
+    () => renderSessions(paged, page.error, pagination),
+  );
   for (const el of page.list.querySelectorAll('details')) el.open = open.has(el.dataset.fold);
   const running = items.filter((item) => item.status === 'running').length;
   const queued = items.filter((item) => item.status === 'queued').length;
   const runs = items.flatMap((item) => item.runs);
-  page.summary.textContent = [`${running} đang chạy`, `${queued} trong hàng chờ`, usageText(runs) ? `Tổng ${usageText(runs)}` : null].filter(Boolean).join(' · ');
+  const totalTokens = sumRuns(runs, 'tokens');
+  page.summary.replaceChildren(...[
+    h('span', { class: 'count' }, `${running} đang chạy`),
+    h('span', { class: 'count' }, `${queued} chờ`),
+    totalTokens ? h('span', { class: 'count' }, `Tổng ${formatTokens(totalTokens)}`) : null,
+  ].filter(Boolean));
 }
 
 async function reloadSessions() {
@@ -2697,15 +2961,15 @@ async function reloadSessions() {
 async function showSessions() {
   const items = await api('/sessions');
   const list = h('div', {});
-  const summary = h('span', { class: 'count' });
+  const summary = h('div', { class: 'session-summary' });
   const error = errorBox();
   page = { kind: 'sessions', list, summary, error, items };
   shell(h('div', { class: 'sessions-wrap' },
     h('div', { class: 'session-page-bar' },
-      h('p', { class: 'muted small' }, 'Mỗi order có một session riêng. Hệ thống chạy từng order một, order khác đợi trong hàng chờ.'),
+      h('p', { class: 'muted small' }, 'Mỗi order là một phiên làm việc. Agent làm lần lượt từng order, các order khác chờ trong hàng.'),
       summary),
     error,
-    list), { title: 'Sessions', navKey: 'edit', subKey: 'sessions' });
+    list), { title: 'Quản lý phiên', navKey: 'edit', back: { href: '#/orders', label: 'Order video' } });
   updateSessions(items);
 }
 
@@ -2735,7 +2999,7 @@ function showTheme() {
       h('div', { class: 'muted theme-note' },
         'Bấm một ô màu là áp ngay cho toàn bộ web. Mở thử: ',
         h('a', { href: '#/orders' }, 'Order video'),
-        !CLIENT ? [' · ', h('a', { href: '#/sessions' }, 'Sessions'), ' · ', h('a', { href: '#/skills' }, 'Skills')] : null));
+        ' · ', h('a', { href: '#/sessions' }, 'Quản lý phiên')));
   };
   page = { kind: 'theme' };
   shell(container, { title: 'Giao diện', navKey: 'theme' });
@@ -2800,25 +3064,16 @@ setInterval(() => {
 async function start() {
   state.authed = true;
   let initialOrders = [];
-  if (CLIENT) {
-    [state.styles, state.styleHints, { zalo: state.zalo }, initialOrders] = await Promise.all([
-      api('/styles'),
-      api('/style-hints'),
-      api('/contact'),
-      api('/orders').catch(() => []),
-    ]);
-  } else {
-    let runnersInfo = { runners: {}, default: 'claude' };
-    [state.styles, state.styleHints, runnersInfo, { zalo: state.zalo }, initialOrders] = await Promise.all([
-      api('/styles'),
-      api('/style-hints'),
-      api('/runners'),
-      api('/contact'),
-      api('/orders').catch(() => []),
-    ]);
-    state.runners = runnersInfo.runners ?? {};
-    state.defaultRunner = runnersInfo.default ?? 'claude';
-  }
+  let runnersInfo = { runners: {}, default: 'claude' };
+  [state.styles, state.styleHints, runnersInfo, { zalo: state.zalo }, initialOrders] = await Promise.all([
+    api('/styles'),
+    api('/style-hints'),
+    api('/runners'),
+    api('/contact'),
+    api('/orders').catch(() => []),
+  ]);
+  state.runners = runnersInfo.runners ?? {};
+  state.defaultRunner = runnersInfo.default ?? 'claude';
   syncGlobalOrders(initialOrders);
   const hash = location.hash || '#/orders';
   if (hash === '#/orders' || !hash.match(/^#\/(theme|sessions|skills|orders\/\d+)/)) {

@@ -7,7 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { buildRevisionPrompt } from '../src/claude.js';
+import { geminiReport } from '../src/worker.js';
+import { buildPrompt, buildRevisionPrompt, REPORT_SEPARATOR } from '../src/claude.js';
 import { zaloUrl } from '../src/config.js';
 import { openDb } from '../src/db.js';
 import { createWorker, estimateProgress } from '../src/worker.js';
@@ -362,9 +363,9 @@ test('timeline marks are checked, sent as one feedback message and then cleared'
   assert.equal((await call(`/api/orders/${order.id}/marks/${removed.data.id}`, { method: 'DELETE' })).status, 404);
   assert.deepEqual((await call(`/api/orders/${order.id}`)).data.marks.map((m) => m.text), ['chữ to hơn', 'cắt nhanh hơn']);
 
-  assert.equal((await call(`/api/orders/${order.id}/marks/send`, { method: 'POST', body: { path: file } })).status, 201);
+  assert.equal((await call(`/api/orders/${order.id}/marks/send`, { method: 'POST', body: { path: file, text: ' nhạc nhỏ lại ' } })).status, 201);
   const finished = await waitForStatus(order.id, 'done');
-  const expected = `Feedback theo mốc thời gian trên file ${file}:\n- 0:03.2: chữ to hơn\n- 0:12.4 đến 0:15.0: cắt nhanh hơn`;
+  const expected = `Feedback theo mốc thời gian trên file ${file}:\n- 0:03.2: chữ to hơn\n- 0:12.4 đến 0:15.0: cắt nhanh hơn\n\nGóp ý chung: nhạc nhỏ lại`;
   assert.equal(finished.messages[0].text, expected);
   assert.ok(fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8').includes(expected));
   assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')).includes('--resume'));
@@ -701,6 +702,26 @@ test('a revision without a saved session repeats the original order in its promp
   assert.ok(!resumed.includes('cắt 60 giây'));
 });
 
+test('a Gemini report without the standard headings keeps only the last message', () => {
+  assert.equal(geminiReport('Waiting for render.\nĐã xong video.', 'Đã xong video.'), 'Đã xong video.');
+  assert.equal(geminiReport('Đã xong bằng agy', 'Đang dựng'), 'Đã xong bằng agy', 'a response that is not the joined messages stays whole');
+  assert.equal(geminiReport('Chạy xong [TIEN_DO 90% | Xuất]', ''), 'Chạy xong');
+});
+
+test('every run asks for the same report: a short part for users, then the technical part', () => {
+  const order = { title: 'Mới', style: 'auto', brief: '', session_id: 's' };
+  const first = buildPrompt(order, [], 'out');
+  const revision = buildRevisionPrompt(order, [], 'out', 'nhạc nhỏ lại');
+  for (const prompt of [first, revision]) {
+    assert.ok(prompt.includes(REPORT_SEPARATOR));
+    assert.ok(prompt.includes('**Cần xem lại:**'));
+  }
+  assert.ok(first.includes('**Kết quả:**') && !first.includes('**Đã sửa:**'));
+  assert.ok(revision.includes('**Đã sửa:**') && !revision.includes('**Kết quả:**'));
+  const page = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'app.js'), 'utf8');
+  assert.ok(page.includes(`const REPORT_SEPARATOR = '${REPORT_SEPARATOR}';`), 'the page splits reports on the same line');
+});
+
 test('an older database gains the chat columns', () => {
   const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-'));
   const old = new DatabaseSync(path.join(oldDir, 'app.db'));
@@ -854,6 +875,11 @@ test('per-order AI runner supports claude and gemini (agy) on the same server', 
     const gemNoVidFailed = await wait(gemNoVid.id, 'failed');
     assert.match(gemNoVidFailed.error, /không tạo video demo/);
     assert.equal(gemNoVidFailed.result_text, 'Chưa render video demo');
+
+    const gemNarrate = await createWithSource({ title: 'Gemini Narrate', runner: 'gemini', brief: 'MODE_NARRATE' });
+    await reqJson(`/orders/${gemNarrate.id}/approve`, 'POST', {});
+    const narrated = await wait(gemNarrate.id, 'done');
+    assert.equal(narrated.result_text, '**Kết quả:** Video 22 giây.\n--- Chi tiết kỹ thuật ---\nKiểm duyệt: đã xem 3 ảnh.', 'the narration before the report is dropped');
 
     // 2. Claude order on the same server
     const claudeOrder = await createWithSource({ title: 'Claude Order', runner: 'claude', brief: 'MODE_OK' });
