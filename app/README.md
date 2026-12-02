@@ -41,7 +41,17 @@ Khi tác vụ đang chạy, `pnpm start` chỉ báo server đã chạy sẵn r�
 
 ## Nguồn video
 
-Mỗi order có nguồn A-roll (bắt buộc) và B-roll (có thể bỏ trống). Nguồn được tải lên qua web, tối đa 20 GB mỗi file và 50 file mỗi lần. File được lưu trong `data` cho đến khi xoá order.
+Mỗi order có nguồn A-roll (bắt buộc) và B-roll (có thể bỏ trống). Nguồn được tải lên qua web, tối đa 20 GB mỗi file và 50 file mỗi lần, hoặc chọn từ kho source. File được lưu trong `data` cho đến khi xoá order.
+
+### Kho source
+
+Kho là một thư mục trên máy chủ, thường là thư mục Google Drive đã đồng bộ bằng Google Drive for desktop. Người đặt order bấm **Chọn từ kho** ở ô A-roll, B-roll hoặc giọng đọc, duyệt thư mục và tick file, không phải tải về rồi tải lên lại. Khi gửi order, máy chủ chép file từ kho vào thư mục order. File còn nằm trên mây thì Drive tự kéo về máy chủ trước.
+
+- Cài kho: thêm dòng `KHO_SOURCE=<đường dẫn đầy đủ tới thư mục kho>` vào `.env` rồi khởi động lại server. Không có dòng này, hoặc thư mục không tồn tại, thì nút **Chọn từ kho** không hiện.
+- Web chỉ đọc kho, không bao giờ ghi, xoá hay đổi tên gì trong đó. Chỉ duyệt được bên trong thư mục kho: thư mục ẩn, `..` và đường tắt trỏ ra ngoài kho đều bị chặn.
+- Ngoại lệ duy nhất là lối tắt Google Drive: footage nằm ở Drive của người khác thì bấm **Thêm lối tắt vào Drive** và đặt lối tắt vào thư mục kho.
+- Mọi tài khoản đều xem được toàn bộ cây thư mục kho, nên đừng để tài liệu riêng trong đó.
+- File chép vào order chiếm thêm dung lượng trên máy chủ cho đến khi xoá order.
 
 ## Prompt khi gửi nguồn
 
@@ -49,7 +59,19 @@ Form order có ô prompt: video nói về gì, ai đang nói, thứ tự clip, �
 
 ## Sửa bằng chat
 
-Khi order đã chạy xong, ô **Feedback cho Claude** trong order cho phép gửi yêu cầu sửa. Claude chạy ngay khi bạn gửi, tiếp tục đúng phiên đã edit nên vẫn nhớ những gì đã làm, và sửa trực tiếp trên project, sản phẩm đã có thay vì tạo mới. Bản trước bị ghi đè nên không quay lại được, trừ khi bạn đã tự lưu một bản. Muốn bỏ hết và chạy lại theo yêu cầu ban đầu thì bấm **Làm lại từ đầu**.
+Khi order đã chạy xong, ô **Feedback cho Claude** trong order cho phép gửi yêu cầu sửa. Claude chạy ngay khi bạn gửi, tiếp tục đúng phiên đã edit nên vẫn nhớ những gì đã làm, và sửa trực tiếp trên project, sản phẩm đã có thay vì tạo mới. Muốn bỏ hết và chạy lại theo yêu cầu ban đầu thì bấm **Làm lại từ đầu**.
+
+## Duyệt kịch bản
+
+Tick **Duyệt kịch bản trước khi dựng** khi tạo order thì Claude dừng sau bước lên kịch bản. Mỗi nhịp có B-roll kèm tối đa 2 cảnh dự phòng: bấm vào một cảnh để đổi, rồi bấm **Duyệt** (có thể đổi nhiều nhịp cùng lúc). Server tự ghi cảnh đã đổi vào `storyboard.json` trước khi Claude dựng, nên đổi cảnh không tốn thêm một lượt Claude viết lại kịch bản.
+
+## Các bản trước
+
+Trước mỗi lượt chạy lại hoặc sửa, server tự lưu video demo, project CapCut, `plan.py` và `storyboard.json` đang có vào `data/orders/<id>/versions/<n>/`. Mục **Các bản trước** dưới video demo liệt kê các bản này: bấm **Xem** để xem lại, **Quay về bản này** để đưa bản đó trở lại. Quay về cũng lưu bản đang có trước, nên vẫn đổi ý được. Project CapCut của bản cũ được cài lại theo đúng quy tắc như bản mới (đợi CapCut đóng, hỏi trước nếu bạn đã sửa trong CapCut). Lượt feedback tiếp theo sẽ sửa từ bản vừa quay về.
+
+Mỗi order giữ tối đa 10 bản, bản cũ nhất tự bị xoá. Các file phụ trong `work/` (đoạn cắt, audio đã xử lý) không nằm trong bản lưu.
+
+Sau mỗi lượt sửa, nếu video demo giống hệt trước khi sửa, khung trao đổi hiện thông báo **Hệ thống** để bạn biết lượt đó chưa làm video thay đổi.
 
 ## Timeline
 
@@ -94,7 +116,7 @@ Trang **Sessions** cho biết Claude đang làm gì ở từng order: lượt đ
 
 ## Tài khoản
 
-Mọi tài khoản có quyền như nhau: thấy và sửa toàn bộ order, trang Sessions và Skills. Order ghi lại người tạo. Nguồn video chỉ vào được bằng upload, không dán được đường dẫn trên máy.
+Mọi tài khoản có quyền như nhau: thấy và sửa toàn bộ order, trang Sessions và Skills. Order ghi lại người tạo. Nguồn video chỉ vào được bằng upload hoặc chọn từ kho source, không dán được đường dẫn trên máy.
 
 - Tài khoản có sẵn: tên đăng nhập `admin`, mật khẩu là `APP_PASSWORD` trong `.env`.
 - Thêm tài khoản (mật khẩu được in ra một lần):

@@ -59,5 +59,6 @@ export function loadConfig(env = process.env) {
     orderTimeoutMs: Number(env.ORDER_TIMEOUT_MIN || 240) * 60_000,
     maxUploadBytes: Number(env.MAX_UPLOAD_MB || 20_480) * 1024 * 1024,
     zaloUrl: zaloUrl(env.ZALO_PHONE),
+    sourceLibrary: env.KHO_SOURCE || '',
   };
 }

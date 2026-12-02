@@ -30,8 +30,15 @@ if (prompt.includes('MODE_CAPCUT')) {
 
 if (prompt.includes('MODE_STORYBOARD') || prompt.includes('Người dùng góp ý kịch bản')) {
   // Stands in for the agent and storyboard.py: a storyboard plus a passing check, and no video.
-  fs.mkdirSync('work', { recursive: true });
-  fs.writeFileSync('work/storyboard.json', JSON.stringify({ message: 'Bồn cầu tiết kiệm nước', beats: [{ role: 'hook', s: 0, e: 2, line: 'xin chào', intent: 'mở đầu' }] }));
+  fs.mkdirSync('work/storyboard', { recursive: true });
+  const shots = prompt.includes('MODE_ALTS')
+    ? { shots: [{ clip: 1, s: 0, e: 2, why: 'cảnh chọn' }], alts: [{ clip: 5, s: 1, e: 3, why: 'dự phòng' }] }
+    : {};
+  if (shots.alts) {
+    fs.writeFileSync('work/storyboard/beat_01.jpg', 'chosen');
+    fs.writeFileSync('work/storyboard/alt_01_1.jpg', 'alt');
+  }
+  fs.writeFileSync('work/storyboard.json', JSON.stringify({ message: 'Bồn cầu tiết kiệm nước', beats: [{ role: 'hook', s: 0, e: 2, line: 'xin chào', intent: 'mở đầu', ...shots }] }));
   fs.writeFileSync('work/storyboard_check.json', JSON.stringify({ ok: !prompt.includes('MODE_BAD_STORYBOARD'), errors: [], warnings: [] }));
   emit({ type: 'result', is_error: false, result: 'Kịch bản: 1 nhịp', session_id, usage, total_cost_usd: 0.1 });
 } else if (prompt.includes('MODE_HANG')) {

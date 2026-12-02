@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
 import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
 import { loadSkills } from './skills.js';
+import { outputFingerprint, saveVersion } from './versions.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_PREPROCESS = path.join(APP_ROOT, 'scripts', 'preprocess', 'run.py');
@@ -25,6 +26,7 @@ export function geminiReport(response, lastStep) {
 }
 const CAPCUT_POLL_MS = 30_000;
 const CAPCUT_RETRY_REQUEST = 'Lượt vừa rồi chưa xuất project CapCut. Không cần sửa video demo, hãy xuất project CapCut theo đúng quy tắc bên dưới.';
+export const UNCHANGED_NOTE = 'Video demo không thay đổi sau lượt sửa này. Nếu bạn cần video khác đi, hãy nói rõ hơn chỗ cần sửa rồi gửi lại.';
 
 // Slows down as it nears the cap, so a run that takes longer than usual keeps moving and never claims to be finished.
 export function estimateProgress(elapsedMs, expectedMs) {
@@ -130,8 +132,10 @@ export function createWorker(db, config) {
   let stopped = false;
 
   const nextQueued = db.prepare(`SELECT * FROM orders WHERE status = 'queued' ORDER BY approved_at, id LIMIT 1`);
-  const markRunning = db.prepare(`UPDATE orders SET status = 'running', started_at = datetime('now'), error = NULL, result_text = ?, denials = '[]', pending_revision = NULL, progress = 5, progress_label = NULL WHERE id = ? AND status = 'queued'`);
-  const saveProgress = db.prepare('UPDATE orders SET progress = ?, progress_label = ? WHERE id = ? AND progress < ?');
+  const markRunning = db.prepare(`UPDATE orders SET status = 'running', started_at = datetime('now'), error = NULL, result_text = ?, denials = '[]', pending_revision = NULL, restored_from = NULL, progress = 5, progress_label = NULL WHERE id = ? AND status = 'queued'`);
+  // The newest step always shows, even when the time-based estimate is already past its percent; the bar never moves back.
+  const saveProgress = db.prepare(`UPDATE orders SET progress = MAX(progress, ?), progress_label = COALESCE(?, progress_label) WHERE id = ? AND status = 'running'`);
+  const saveStep = db.prepare(`UPDATE orders SET progress_label = ? WHERE id = ? AND status = 'running'`);
   const completeProgress = db.prepare(`UPDATE orders SET progress = 100, progress_label = NULL WHERE id = ?`);
   const raiseProgress = db.prepare('UPDATE orders SET progress = ? WHERE id = ? AND progress < ?');
   const pastRuns = db.prepare(`
@@ -157,6 +161,7 @@ export function createWorker(db, config) {
   const describeRun = db.prepare('UPDATE order_runs SET session_id = COALESCE(?, session_id), model = COALESCE(?, model) WHERE id = ?');
   const finishRun = db.prepare(`UPDATE order_runs SET status = ?, tokens = ?, cost_usd = ?, finished_at = datetime('now') WHERE id = ?`);
   const addReply = db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'claude', ?)`);
+  const addNote = db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'system', ?)`);
   const setStoryboard = db.prepare('UPDATE orders SET storyboard_status = ? WHERE id = ?');
 
   const saveCapcut = db.prepare('UPDATE orders SET capcut_status = ?, capcut_name = ?, capcut_stage_hash = ?, capcut_installed_hash = ? WHERE id = ?');
@@ -239,6 +244,17 @@ export function createWorker(db, config) {
     }, config.progressTickMs ?? PROGRESS_TICK_MS);
     const dir = orderDir(config, order.id);
     const outputDir = path.join(dir, 'output');
+    // Every run that may replace the demo first keeps the current one, so it can be restored from the order page.
+    const versionLabel = { first: 'Trước khi làm lại từ đầu', build: 'Trước khi dựng theo kịch bản', revision: `Trước lượt sửa: ${revision}` }[kind];
+    let videoBefore = null;
+    if (versionLabel) {
+      try {
+        saveVersion(dir, versionLabel);
+        videoBefore = outputFingerprint(dir);
+      } catch (err) {
+        console.error(`Không lưu được bản trước của order ${order.id}:`, err);
+      }
+    }
     fs.mkdirSync(outputDir, { recursive: true });
     fs.mkdirSync(path.join(dir, 'capcut'), { recursive: true });
     const log = fs.createWriteStream(path.join(dir, 'run.log'), { flags: isRevision ? 'a' : 'w' });
@@ -292,6 +308,14 @@ export function createWorker(db, config) {
         finishRun.run(status === 'storyboard' ? 'done' : status, state.tokens, state.costUsd, runId);
         finish.run(status, isRevision ? order.result_text : state.resultText, error, JSON.stringify(state.denials), order.id);
         if (isRevision && succeeded && state.resultText) addReply.run(order.id, state.resultText);
+        // The agent's report says what it meant to do; only the file shows whether the video really changed.
+        if (kind === 'revision' && status === 'done' && videoBefore && revision !== CAPCUT_RETRY_REQUEST) {
+          try {
+            if (outputFingerprint(dir) === videoBefore) addNote.run(order.id, UNCHANGED_NOTE);
+          } catch (err) {
+            console.error(`Không so được video của order ${order.id}:`, err);
+          }
+        }
         if (kind === 'build' && status === 'done') setStoryboard.run('built', order.id);
         if (status === 'done') settleCapcut(order.id);
       }
@@ -311,13 +335,17 @@ export function createWorker(db, config) {
       for (const [, percent, label] of text.matchAll(PROGRESS_MARK)) {
         // Only a finished run may show complete: keep assistant-reported progress under 100.
         const value = Math.min(Number(percent), 99);
-        saveProgress.run(value, label?.trim().slice(0, 60) || null, order.id, value);
+        saveProgress.run(value, label?.trim().slice(0, 60) || null, order.id);
       }
     };
 
     const bin = resolveRunnerBin(config, runner);
     const launchAgent = () => {
       if (state.cancelled || state.timedOut || stopped) return done(null, 1);
+      saveStep.run(kind === 'revision' ? 'Đọc góp ý và sửa'
+        : kind === 'build' ? 'Dựng theo kịch bản đã duyệt'
+          : stopsAtStoryboard ? 'Viết kịch bản dựng'
+            : 'Đọc yêu cầu và lên kế hoạch', order.id);
 
       if (!isRevision) {
         const staged = stagedDraftFile(stageOf(order.id));
@@ -503,6 +531,7 @@ export function createWorker(db, config) {
       }, null, 2), 'utf8');
 
       log.write('[Hệ thống] Đang tiền xử lý media (seed, audio, Whisper, B-roll)...\n');
+      saveStep.run('Hệ thống chuẩn bị media', order.id);
       const prepChild = spawn(config.pythonBin || 'python', [prepScript], {
         cwd: workDir,
         env: {
@@ -569,6 +598,17 @@ export function createWorker(db, config) {
       state.cancelled = true;
       killTree(state.child);
       return true;
+    },
+
+    // After an earlier version is put back, its CapCut project goes through the same safe install as a new edit.
+    refreshCapcut(id) {
+      if (!config.capcutDrafts) return;
+      const order = getOrder.get(id);
+      const staged = stagedDraftFile(stageOf(id));
+      if (!fs.existsSync(staged)) return;
+      const hash = sha256File(staged);
+      if (hash !== order.capcut_stage_hash) saveCapcut.run('waiting', order.capcut_name ?? projectName(order), hash, order.capcut_installed_hash, id);
+      installWaitingCapcut();
     },
 
     // The user chose to replace what is in CapCut; the folder is still backed up during the install.

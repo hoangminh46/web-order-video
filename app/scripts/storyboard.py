@@ -6,7 +6,9 @@ prints every problem, and exits 1 while an error remains.
 broll_index.json: [{"clip": 3, "summary": "...", "segments": [{"s": 0, "e": 2.5, "desc": "...", "ok": true}]}]
 storyboard.json:  {"message": "...", "audience": "...", "beats": [{"role": "hook", "s": 0.3, "e": 2.9,
                    "line": "lời đúng như transcript", "intent": "...", "on_screen": ["..."],
-                   "shots": [{"clip": 3, "s": 0.5, "e": 2.0, "why": "..."}]}]}
+                   "shots": [{"clip": 3, "s": 0.5, "e": 2.0, "why": "..."}],
+                   "alts": [up to 2 other shots the reviewer may swap in, same shape]}]}
+Thumbnails: storyboard/beat_NN.jpg for each beat, storyboard/alt_NN_K.jpg for each alternative.
 Beats are listed in the order they will play; their times are on the raw clock of transcript.json / clips.json
 (the voice-over sits after the A-roll there, so times may go back), and must not reuse the same audio.
 Shot times are seconds inside the B-roll clip.
@@ -24,6 +26,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 ROLES = {"hook", "problem", "solution", "proof", "detail", "recap", "offer", "cta", "other"}
 BODY = {"solution", "proof", "detail"}
 MIN_LINE_MATCH = 0.6
+MAX_ALTS = 2
 EPS = 0.05
 
 
@@ -130,24 +133,34 @@ def check(work="."):
         in_voice = any(min(e, ve) - max(s, vs) > EPS for vs, ve in voice_spans)
         if in_voice and not shots:
             errors.append(f"{tag}: voice-over has no picture; add shots.")
-        shot_total = 0.0
-        for sh in shots:
+        def valid_shot(sh, kind):
             i = sh.get("clip")
             ss, se = sh.get("s"), sh.get("e")
             if i not in clip_by_i:
-                errors.append(f"{tag}: shot clip #{i} is not a B-roll clip.")
-                continue
+                errors.append(f"{tag}: {kind} clip #{i} is not a B-roll clip.")
+                return False
             if not isinstance(ss, (int, float)) or not isinstance(se, (int, float)) or not 0 <= ss < se <= clip_by_i[i]["dur"] + EPS:
-                errors.append(f"{tag}: shot #{i} needs 0 <= s < e <= {clip_by_i[i]['dur']}s.")
-                continue
+                errors.append(f"{tag}: {kind} #{i} needs 0 <= s < e <= {clip_by_i[i]['dur']}s.")
+                return False
             if not str(sh.get("why", "")).strip():
-                errors.append(f"{tag}: shot #{i} has no why; tie the picture to the words.")
+                errors.append(f"{tag}: {kind} #{i} has no why; tie the picture to the words.")
             good = sum(max(0.0, min(se, g["e"]) - max(ss, g["s"])) for g in seg_by_clip.get(i, []) if g.get("ok"))
             if i in seg_by_clip and good < (se - ss) / 2:
-                errors.append(f"{tag}: shot #{i} {ss:.1f}-{se:.1f}s is mostly outside the parts broll_index marks ok.")
-            shot_total += se - ss
+                errors.append(f"{tag}: {kind} #{i} {ss:.1f}-{se:.1f}s is mostly outside the parts broll_index marks ok.")
+            return True
+
+        shot_total = 0.0
+        for sh in shots:
+            if valid_shot(sh, "shot"):
+                shot_total += sh["e"] - sh["s"]
         if shots and shot_total > (e - s) + 0.5:
             warnings.append(f"{tag}: shots last {shot_total:.1f}s but the beat is {e - s:.1f}s; they will be trimmed.")
+        # Alternatives are what the reviewer can swap in with one click, so they must pass the same checks.
+        alts = b.get("alts") or []
+        if len(alts) > MAX_ALTS:
+            errors.append(f"{tag}: at most {MAX_ALTS} alts.")
+        for sh in alts:
+            valid_shot(sh, "alt")
     return errors, warnings, board
 
 
@@ -165,6 +178,9 @@ def thumbnails(board, work="."):
     for name in os.listdir(out_dir):
         os.remove(os.path.join(out_dir, name))
     for n, b in enumerate(board["beats"], 1):
+        for k, alt in enumerate(b.get("alts") or [], 1):
+            if alt.get("clip") in clip_by_i:
+                frame(clip_by_i[alt["clip"]]["path"], (alt["s"] + alt["e"]) / 2, os.path.join(out_dir, f"alt_{n:02d}_{k}.jpg"))
         out = os.path.join(out_dir, f"beat_{n:02d}.jpg")
         shot = next((sh for sh in b.get("shots") or [] if sh.get("clip") in clip_by_i), None)
         if shot:

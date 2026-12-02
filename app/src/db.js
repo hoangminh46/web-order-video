@@ -122,6 +122,8 @@ export function openDb(dataDir) {
   // storyboard_status: NULL (no review), 'waiting' (not yet approved), 'approved' (build next), 'built'.
   addColumn('orders', 'storyboard_review', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('orders', 'storyboard_status', 'TEXT');
+  // Set when the owner puts an earlier version back, so the next revision knows the files changed under it.
+  addColumn('orders', 'restored_from', 'INTEGER');
   db.exec("UPDATE orders SET progress = 100 WHERE status = 'done' AND progress < 100");
   addColumn('sessions', 'client_id', 'INTEGER');
   return db;

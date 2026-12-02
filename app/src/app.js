@@ -11,6 +11,8 @@ import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
 import { adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
 import { createWorker, orderDir } from './worker.js';
+import { LibraryError, libraryFile, libraryRoot, listLibrary } from './library.js';
+import { listVersions, restoreVersion, versionFile } from './versions.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(APP_ROOT, 'public');
@@ -107,6 +109,37 @@ function readLogTail(file) {
   return buffer.toString('utf8');
 }
 
+// storyboard.py names a beat's picture beat_NN.jpg and its alternatives alt_NN_K.jpg.
+const storyboardThumb = (dir, beat, alt = 0) => path.join(dir, 'work', 'storyboard',
+  alt ? `alt_${String(beat).padStart(2, '0')}_${alt}.jpg` : `beat_${String(beat).padStart(2, '0')}.jpg`);
+
+// Puts each chosen alternative in place of the beat's first shot; the replaced shot becomes that alternative,
+// so the swap can be undone. Returns one line per swap for the approval message.
+function applySwaps(dir, swaps) {
+  const entries = Object.entries(swaps ?? {});
+  if (!entries.length) return [];
+  const file = path.join(dir, 'work', 'storyboard.json');
+  const board = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const lines = [];
+  for (const [beatKey, altKey] of entries) {
+    const beatNo = Number(beatKey);
+    const altNo = Number(altKey);
+    const beat = board.beats?.[beatNo - 1];
+    const alt = beat?.alts?.[altNo - 1];
+    if (!Number.isInteger(beatNo) || !Number.isInteger(altNo) || !alt) throw new HttpError(400, 'Cảnh đổi không hợp lệ, hãy tải lại.');
+    if (!Array.isArray(beat.shots) || !beat.shots.length) throw new HttpError(400, `Nhịp ${beatNo} dùng hình người nói nên không đổi cảnh được.`);
+    [beat.shots[0], beat.alts[altNo - 1]] = [alt, beat.shots[0]];
+    const [a, b] = [storyboardThumb(dir, beatNo), storyboardThumb(dir, beatNo, altNo)];
+    const tmp = `${a}.swap`;
+    if (fs.existsSync(a)) fs.renameSync(a, tmp);
+    if (fs.existsSync(b)) fs.renameSync(b, a);
+    if (fs.existsSync(tmp)) fs.renameSync(tmp, b);
+    lines.push(`- Nhịp ${beatNo}: đổi sang B-roll #${alt.clip} (${alt.s}–${alt.e}s)`);
+  }
+  fs.writeFileSync(file, JSON.stringify(board, null, 1));
+  return lines;
+}
+
 // What the agent understood and how storyboard.py judged it; null until the agent has written one.
 function readStoryboard(dir) {
   const read = (name) => {
@@ -118,10 +151,13 @@ function readStoryboard(dir) {
   };
   const board = read('storyboard.json');
   if (!board || !Array.isArray(board.beats)) return null;
-  const thumbs = path.join(dir, 'work', 'storyboard');
   return {
     ...board,
-    beats: board.beats.map((beat, i) => ({ ...beat, thumb: fs.existsSync(path.join(thumbs, `beat_${String(i + 1).padStart(2, '0')}.jpg`)) })),
+    beats: board.beats.map((beat, i) => ({
+      ...beat,
+      alts: Array.isArray(beat.alts) ? beat.alts.map((alt, k) => ({ ...alt, thumb: fs.existsSync(storyboardThumb(dir, i + 1, k + 1)) })) : [],
+      thumb: fs.existsSync(storyboardThumb(dir, i + 1)),
+    })),
     check: read('storyboard_check.json'),
   };
 }
@@ -157,7 +193,8 @@ export function createApp(config) {
 
   app.use((req, res, next) => {
     res.set({
-      'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      // data: images are the checkbox tick and the select arrow drawn inline in style.css.
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
     });
@@ -477,25 +514,54 @@ export function createApp(config) {
       messages: messagesOf.all(order.id),
       marks: marksOf.all(order.id),
       storyboard: readStoryboard(dir),
+      versions: listVersions(dir),
     });
+  });
+
+  // Earlier demos, newest first; restoring one puts its demo, CapCut project and plan back in place.
+  api.get('/orders/:id/versions/:n/file', (req, res) => {
+    const order = requireOrder(req.params.id);
+    const full = versionFile(orderDir(config, order.id), Number(req.params.n), req.query.path);
+    if (!/^\d+$/.test(req.params.n) || !full || !fs.existsSync(full) || !fs.statSync(full).isFile()) throw new HttpError(404, 'Không tìm thấy file.');
+    if (req.query.inline === '1' && VIDEO_EXT.has(path.extname(full).toLowerCase())) return res.sendFile(full, { dotfiles: 'allow' });
+    res.download(full, path.basename(full), { dotfiles: 'allow' });
+  });
+
+  api.post('/orders/:id/versions/:n/restore', (req, res) => {
+    const order = requireOrder(req.params.id);
+    if (!['done', 'failed', 'cancelled'].includes(order.status)) throw new HttpError(409, 'Chỉ quay về bản cũ khi order không chạy.');
+    const n = Number(req.params.n);
+    if (!/^\d+$/.test(req.params.n) || !restoreVersion(orderDir(config, order.id), n)) throw new HttpError(404, 'Không tìm thấy bản này.');
+    db.prepare('UPDATE orders SET restored_from = ? WHERE id = ?').run(n, order.id);
+    db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'system', ?)`).run(order.id, `${req.user.name} đã quay về bản ${n}. Video demo và project CapCut giờ là bản đó; bản đang có trước đó vẫn nằm trong danh sách các bản.`);
+    worker.refreshCapcut(order.id);
+    res.json(presentOrder(getOrder.get(order.id)));
   });
 
   api.get('/orders/:id/storyboard/:beat', (req, res) => {
     const order = requireOrder(req.params.id);
     const beat = Number(req.params.beat);
-    const file = path.join(orderDir(config, order.id), 'work', 'storyboard', `beat_${String(beat).padStart(2, '0')}.jpg`);
-    if (!Number.isInteger(beat) || beat < 1 || !fs.existsSync(file)) throw new HttpError(404, 'Không có ảnh cho nhịp này.');
+    const alt = req.query.alt === undefined ? 0 : Number(req.query.alt);
+    const file = storyboardThumb(orderDir(config, order.id), beat, alt);
+    if (!Number.isInteger(beat) || beat < 1 || !Number.isInteger(alt) || alt < 0 || !fs.existsSync(file)) throw new HttpError(404, 'Không có ảnh cho nhịp này.');
     res.sendFile(file);
   });
 
   // Approving builds the edit; anything else is feedback and the agent rewrites the storyboard.
+  // Shots the owner swapped by clicking are written into storyboard.json here, so no agent turn is spent on them.
   api.post('/orders/:id/storyboard', (req, res) => {
     const order = requireOrder(req.params.id);
+    if (order.status !== 'storyboard') throw new HttpError(409, 'Trạng thái order đã thay đổi, hãy tải lại.');
     const approve = Boolean(req.body?.approve);
-    const note = text(req.body?.text, 'góp ý', { required: !approve });
-    const request = approve ? `Kịch bản đã được duyệt.${note ? ` Ghi chú thêm: ${note}` : ''}` : note;
+    const swapped = applySwaps(orderDir(config, order.id), req.body?.swaps);
+    const note = text(req.body?.text, 'góp ý', { required: !approve && !swapped.length });
+    const swapNote = swapped.length ? `\nNgười duyệt đã đổi cảnh (đã ghi vào storyboard.json):\n${swapped.join('\n')}` : '';
+    const request = approve
+      ? `Kịch bản đã được duyệt.${note ? ` Ghi chú thêm: ${note}` : ''}${swapNote}`
+      : `${note}${swapNote}`.trim();
     transition(order.id, ['storyboard'], 'queued', ", approved_at = datetime('now'), finished_at = NULL, progress = 0, progress_label = NULL, pending_revision = ?, storyboard_status = ?", [request, approve ? 'approved' : 'waiting']);
-    db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'user', ?)`).run(order.id, approve ? `Duyệt kịch bản${note ? `: ${note}` : '.'}` : note);
+    const shown = approve ? `Duyệt kịch bản${note ? `: ${note}` : '.'}` : note;
+    db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'user', ?)`).run(order.id, `${shown}${swapNote}`.trim());
     worker.tick();
     res.json(presentOrder(getOrder.get(order.id)));
   });
@@ -550,6 +616,40 @@ export function createApp(config) {
     res.status(201).json(presentOrder(getOrder.get(req.params.id)));
   });
 
+  // Shared source library: browse it, then copy the picked files into the order like an upload.
+  const library = () => libraryRoot(effectiveConfig.sourceLibrary);
+
+  api.get('/library', (req, res) => {
+    const root = library();
+    if (!root) return res.json({ configured: false });
+    res.json({ configured: true, ...listLibrary(root, req.query.dir) });
+  });
+
+  api.post('/orders/:id/library', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    if (order.status !== 'pending') throw new HttpError(409, 'Chỉ thêm file khi order đang chờ duyệt.');
+    const roll = oneOf(req.body?.roll ?? 'a', ['a', 'b', 'v'], 'Loại nguồn');
+    const paths = Array.isArray(req.body?.paths) ? req.body.paths.map(String) : [];
+    if (!paths.length || paths.length > 50) throw new HttpError(400, 'Chọn từ 1 đến 50 file trong kho.');
+    const root = library();
+    const picked = paths.map((rel) => libraryFile(root, rel));
+    const dir = path.join(orderDir(config, order.id), 'input');
+    fs.mkdirSync(dir, { recursive: true });
+    const insert = db.prepare('INSERT INTO order_files (order_id, original_name, stored_path, size, roll) VALUES (?, ?, ?, ?, ?)');
+    // A copy, not a link: the order keeps working if the library file is moved, and nothing here ever writes to the library.
+    for (const file of picked) {
+      const target = path.join(dir, safeFileName(file.name));
+      try {
+        await fs.promises.copyFile(file.real, target);
+      } catch (err) {
+        fs.rmSync(target, { force: true });
+        throw new HttpError(502, `Không lấy được "${file.name}" từ kho (${err.code ?? err.message}).`);
+      }
+      insert.run(order.id, file.name, target, fs.statSync(target).size, roll);
+    }
+    res.status(201).json(presentOrder(getOrder.get(order.id)));
+  });
+
   api.post('/orders/:id/approve', (req, res) => {
     const order = requireOrder(req.params.id);
     const rolls = new Set(filesOf.all(order.id).map((file) => file.roll));
@@ -579,6 +679,17 @@ export function createApp(config) {
     transition(order.id, ['done', 'failed', 'cancelled', 'storyboard'], 'pending', ', session_id = NULL, progress = 0, progress_label = NULL, capcut_seed_hash = NULL, capcut_retried = 0, storyboard_status = NULL, approved_at = NULL, started_at = NULL, finished_at = NULL');
     db.prepare('DELETE FROM order_messages WHERE order_id = ?').run(order.id);
     db.prepare('DELETE FROM order_marks WHERE order_id = ?').run(order.id);
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
+  // Runs the failed run again as it was: a first run starts over, any later run resends its request in the same session.
+  api.post('/orders/:id/retry', (req, res) => {
+    const order = requireOrder(req.params.id);
+    const last = runsOf.get(order.id);
+    if (order.status !== 'failed' || !last) throw new HttpError(409, 'Chỉ thử lại được lượt chạy vừa lỗi.');
+    transition(order.id, ['failed'], 'queued', ", approved_at = datetime('now'), finished_at = NULL, progress = 0, progress_label = NULL, pending_revision = ?", [last.kind === 'first' ? null : last.request]);
+    db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'system', 'Thử lại lượt trước.')`).run(order.id);
+    worker.tick();
     res.json(presentOrder(getOrder.get(order.id)));
   });
 
@@ -703,6 +814,7 @@ export function createApp(config) {
       return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File vượt giới hạn dung lượng.' : err.message });
     }
     if (err instanceof HttpError || err instanceof SkillLearnError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof LibraryError) return res.status(400).json({ error: err.message });
     if (err.status && err.status < 500) return res.status(err.status).json({ error: 'Yêu cầu không hợp lệ.' });
     console.error(err);
     res.status(500).json({ error: 'Lỗi server.' });

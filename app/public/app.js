@@ -76,6 +76,7 @@ const ICONS = {
   play: 'M8 5.5v13l10-6.5z',
   upload: 'M12 16V4m0 0L8 8m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3',
   film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4',
+  folder: 'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z',
   back: 'M19 12H5m6-6-6 6 6 6',
   send: 'M12 19V5m-6 6 6-6 6 6',
   pause: 'M9 5v14M15 5v14',  flag: 'M6 21V4m0 1h11l-2.5 4 2.5 4H6',
@@ -798,6 +799,93 @@ function renderSheet(orders, totalCount = orders.length, onResetFilter, paginati
   ];
 }
 
+// Browses the shared source library on the server; picked files are copied into the order, not uploaded.
+async function openLibrary(onPick) {
+  const chosen = new Map();
+  const error = errorBox();
+  const crumbs = h('div', { class: 'library-crumbs small' });
+  const list = h('div', { class: 'library-list' });
+  const add = h('button', { type: 'button', class: 'primary', disabled: true }, 'Thêm file đã chọn');
+  const sync = () => {
+    add.disabled = !chosen.size;
+    add.textContent = chosen.size ? `Thêm ${chosen.size} file` : 'Thêm file đã chọn';
+  };
+  const open = async (dir) => {
+    error.hidden = true;
+    let data;
+    try {
+      data = await api(`/library?dir=${encodeURIComponent(dir)}`);
+    } catch (err) {
+      showError(error, err);
+      return;
+    }
+    const parts = data.dir ? data.dir.split('/') : [];
+    crumbs.replaceChildren(
+      h('button', { type: 'button', class: 'link-button', onclick: () => open('') }, 'Kho'),
+      ...parts.flatMap((part, i) => [' / ', h('button', { type: 'button', class: 'link-button', onclick: () => open(parts.slice(0, i + 1).join('/')) }, part)]));
+    const files = data.items.filter((item) => item.type !== 'dir');
+    const boxes = new Map();
+    // "Select all" covers the files of this folder only; picks made in other folders stay as they are.
+    const all = h('input', {
+      type: 'checkbox',
+      onchange: (e) => {
+        for (const item of files) {
+          if (e.target.checked) chosen.set(item.path, item);
+          else chosen.delete(item.path);
+          boxes.get(item.path).checked = e.target.checked;
+        }
+        sync();
+      },
+    });
+    const syncAll = () => {
+      const count = files.filter((item) => chosen.has(item.path)).length;
+      all.checked = count === files.length;
+      all.indeterminate = count > 0 && count < files.length;
+    };
+    list.replaceChildren(
+      ...(!data.items.length ? [h('p', { class: 'muted small' }, 'Thư mục này không có video hay file âm thanh.')] : []),
+      ...(files.length > 1 ? [h('label', { class: 'library-item library-all' }, all, h('span', { class: 'file-name' }, `Chọn tất cả ${files.length} file trong thư mục này`))] : []),
+      ...data.items.map((item) => {
+        if (item.type === 'dir') {
+          return h('button', { type: 'button', class: 'library-item library-dir', onclick: () => open(item.path) }, icon('folder'), h('span', { class: 'file-name' }, item.name));
+        }
+        const box = h('input', {
+          type: 'checkbox',
+          checked: chosen.has(item.path),
+          onchange: (e) => {
+            if (e.target.checked) chosen.set(item.path, item);
+            else chosen.delete(item.path);
+            syncAll();
+            sync();
+          },
+        });
+        boxes.set(item.path, box);
+        return h('label', { class: 'library-item' },
+          box,
+          h('span', { class: 'file-name', title: item.name }, item.name),
+          h('span', { class: 'muted small nowrap' }, formatSize(item.size)));
+      }),
+      ...(data.more ? [h('p', { class: 'muted small' }, 'Thư mục có quá nhiều mục, chỉ hiện 400 mục đầu. Hãy chia nhỏ thư mục trong kho.')] : []));
+    syncAll();
+  };
+  add.onclick = () => {
+    onPick([...chosen.values()].map((item) => ({ name: item.name, size: item.size, library: item.path })));
+    dialog.close();
+  };
+  dialog.addEventListener('close', () => dialog.classList.remove('wide'), { once: true });
+  dialog.classList.add('wide');
+  dialog.replaceChildren(h('div', { class: 'stack library' },
+    h('div', { class: 'storyboard-head' },
+      h('h2', {}, 'Chọn từ kho source'),
+      h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: () => dialog.close() }, icon('close'))),
+    crumbs,
+    error,
+    list,
+    h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => dialog.close() }, 'Huỷ'), add)));
+  dialog.showModal();
+  await open('');
+}
+
 function rollInput(label, hint, iconName) {
   const picked = [];
   const list = h('div', { class: 'roll-file-list' });
@@ -867,6 +955,11 @@ function rollInput(label, hint, iconName) {
       addFiles([...e.dataTransfer.files]);
     },
   }, fileInput, icon('upload'), 'Kéo file hoặc bấm để chọn');
+  const fromLibrary = state.library ? h('button', {
+    type: 'button',
+    class: 'ghost small roll-library',
+    onclick: () => openLibrary(addFiles),
+  }, icon('folder'), 'Chọn từ kho') : null;
   const section = h('section', { class: 'roll' },
     h('h3', {},
       h('span', { class: 'roll-label' },
@@ -874,6 +967,7 @@ function rollInput(label, hint, iconName) {
         label),
       h('span', { class: 'muted' }, hint)),
     drop,
+    fromLibrary,
     wrap);
 
   return {
@@ -1088,17 +1182,30 @@ function orderForm(order, onDone) {
       }),
       tileLabel(label))));
 
+  // Already on the server, so a retry after a later failure must not send them twice.
+  const drop = (input, done) => {
+    input.picked.splice(0, input.picked.length, ...input.picked.filter((file) => !done.includes(file)));
+    input.renderPicked();
+  };
   const upload = async (saved, roll, input) => {
-    if (!input.picked.length) return;
+    const files = input.picked.filter((file) => !file.library);
+    const fromLibrary = input.picked.filter((file) => file.library);
+    if (!files.length && !fromLibrary.length) return;
     progress.hidden = false;
     progressLabel.hidden = false;
-    await uploadFiles(saved.id, roll, input.picked, (ratio) => {
-      progress.value = ratio;
-      progressLabel.textContent = `Đang tải ${ROLL_NAMES[roll]} lên: ${Math.round(ratio * 100)}%`;
-    });
-    // Already on the server, so a retry after a later failure must not send them twice.
-    input.picked.length = 0;
-    input.renderPicked();
+    if (files.length) {
+      await uploadFiles(saved.id, roll, files, (ratio) => {
+        progress.value = ratio;
+        progressLabel.textContent = `Đang tải ${ROLL_NAMES[roll]} lên: ${Math.round(ratio * 100)}%`;
+      });
+      drop(input, files);
+    }
+    if (fromLibrary.length) {
+      progress.removeAttribute('value');
+      progressLabel.textContent = `Đang lấy ${fromLibrary.length} file ${ROLL_NAMES[roll]} từ kho…`;
+      await api(`/orders/${saved.id}/library`, { method: 'POST', body: { roll, paths: fromLibrary.map((file) => file.library) } });
+      drop(input, fromLibrary);
+    }
   };
 
   return h('form', {
@@ -1346,8 +1453,8 @@ const bannerOf = (order) => {
   return ({
     pending: ['Chưa chạy', `Bấm Chạy để ${ai} bắt đầu edit.`],
     queued: ['Đang xếp hàng', `${ai} sẽ làm ngay khi xong order trước.`],
-    running: [`${ai} đang làm`, `Bạn có thể đóng trang này. ${ai} vẫn làm tiếp miễn là máy và server còn bật.`],
-    failed: ['Lần chạy này gặp lỗi', `Bạn có thể nhắn ${ai} để thử tiếp, hoặc làm lại từ đầu.`],
+    running: [`${ai} đang làm`, `Có thể đóng trang này, ${ai} vẫn làm tiếp khi máy và server còn bật.`],
+    failed: ['Lần chạy này gặp lỗi', `Bấm Thử lại để chạy lại lượt vừa lỗi, hoặc nhắn ${ai} nếu muốn đổi yêu cầu.`],
     cancelled: ['Order đã huỷ', `Bạn có thể nhắn ${ai} để làm tiếp, hoặc làm lại từ đầu.`],
     storyboard: ['Kịch bản dựng đang chờ bạn duyệt', `Bấm "Duyệt kịch bản" ở trên: duyệt để ${ai} dựng video, hoặc góp ý để ${ai} sửa kịch bản.`],
   })[order.status];
@@ -1387,12 +1494,14 @@ function renderBanner(order) {
     h('div', { class: 'banner-text' },
       h('strong', {}, title,
         order.status === 'running' && order.started_at ? h('span', { class: 'elapsed', 'data-since': order.started_at }, ` · ${formatElapsed(Date.now() - sqliteTime(order.started_at))}`) : null),
-      h('p', {}, order.status === 'running' && order.progress_label ? `Bước hiện tại: ${order.progress_label}` : text),
+      order.status === 'running' && order.progress_label ? h('p', { class: 'banner-step' }, `Đang: ${order.progress_label}`) : null,
+      h('p', { class: order.status === 'running' ? 'muted small' : null }, text),
       order.error ? h('p', { class: 'error prose' }, order.error) : null,
       progressBar(order)),
     order.status === 'pending' ? h('div', { class: 'row' },
       h('a', { class: 'button', href: `#/orders/${id}/edit` }, 'Sửa'),
       act('Chạy', run('/approve'), 'primary')) : null,
+    order.status === 'failed' ? act('Thử lại', run('/retry'), 'primary') : null,
     order.started_at ? zaloContact() : null,
     canCancel ? act('Huỷ', async () => {
       if (await ask('Huỷ lần chạy này? Phần đang làm dở sẽ dừng lại.', 'Huỷ lần chạy', true)) await run('/cancel')();
@@ -1445,6 +1554,48 @@ function renderDemo(order) {
   ];
 }
 
+const formatWhen = (iso) => new Date(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+
+// Earlier demos kept before each run; any of them can be watched or put back.
+function openVersions(order) {
+  const versions = order.versions ?? [];
+  const canRestore = FINISHED.includes(order.status);
+  const fileUrl = (v, rel, inline) => `${API_BASE}/orders/${order.id}/versions/${v.n}/file?path=${encodeURIComponent(rel)}${inline ? '&inline=1' : ''}`;
+  const watch = (v) => {
+    const rel = v.videos[0];
+    dialog.replaceChildren(h('div', { class: 'stack version-view' },
+      h('div', { class: 'storyboard-head' },
+        h('h2', {}, `Bản ${v.n}`),
+        h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: () => dialog.close() }, icon('close'))),
+      h('p', { class: 'muted small' }, `${formatWhen(v.created_at)} · ${v.label}`),
+      h('video', { src: fileUrl(v, rel, true), controls: true, playsinline: true, class: 'version-video' }),
+      h('div', { class: 'row end' }, h('a', { class: 'button small', href: fileUrl(v, rel, false) }, 'Tải về'))));
+    dialog.addEventListener('close', () => dialog.replaceChildren(), { once: true });
+    dialog.showModal();
+  };
+  const restore = (v) => act('Quay về bản này', async () => {
+    if (!await ask(`Quay về bản ${v.n}? Video demo và project CapCut sẽ trở lại như bản đó. Bản đang có được lưu lại thành một bản mới nên vẫn quay lại được.`, 'Quay về')) return;
+    list.close(); // so a failed restore shows its error on the page, not behind the list
+    await api(`/orders/${order.id}/versions/${v.n}/restore`, { method: 'POST' });
+    await reloadOrder();
+  }, 'small');
+  // Its own dialog, so the confirm and the video player can open on top of the list.
+  const list = h('dialog', { class: 'wide' }, h('div', { class: 'stack versions' },
+    h('div', { class: 'storyboard-head' },
+      h('h2', {}, `Các bản trước (${versions.length})`),
+      h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: () => list.close() }, icon('close'))),
+    h('p', { class: 'muted small' }, canRestore
+      ? 'Mỗi lần chạy lại hoặc sửa, bản đang có được lưu ở đây. Quay về một bản rồi gửi feedback thì sẽ sửa tiếp từ bản đó.'
+      : 'Quay về bản cũ được khi order không chạy.'),
+    h('div', { class: 'stack' }, versions.map((v) => h('div', { class: 'file-row version-row' },
+      h('span', { class: 'file-name', title: v.label }, h('strong', {}, `Bản ${v.n}`), ` · ${formatWhen(v.created_at)} · ${v.label}`),
+      v.videos.length ? h('button', { type: 'button', class: 'ghost small', onclick: () => watch(v) }, 'Xem') : null,
+      canRestore ? restore(v) : null)))));
+  list.addEventListener('close', () => list.remove(), { once: true });
+  document.body.append(list);
+  list.showModal();
+}
+
 const BEAT_ROLES = { hook: 'Hook', problem: 'Vấn đề', solution: 'Giải pháp', proof: 'Bằng chứng', detail: 'Chi tiết', offer: 'Ưu đãi', cta: 'Kêu gọi', other: 'Khác' };
 
 function openStoryboard(order) {
@@ -1452,8 +1603,31 @@ function openStoryboard(order) {
   const waiting = order.status === 'storyboard';
   const ai = runnerName(order.runner);
   const check = board.check ?? {};
+  const thumbUrl = (beat, alt) => `${API_BASE}/orders/${order.id}/storyboard/${beat}${alt ? `?alt=${alt}` : ''}`;
+  // Beat number -> chosen alternative; sent with the approval and written into storyboard.json by the server.
+  const swaps = {};
+  const altPicker = (beat, i) => {
+    if (!waiting || !beat.shots?.length || !beat.alts?.length) return null;
+    const buttons = beat.alts.map((alt, k) => h('button', {
+      type: 'button',
+      class: 'beat-alt',
+      'aria-pressed': 'false',
+      title: `B-roll #${alt.clip} (${alt.s}–${alt.e}s): ${alt.why ?? ''}`,
+      onclick: () => {
+        const on = swaps[i + 1] !== k + 1;
+        if (on) swaps[i + 1] = k + 1;
+        else delete swaps[i + 1];
+        for (const [j, other] of buttons.entries()) other.setAttribute('aria-pressed', String(on && j === k));
+      },
+    },
+    alt.thumb ? h('img', { src: thumbUrl(i + 1, k + 1), alt: `Cảnh dự phòng ${k + 1}`, loading: 'lazy' }) : h('span', { class: 'beat-thumb-empty' }),
+    h('span', { class: 'small' }, `#${alt.clip}: ${alt.why ?? ''}`)));
+    return h('div', { class: 'beat-alts' },
+      h('span', { class: 'small muted' }, 'Bấm để đổi sang cảnh dự phòng:'),
+      h('div', { class: 'beat-alt-row' }, buttons));
+  };
   const beats = board.beats.map((beat, i) => h('li', { class: 'beat' },
-    beat.thumb ? h('img', { src: `${API_BASE}/orders/${order.id}/storyboard/${i + 1}`, alt: `Nhịp ${i + 1}`, loading: 'lazy' }) : h('div', { class: 'beat-thumb-empty' }),
+    beat.thumb ? h('img', { src: thumbUrl(i + 1), alt: `Nhịp ${i + 1}`, loading: 'lazy' }) : h('div', { class: 'beat-thumb-empty' }),
     h('div', { class: 'beat-body' },
       h('div', { class: 'beat-head' },
         h('strong', {}, `${i + 1}. ${BEAT_ROLES[beat.role] ?? beat.role ?? ''}`),
@@ -1463,18 +1637,19 @@ function openStoryboard(order) {
       beat.on_screen?.length ? h('p', { class: 'small' }, 'Chữ: ', beat.on_screen.join(' · ')) : null,
       (beat.shots ?? []).length
         ? h('ul', { class: 'beat-shots small' }, beat.shots.map((shot) => h('li', {}, `B-roll #${shot.clip} (${shot.s}–${shot.e}s): ${shot.why ?? ''}`)))
-        : h('p', { class: 'small muted' }, 'Hình: người nói'))));
+        : h('p', { class: 'small muted' }, 'Hình: người nói'),
+      altPicker(beat, i))));
 
   const note = h('textarea', { rows: 2, 'aria-label': 'Góp ý kịch bản', placeholder: 'Góp ý để sửa kịch bản, hoặc ghi chú thêm khi duyệt…' });
   const error = errorBox();
   const send = (approve) => async () => {
     error.hidden = true;
-    if (!approve && !note.value.trim()) {
+    if (!approve && !note.value.trim() && !Object.keys(swaps).length) {
       showError(error, new Error('Hãy viết góp ý trước khi gửi.'));
       return;
     }
     try {
-      await api(`/orders/${order.id}/storyboard`, { method: 'POST', body: { approve, text: note.value } });
+      await api(`/orders/${order.id}/storyboard`, { method: 'POST', body: { approve, text: note.value, swaps } });
       dialog.close();
       await reloadOrder();
     } catch (err) {
@@ -1506,12 +1681,12 @@ function renderThread(order) {
   const ai = runnerName(order.runner);
   const bubble = (role, label, raw) => {
     const tidy = (value) => value.replace(/\n\s*\n(\s*\n)+/g, '\n\n').trim();
-    const cut = role === 'user' ? -1 : raw.indexOf(REPORT_SEPARATOR);
+    const cut = role === 'claude' ? raw.indexOf(REPORT_SEPARATOR) : -1;
     const text = tidy(cut < 0 ? raw : raw.slice(0, cut));
     const tech = cut < 0 ? '' : tidy(raw.slice(cut + REPORT_SEPARATOR.length));
     // Reports from before the standard have no separator, so long ones are clamped instead.
     // shortcut: a length/line count stands in for measuring the rendered height.
-    const long = role !== 'user' && cut < 0 && (text.length > 360 || text.split('\n').length > 5);
+    const long = role === 'claude' && cut < 0 && (text.length > 360 || text.split('\n').length > 5);
     const body = h('p', { class: `prose ${long ? 'is-clamped' : ''}` }, richText(text));
     const more = long ? h('button', {
       type: 'button',
@@ -1528,12 +1703,13 @@ function renderThread(order) {
   return [
     order.brief ? bubble('user', 'Yêu cầu ban đầu', order.brief) : null,
     order.result_text ? bubble('claude', ai, order.result_text) : null,
-    order.messages.map((m) => bubble(m.role, m.role === 'user' ? 'Bạn' : ai, m.text)),
+    order.messages.map((m) => bubble(m.role, { user: 'Bạn', system: 'Hệ thống' }[m.role] ?? ai, m.text)),
     !order.brief && !order.result_text && !order.messages.length && !ACTIVE.includes(order.status)
       ? h('p', { class: 'muted' }, 'Chưa có góp ý nào.') : null,
     ACTIVE.includes(order.status) ? h('div', { class: 'message claude typing' },
       h('div', { class: 'muted small' }, ai),
-      h('p', {}, order.status === 'queued' ? 'Đang chờ đến lượt…' : 'Đang làm, trả lời sẽ hiện ở đây…')) : null,
+      h('p', {}, order.status === 'queued' ? 'Đang chờ đến lượt…'
+        : order.progress_label ? `Đang: ${order.progress_label}…` : 'Đang làm, trả lời sẽ hiện ở đây…')) : null,
   ];
 }
 
@@ -1612,6 +1788,7 @@ function renderOrderActions(order) {
   return [
     order.storyboard ? act(waiting ? 'Duyệt kịch bản' : `Xem kịch bản (${order.storyboard.beats.length} nhịp)`,
       () => openStoryboard(page.order), waiting ? 'primary small' : 'small') : null,
+    order.versions?.length ? act(`Các bản trước (${order.versions.length})`, () => openVersions(page.order), 'small') : null,
     FINISHED.includes(order.status) || order.status === 'storyboard' ? act('Làm lại từ đầu', async () => {
       const warning = order.messages.length ? ' Cuộc trò chuyện sửa sẽ bị xoá.' : '';
       if (!await ask(`Quay về bước chờ duyệt để chạy lại theo yêu cầu ban đầu?${warning}`, 'Làm lại')) return;
@@ -2401,7 +2578,7 @@ function updateOrder(order) {
   // The player lives in the timeline, so rebuilding this list never interrupts it.
   patch(page.demo, JSON.stringify([order.outputs.map((file) => [file.path, file.size, file.isVideo]), order.status]), () => renderDemo(order));
 
-  const threadKey = JSON.stringify([order.status, order.brief, order.result_text, order.messages]);
+  const threadKey = JSON.stringify([order.status, order.progress_label, order.brief, order.result_text, order.messages]);
   if (page.thread.dataset.key !== threadKey) {
     patch(page.thread, threadKey, () => renderThread(order));
     page.thread.scrollTop = page.thread.scrollHeight;
@@ -2410,7 +2587,7 @@ function updateOrder(order) {
   patch(page.composer, `${FINISHED.includes(order.status) && Boolean(order.started_at)}|${order.messages.length}`, () => renderComposer(order));
   if (page.composer.firstChild) page.syncComposer?.();
   patch(page.denials, JSON.stringify(order.denials), () => renderDenials(order));
-  patch(page.actions, `${order.status}|${order.messages.length}|${order.capcut_status ?? ''}|${order.style ?? ''}|${order.storyboard?.beats.length ?? ''}`, () => renderOrderActions(order));
+  patch(page.actions, `${order.status}|${order.messages.length}|${order.capcut_status ?? ''}|${order.style ?? ''}|${order.storyboard?.beats.length ?? ''}|${order.versions?.length ?? 0}`, () => renderOrderActions(order));
 }
 
 // Skills
@@ -3065,13 +3242,16 @@ async function start() {
   state.authed = true;
   let initialOrders = [];
   let runnersInfo = { runners: {}, default: 'claude' };
-  [state.styles, state.styleHints, runnersInfo, { zalo: state.zalo }, initialOrders] = await Promise.all([
+  let library;
+  [state.styles, state.styleHints, runnersInfo, { zalo: state.zalo }, library, initialOrders] = await Promise.all([
     api('/styles'),
     api('/style-hints'),
     api('/runners'),
     api('/contact'),
+    api('/library').catch(() => ({ configured: false })),
     api('/orders').catch(() => []),
   ]);
+  state.library = Boolean(library.configured);
   state.runners = runnersInfo.runners ?? {};
   state.defaultRunner = runnersInfo.default ?? 'claude';
   syncGlobalOrders(initialOrders);

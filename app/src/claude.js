@@ -166,7 +166,8 @@ function autoStyleInstruction(enabledSkills) {
 
 const STORYBOARD_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'storyboard.py');
 
-const STORYBOARD_STOP = '- DỪNG SAU KỊCH BẢN: order này cần người dùng duyệt kịch bản trước khi dựng. Lượt này chỉ làm tới khi `storyboard.py` báo `STORYBOARD OK`; KHÔNG viết `plan.py`, KHÔNG dựng CapCut, KHÔNG render demo (các quy tắc về demo và CapCut ở trên dành cho lượt dựng sau khi được duyệt). Báo cáo cuối thay bằng: thông điệp chính, danh sách nhịp (vai trò, lời, cảnh chọn và lý do), các giả định và chỗ còn phân vân.';
+const STORYBOARD_STOP = '- DỪNG SAU KỊCH BẢN: order này cần người dùng duyệt kịch bản trước khi dựng. Lượt này chỉ làm tới khi `storyboard.py` báo `STORYBOARD OK`; KHÔNG viết `plan.py`, KHÔNG dựng CapCut, KHÔNG render demo (các quy tắc về demo và CapCut ở trên dành cho lượt dựng sau khi được duyệt). Báo cáo cuối thay bằng: thông điệp chính, danh sách nhịp (vai trò, lời, cảnh chọn và lý do), các giả định và chỗ còn phân vân.\n'
+  + '- CẢNH DỰ PHÒNG ĐỂ NGƯỜI DUYỆT BẤM ĐỔI: mỗi nhịp có `shots` thêm `"alts"`: tối đa 2 cảnh B-roll khác cũng hợp với lời, cùng dạng `{"clip", "s", "e", "why"}`, lấy từ đoạn `ok: true`, khác cảnh đã chọn và không trùng nhau. Không còn cảnh hợp thì để `alts` rỗng.';
 
 // The agent writes down what it understood (every B-roll clip, then the edit beat by beat) and storyboard.py checks it in code.
 function understandRule(order, outputDir, options = {}) {
@@ -289,7 +290,12 @@ export function buildRevisionPrompt(order, files, outputDir, request, options = 
   const { skill, skillsDir } = resolveSkillForOrder(order, options);
   const enabledSkills = loadSkills(skillsDir).filter((s) => s.enabled);
 
-  const revision = `Người dùng đã xem bản demo và yêu cầu sửa:
+  const restored = order.restored_from
+    ? `Lưu ý: người dùng đã quay về bản ${order.restored_from} trên web. Video demo, project CapCut, \`plan.py\` và \`storyboard.json\` trên đĩa giờ là bản đó, không còn là kết quả lượt sửa gần nhất bạn nhớ. Đọc lại các file này trước khi sửa.
+
+`
+    : '';
+  const revision = `${restored}Người dùng đã xem bản demo và yêu cầu sửa:
 ${request}
 
 Quy tắc cho lần sửa này:
@@ -323,7 +329,7 @@ export function buildStoryboardPrompt(order, files, outputDir, request, options 
     ? `${request}
 
 Quy tắc cho lượt này:
-- Giờ dựng video theo đúng \`storyboard.json\` đã duyệt, theo quy trình của skill (viết \`plan.py\`, xuất CapCut, render demo). Không viết lại kịch bản; chỗ nào buộc phải lệch thì nêu lý do trong báo cáo.
+- Giờ dựng video theo đúng \`storyboard.json\` đã duyệt, theo quy trình của skill (viết \`plan.py\`, xuất CapCut, render demo). Đọc lại file này: cảnh người duyệt đổi đã được ghi sẵn vào \`shots\`, còn \`alts\` chỉ là cảnh dự phòng, không dựng. Không viết lại kịch bản; chỗ nào buộc phải lệch thì nêu lý do trong báo cáo.
 - Ghi video demo vào thư mục: ${outputDir}
 ${capcutRule(order, outputDir, skill, enabledSkills)}
 ${RENDER_RULE}

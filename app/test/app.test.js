@@ -64,9 +64,29 @@ async function waitForStatus(id, wanted) {
   assert.fail(`order ${id} never reached ${wanted}`);
 }
 
+let libraryDir;
+let librarySymlink = false;
+
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-'));
+  // A source library with a subfolder, a hidden folder, a non-media file and a link leading outside it.
+  libraryDir = path.join(dataDir, 'kho');
+  fs.mkdirSync(path.join(libraryDir, 'Inax'), { recursive: true });
+  fs.mkdirSync(path.join(libraryDir, '.an'));
+  fs.mkdirSync(path.join(dataDir, 'ngoai'));
+  fs.writeFileSync(path.join(libraryDir, 'Inax', 'cận cảnh.mp4'), 'video kho');
+  fs.writeFileSync(path.join(libraryDir, '.an', 'x.mp4'), 'an');
+  fs.writeFileSync(path.join(libraryDir, 'ghi-chu.txt'), 'x');
+  fs.writeFileSync(path.join(libraryDir, 'giong.mp3'), 'giong');
+  fs.writeFileSync(path.join(dataDir, 'ngoai', 'bi-mat.mp4'), 'bi mat');
+  try {
+    fs.symlinkSync(path.join(dataDir, 'ngoai'), path.join(libraryDir, 'ra-ngoai'), 'junction');
+    librarySymlink = true;
+  } catch {
+    // Creating links can need extra rights on Windows; the check that uses it is skipped then.
+  }
   const created = createApp({
+    sourceLibrary: libraryDir,
     host: '127.0.0.1',
     port: 0,
     password: PASSWORD,
@@ -236,6 +256,21 @@ test('an upload over the size limit is rejected', async () => {
   const { status } = await call(`/api/orders/${order.id}/files`, { method: 'POST', form });
   assert.equal(status, 400);
   assert.equal((await call(`/api/orders/${order.id}`)).data.files.length, 0);
+});
+
+test('retry runs the failed revision again without adding a user message', async () => {
+  const order = await createOrder('MODE_OK');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  assert.equal((await call(`/api/orders/${order.id}/retry`, { method: 'POST' })).status, 409);
+
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'MODE_CRASH' } });
+  await waitForStatus(order.id, 'failed');
+  assert.equal((await call(`/api/orders/${order.id}/retry`, { method: 'POST' })).status, 200);
+  const again = await waitForStatus(order.id, 'failed');
+  assert.deepEqual(again.messages.map((m) => [m.role, m.text]), [['user', 'MODE_CRASH'], ['system', 'Thử lại lượt trước.']]);
+  const runs = (await call('/api/sessions')).data.find((s) => s.id === order.id).runs;
+  assert.deepEqual(runs.slice(0, 2).map((r) => [r.kind, r.request]), [['revision', 'MODE_CRASH'], ['revision', 'MODE_CRASH']]);
 });
 
 test('a crash marks the order failed and the queue moves on', async () => {
@@ -523,6 +558,128 @@ test('a storyboard review order stops for approval, takes feedback, then builds 
   assert.deepEqual(built.messages.map((m) => m.role), ['user', 'claude', 'user', 'claude']);
 });
 
+test('a shot the reviewer clicks is swapped into the storyboard before the build, with its picture', async () => {
+  const { data: order } = await call('/api/orders', {
+    method: 'POST',
+    body: { title: 'Order', brief: 'MODE_STORYBOARD MODE_ALTS', storyboard_review: true },
+  });
+  await uploadFile(order.id, 'nguon.mp4');
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  const waiting = await waitForStatus(order.id, 'storyboard');
+  assert.deepEqual(waiting.storyboard.beats[0].alts.map((alt) => [alt.clip, alt.thumb]), [[5, true]]);
+  assert.ok(fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8').includes('CẢNH DỰ PHÒNG'));
+  assert.equal((await call(`/api/orders/${order.id}/storyboard/1?alt=1`)).data, 'alt');
+
+  assert.equal((await call(`/api/orders/${order.id}/storyboard`, { method: 'POST', body: { approve: true, swaps: { 1: 2 } } })).status, 400);
+  assert.equal((await call(`/api/orders/${order.id}/storyboard`, { method: 'POST', body: { approve: true, swaps: { 1: 1 } } })).status, 200);
+  const built = await waitForStatus(order.id, 'done');
+  const board = JSON.parse(fs.readFileSync(path.join(dir, 'work', 'storyboard.json'), 'utf8'));
+  assert.equal(board.beats[0].shots[0].clip, 5);
+  assert.equal(board.beats[0].alts[0].clip, 1);
+  assert.equal(fs.readFileSync(path.join(dir, 'work', 'storyboard', 'beat_01.jpg'), 'utf8'), 'alt');
+  assert.equal(fs.readFileSync(path.join(dir, 'work', 'storyboard', 'alt_01_1.jpg'), 'utf8'), 'chosen');
+  const build = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  assert.ok(build.includes('Nhịp 1: đổi sang B-roll #5 (1–3s)'));
+  assert.match(built.messages[0].text, /Duyệt kịch bản\.\nNgười duyệt đã đổi cảnh/);
+  // Only a storyboard that is waiting can be changed.
+  assert.equal((await call(`/api/orders/${order.id}/storyboard`, { method: 'POST', body: { approve: true, swaps: { 1: 1 } } })).status, 409);
+});
+
+test('every run keeps the demo it replaces, warns when a revision left the video unchanged, and can go back', async () => {
+  const order = await createOrder('MODE_OK phiên bản');
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  const first = await waitForStatus(order.id, 'done');
+  assert.deepEqual(first.versions, []);
+  fs.mkdirSync(path.join(dir, 'capcut', 'backups'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'capcut', 'backups', 'old.json'), 'backup');
+  fs.writeFileSync(path.join(dir, 'capcut', 'plan.json'), 'plan 1');
+
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'phụ đề to hơn' } });
+  const second = await waitForStatus(order.id, 'done');
+  assert.deepEqual(second.versions.map((v) => [v.n, v.label, v.videos]), [[1, 'Trước lượt sửa: phụ đề to hơn', ['sub/ket-qua.mp4']]]);
+  assert.ok(!second.messages.some((m) => m.role === 'system'), 'a changed video gets no warning');
+  assert.equal((await call(`/api/orders/${order.id}/versions/1/file?path=${encodeURIComponent('sub/ket-qua.mp4')}`)).data, 'fake video');
+  assert.equal((await call(`/api/orders/${order.id}/versions/1/file?path=${encodeURIComponent('../meta.json')}`)).status, 404);
+  assert.ok(!fs.existsSync(path.join(dir, 'versions', '1', 'capcut', 'backups')), 'CapCut backups are not copied into a version');
+  fs.writeFileSync(path.join(dir, 'capcut', 'plan.json'), 'plan 2');
+
+  // The fake agent writes the same video again, so this revision changes nothing on screen.
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'sửa lại y như cũ' } });
+  const third = await waitForStatus(order.id, 'done');
+  assert.equal(third.messages.at(-1).role, 'system');
+  assert.match(third.messages.at(-1).text, /không thay đổi/);
+  assert.deepEqual(third.versions.map((v) => v.n), [2, 1]);
+
+  const restored = await call(`/api/orders/${order.id}/versions/1/restore`, { method: 'POST' });
+  assert.equal(restored.status, 200);
+  assert.equal(restored.data.restored_from, 1);
+  assert.equal(fs.readFileSync(path.join(dir, 'output', 'sub', 'ket-qua.mp4'), 'utf8'), 'fake video');
+  assert.equal(fs.readFileSync(path.join(dir, 'capcut', 'plan.json'), 'utf8'), 'plan 1');
+  assert.equal(fs.readFileSync(path.join(dir, 'capcut', 'backups', 'old.json'), 'utf8'), 'backup');
+  const after = (await call(`/api/orders/${order.id}`)).data;
+  // What was on screen before going back is kept as a new version (same video as version 2, so not duplicated).
+  assert.deepEqual(after.versions.map((v) => v.n), [2, 1]);
+  assert.match(after.messages.at(-1).text, /quay về bản 1/);
+  assert.equal((await call(`/api/orders/${order.id}/versions/9/restore`, { method: 'POST' })).status, 404);
+
+  await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'tiếp từ bản 1' } });
+  const fourth = await waitForStatus(order.id, 'done');
+  assert.ok(fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8').includes('người dùng đã quay về bản 1'));
+  assert.equal(fourth.restored_from, null);
+  assert.ok(!fourth.messages.at(-1).text.includes('không thay đổi'), 'v1 -> v2 is a real change');
+});
+
+test('saveVersion drops the oldest beyond the limit but never the one being restored', async () => {
+  const { saveVersion, restoreVersion, listVersions, MAX_VERSIONS } = await import('../src/versions.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'versions-'));
+  const demo = (content) => {
+    fs.mkdirSync(path.join(dir, 'output'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'output', 'demo.mp4'), content);
+  };
+  assert.equal(saveVersion(dir, 'chưa có video'), null);
+  for (let i = 1; i <= MAX_VERSIONS; i++) {
+    demo(`v${i}`);
+    saveVersion(dir, `bản ${i}`);
+  }
+  assert.equal(listVersions(dir).length, MAX_VERSIONS);
+  demo('mới');
+  assert.ok(restoreVersion(dir, 1));
+  assert.equal(fs.readFileSync(path.join(dir, 'output', 'demo.mp4'), 'utf8'), 'v1');
+  const kept = listVersions(dir).map((v) => v.n);
+  assert.equal(kept.length, MAX_VERSIONS);
+  assert.ok(kept.includes(1) && !kept.includes(2) && kept[0] === MAX_VERSIONS + 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the source library lists only media inside it and copies picked files into a pending order', async () => {
+  const listing = await call('/api/library');
+  assert.equal(listing.status, 200);
+  assert.deepEqual(listing.data.items.map((item) => [item.name, item.type]), [['Inax', 'dir'], ['giong.mp3', 'audio']]);
+  const inside = await call(`/api/library?dir=${encodeURIComponent('Inax')}`);
+  assert.deepEqual(inside.data.items.map((item) => [item.path, item.size]), [['Inax/cận cảnh.mp4', 9]]);
+  for (const bad of ['..', 'Inax/../..', '.an', 'Inax\\..\\..', 'khong-co']) {
+    assert.equal((await call(`/api/library?dir=${encodeURIComponent(bad)}`)).status, 400, bad);
+  }
+  if (librarySymlink) assert.equal((await call(`/api/library?dir=${encodeURIComponent('ra-ngoai')}`)).status, 400);
+
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Kho' } });
+  assert.equal((await call(`/api/orders/${order.id}/library`, { method: 'POST', body: { roll: 'b', paths: ['../ngoai.mp4'] } })).status, 400);
+  assert.equal((await call(`/api/orders/${order.id}/library`, { method: 'POST', body: { roll: 'b', paths: ['Inax'] } })).status, 400);
+  const added = await call(`/api/orders/${order.id}/library`, { method: 'POST', body: { roll: 'b', paths: ['Inax/cận cảnh.mp4'] } });
+  assert.equal(added.status, 201);
+  assert.deepEqual(added.data.files.map((file) => [file.original_name, file.roll, file.size]), [['cận cảnh.mp4', 'b', 9]]);
+  const stored = fs.readdirSync(path.join(dataDir, 'orders', String(order.id), 'input'));
+  assert.equal(fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'input', stored[0]), 'utf8'), 'video kho');
+  assert.equal(fs.readFileSync(path.join(libraryDir, 'Inax', 'cận cảnh.mp4'), 'utf8'), 'video kho', 'the library is never changed');
+
+  await uploadFile(order.id, 'a.mp4');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  assert.equal((await call(`/api/orders/${order.id}/library`, { method: 'POST', body: { roll: 'a', paths: ['giong.mp3'] } })).status, 409);
+  await waitForStatus(order.id, 'done');
+});
+
 test('a storyboard review order fails when the storyboard check did not pass', async () => {
   const { data: order } = await call('/api/orders', {
     method: 'POST',
@@ -576,6 +733,15 @@ test('storyboard.py rejects a line that differs from the transcript and a shot f
   const good = run();
   assert.equal(good.status, 0, good.stdout + good.stderr);
   assert.match(good.stdout, /STORYBOARD OK/);
+
+  // Alternatives the reviewer can click must pass the same checks as the chosen shot.
+  const withAlts = (alts) => write('storyboard.json', { message: 'tiết kiệm nước', beats: [{ ...hook, s: 2.4, e: 3, line: 'nước', alts }, body, recap, { ...cta, s: 0, e: 0.8, line: 'bồn cầu' }] });
+  withAlts([{ clip: 0, s: 2.2, e: 3.8, why: 'góc khác' }]);
+  assert.match(run().stdout, /alt #0 2\.2-3\.8s is mostly outside/);
+  withAlts([{ clip: 0, s: 0, e: 1, why: 'a' }, { clip: 0, s: 1, e: 2, why: 'b' }, { clip: 0, s: 0.5, e: 1.5, why: 'c' }]);
+  assert.match(run().stdout, /at most 2 alts/);
+  withAlts([{ clip: 0, s: 0, e: 1, why: 'góc khác' }]);
+  assert.equal(run().status, 0);
   fs.rmSync(work, { recursive: true, force: true });
 });
 
@@ -626,9 +792,10 @@ test('progress follows what Claude reports, never moves back, and starts over fo
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   const deadline = Date.now() + 10_000;
   let current = {};
-  while (current.progress !== 40 && Date.now() < deadline) current = (await call(`/api/orders/${order.id}`)).data;
+  while (current.progress_label !== 'Lùi lại' && Date.now() < deadline) current = (await call(`/api/orders/${order.id}`)).data;
+  // A later step with a lower percent still shows its label, but the bar stays at 40.
   assert.equal(current.progress, 40);
-  assert.equal(current.progress_label, 'Ghép video');
+  assert.equal(current.progress_label, 'Lùi lại');
   assert.ok(!current.log.includes('TIEN_DO'));
   assert.ok(fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8').includes('[TIEN_DO 40% | Ghép video]'));
   await call(`/api/orders/${order.id}/cancel`, { method: 'POST' });
