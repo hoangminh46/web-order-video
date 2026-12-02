@@ -14,14 +14,6 @@ function defaultPythonBin() {
   return process.platform === 'win32' ? 'python' : 'python3';
 }
 
-// Bash patterns are broad on purpose: the edit skills run their own Python and Node scripts.
-const DEFAULT_ALLOWED_TOOLS = [
-  'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'TodoWrite',
-  'Bash(ffmpeg:*)', 'Bash(ffprobe:*)', 'Bash(python:*)', 'Bash(python3:*)', 'Bash(py:*)',
-  'Bash(node:*)', 'Bash(npx:*)', 'Bash(npm:*)', 'Bash(pnpm:*)',
-  'Bash(ls:*)', 'Bash(mkdir:*)', 'Bash(cp:*)', 'Bash(mv:*)', 'Bash(cat:*)',
-].join(',');
-
 // Accepts a phone number in any common format or a full zalo.me link; anything else leaves the button off.
 export function zaloUrl(value) {
   const raw = String(value ?? '').trim();
@@ -62,10 +54,8 @@ export function loadConfig(env = process.env) {
     claudeBin: env.CLAUDE_BIN || '',
     agyBin: env.AGY_BIN || '',
     agyModel: env.AGY_MODEL || '',
-    codexBin: env.CODEX_BIN || '',
-    codexModel: env.CODEX_MODEL || '',
-    allowedTools: env.CLAUDE_ALLOWED_TOOLS || DEFAULT_ALLOWED_TOOLS,
     capcutDrafts: capcutDrafts(env),
+    maxConcurrent: Math.max(1, Number(env.MAX_CONCURRENT_ORDERS) || 1),
     orderTimeoutMs: Number(env.ORDER_TIMEOUT_MIN || 240) * 60_000,
     maxUploadBytes: Number(env.MAX_UPLOAD_MB || 20_480) * 1024 * 1024,
     zaloUrl: zaloUrl(env.ZALO_PHONE),

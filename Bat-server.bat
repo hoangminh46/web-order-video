@@ -9,9 +9,10 @@ if %errorlevel%==0 (
 )
 
 echo Dang bat server...
-powershell -NoProfile -Command "Start-ScheduledTask -TaskName 'Web Order Video'"
+rem Without the autostart task (not installed yet, or removed), run the same background loop directly.
+powershell -NoProfile -Command "if (Get-ScheduledTask -TaskName 'Web Order Video' -ErrorAction SilentlyContinue) { Start-ScheduledTask -TaskName 'Web Order Video' } else { Start-Process powershell -WindowStyle Hidden -WorkingDirectory '%~dp0app\scripts' -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File start-server.ps1' }"
 if errorlevel 1 (
-  echo Khong bat duoc. Tac vu "Web Order Video" co the da bi xoa.
+  echo Khong bat duoc server. Hay chay Cai-dat.bat truoc.
   pause
   exit /b 1
 )

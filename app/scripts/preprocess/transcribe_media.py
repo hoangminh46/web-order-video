@@ -3,6 +3,7 @@ import argparse
 import ctypes
 import importlib.util
 import json
+import math
 import os
 import platform
 import subprocess
@@ -160,6 +161,11 @@ def plan_backends(device_pref="auto", hw=None):
     return [("cpu", "int8")]
 
 
+def _glossary_prompt():
+    """Names, codes and prices from the order, so Whisper spells them the way the shop does."""
+    return os.environ.get("WHISPER_PROMPT", "").strip() or None
+
+
 def _load_faster_whisper(model_name, device, compute_type, cpu_threads):
     from faster_whisper import WhisperModel
     kwargs = {"device": device, "compute_type": compute_type}
@@ -171,21 +177,32 @@ def _load_faster_whisper(model_name, device, compute_type, cpu_threads):
         return WhisperModel(model_name, local_files_only=False, **kwargs)
 
 
-def _transcribe_faster_whisper(audio, model_name, device, compute_type, cpu_threads):
-    model = _load_faster_whisper(model_name, device, compute_type, cpu_threads)
-    segs, _ = model.transcribe(audio, language="vi", word_timestamps=True, vad_filter=True, beam_size=5)
+def _faster_whisper_transcribe_slice(model, audio_slice, offset_s=0.0, vad_filter=False):
+    segs, _ = model.transcribe(audio_slice, language="vi", word_timestamps=True, vad_filter=vad_filter, beam_size=5,
+                               initial_prompt=_glossary_prompt())
     out = []
     for s in segs:
-        words = [{"w": w.word.strip(), "s": float(w.start), "e": float(w.end)} for w in (s.words or [])]
-        out.append({"s": float(s.start), "e": float(s.end), "t": s.text.strip(), "w": words})
-        print(f"{s.start:7.2f}-{s.end:7.2f} {s.text.strip()}", flush=True)
+        words = [
+            {"w": w.word.strip(), "s": round(float(w.start) + offset_s, 2), "e": round(float(w.end) + offset_s, 2)}
+            for w in (s.words or [])
+        ]
+        out.append({"s": round(float(s.start) + offset_s, 2), "e": round(float(s.end) + offset_s, 2), "t": s.text.strip(), "w": words})
     return out
+
+
+def _transcribe_faster_whisper(audio, model_name, device, compute_type, cpu_threads):
+    model = _load_faster_whisper(model_name, device, compute_type, cpu_threads)
+    out = _faster_whisper_transcribe_slice(model, audio, offset_s=0.0, vad_filter=True)
+    for seg in out:
+        print(f"{seg['s']:7.2f}-{seg['e']:7.2f} {seg['t']}", flush=True)
+    return out, model
 
 
 def _transcribe_mlx(wav_path, model_name):
     import mlx_whisper
     repo = MLX_MODELS.get(model_name, model_name)
-    res = mlx_whisper.transcribe(wav_path, path_or_hf_repo=repo, language="vi", word_timestamps=True)
+    res = mlx_whisper.transcribe(wav_path, path_or_hf_repo=repo, language="vi", word_timestamps=True,
+                                initial_prompt=_glossary_prompt())
     out = []
     for s in res.get("segments", []):
         words = [
@@ -198,8 +215,56 @@ def _transcribe_mlx(wav_path, model_name):
     return out
 
 
-def compute_aligned_segments(segments, audio, sr):
-    """Snap each segment's start/end to the actual 0.05s speech onset/offset (>= -35 dB)."""
+def _find_speech_islands(db, start_s, end_s, total_s, min_silence_s=0.45, min_speech_s=0.15):
+    """Split [start_s, end_s] into speech islands separated by >= min_silence_s below -35 dB."""
+    n_steps = len(db)
+    step_s = 0.05
+    i0 = max(0, min(n_steps - 1, int(start_s / step_s)))
+    i1 = max(i0, min(n_steps - 1, int(math.ceil(end_s / step_s)) - 1))
+    min_sil_steps = max(1, int(round(min_silence_s / step_s)))
+    min_sp_steps = max(1, int(round(min_speech_s / step_s)))
+
+    active = [db[idx] >= -35.0 for idx in range(i0, i1 + 1)]
+    if not any(active):
+        return [(round(start_s, 2), round(end_s, 2))]
+
+    # Find runs of False (silence) >= min_sil_steps flanked by speech.
+    islands = []
+    cur_start = None
+    sil_run = 0
+    for offset, is_sp in enumerate(active):
+        idx = i0 + offset
+        if is_sp:
+            if cur_start is None:
+                cur_start = idx
+            sil_run = 0
+        else:
+            if cur_start is not None:
+                sil_run += 1
+                if sil_run >= min_sil_steps:
+                    end_idx = idx - sil_run
+                    if end_idx - cur_start + 1 >= min_sp_steps:
+                        islands.append((cur_start, end_idx))
+                    cur_start = None
+                    sil_run = 0
+    if cur_start is not None:
+        end_idx = i1 - sil_run
+        if end_idx - cur_start + 1 >= min_sp_steps:
+            islands.append((cur_start, end_idx))
+
+    if len(islands) <= 1:
+        return [(round(start_s, 2), round(end_s, 2))]
+
+    out = []
+    for k, (ia, ib) in enumerate(islands):
+        s_t = start_s if k == 0 else max(0.0, ia * step_s - step_s)
+        e_t = end_s if k == len(islands) - 1 else min(total_s, (ib + 1) * step_s + step_s)
+        out.append((round(s_t, 2), round(e_t, 2)))
+    return out
+
+
+def compute_aligned_segments(segments, audio, sr, retranscribe_fn=None):
+    """Snap each segment's start/end to -35 dB speech onset/offset and split over internal silences."""
     step = int(0.05 * sr)
     n_steps = len(audio) // step
     if n_steps == 0:
@@ -207,6 +272,7 @@ def compute_aligned_segments(segments, audio, sr):
     frames = audio[:n_steps * step].reshape(n_steps, step)
     rms = np.sqrt(np.mean(frames * frames, axis=1))
     db = 20.0 * np.log10(np.maximum(1e-6, rms))
+    total_s = len(audio) / sr
 
     def snap_start(t_guess, t_limit_low, t_limit_high):
         i0 = max(0, int(max(0.0, t_limit_low) / 0.05))
@@ -223,18 +289,69 @@ def compute_aligned_segments(segments, audio, sr):
         ig = min(n_steps - 1, max(0, int(t_guess / 0.05)))
         for idx in range(min(i1, ig + 4), i0 - 1, -1):
             if db[idx] >= -35.0:
-                return round(min(len(audio) / sr, (idx + 1) * 0.05 + 0.05), 2)
+                return round(min(total_s, (idx + 1) * 0.05 + 0.05), 2)
         return round(t_guess, 2)
 
     aligned = []
     for k, seg in enumerate(segments):
         prev_e = segments[k - 1]["e"] if k > 0 else 0.0
-        next_s = segments[k + 1]["s"] if k + 1 < len(segments) else len(audio) / sr
-        ws = seg["w"][0]["s"] if seg["w"] else seg["s"]
-        we = seg["w"][-1]["e"] if seg["w"] else seg["e"]
+        next_s = segments[k + 1]["s"] if k + 1 < len(segments) else total_s
+        words = seg.get("w") or []
+        ws = words[0]["s"] if words else seg["s"]
+        we = words[-1]["e"] if words else seg["e"]
         a = snap_start(ws, max(prev_e, ws - 0.25), min(we, ws + 0.65))
         b = snap_end(we, a + 0.05, min(next_s, we + 0.35))
-        aligned.append({"s": seg["s"], "e": seg["e"], "onset_s": a, "onset_e": b, "t": seg["t"], "w": seg["w"]})
+        has_long_word = any((w.get("e", 0) - w.get("s", 0)) > 1.0 for w in words)
+
+        islands = _find_speech_islands(db, a, b, total_s)
+        if len(islands) == 1:
+            entry = {"s": seg["s"], "e": seg["e"], "onset_s": a, "onset_e": b, "t": seg["t"], "w": words}
+            if has_long_word:
+                entry["suspect_retake"] = True
+            aligned.append(entry)
+            continue
+
+        # Distribute words across speech islands; words stretched across a gap belong to the island at word end.
+        buckets = [[] for _ in islands]
+        for w in words:
+            w_dur = w.get("e", 0) - w.get("s", 0)
+            ref_t = w["e"] - 0.05 if w_dur > 1.0 else (w["s"] + w["e"]) * 0.5
+            best_idx = min(
+                range(len(islands)),
+                key=lambda idx: 0.0 if islands[idx][0] <= ref_t <= islands[idx][1] else min(abs(ref_t - islands[idx][0]), abs(ref_t - islands[idx][1])),
+            )
+            buckets[best_idx].append(w)
+
+        for idx, (is_s, is_e) in enumerate(islands):
+            re_seg = retranscribe_fn(is_s, is_e) if retranscribe_fn else None
+            if re_seg and re_seg.get("t"):
+                sub_words = re_seg.get("w") or buckets[idx]
+                sub_text = re_seg["t"].strip()
+                ws_sub = re_seg.get("s", is_s)
+                we_sub = re_seg.get("e", is_e)
+            else:
+                sub_words = buckets[idx]
+                sub_text = " ".join(w["w"] for w in sub_words).strip() or "(âm thanh / nghi nói vấp)"
+                ws_sub = sub_words[0]["s"] if sub_words else is_s
+                we_sub = sub_words[-1]["e"] if sub_words else is_e
+            if sub_words:
+                ws_sub, we_sub = sub_words[0]["s"], sub_words[-1]["e"]
+            # Sound in the island with no words (a "3, 2, 1, quay" count, a clap) must not become the cut point.
+            on_s = round(max(is_s, ws_sub - 0.25), 2)
+            on_e = round(max(on_s + 0.05, min(is_e, we_sub + 0.35)), 2)
+            entry = {
+                "s": round(max(is_s, ws_sub), 2),
+                "e": round(min(is_e, we_sub), 2),
+                "onset_s": on_s,
+                "onset_e": on_e,
+                "t": sub_text,
+                "w": sub_words,
+                "suspect_retake": True,
+            }
+            noise = [[a, b] for a, b in ((is_s, on_s), (on_e, is_e)) if b - a >= 0.3]
+            if noise:
+                entry["noise"] = noise
+            aligned.append(entry)
     return aligned
 
 
@@ -263,6 +380,7 @@ def transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="
         print(f"[whisper] CUDA chưa sẵn sàng ({hw['cuda_reason']}), dùng phương án dự phòng.", flush=True)
 
     out = None
+    fw_model = None
     last_err = None
     for idx, (backend, compute_type) in enumerate(backends):
         print(f"[whisper] Backend={backend} ({compute_type}), model={model_name}, cpu_threads={hw['cpu_threads']}", flush=True)
@@ -270,7 +388,7 @@ def transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="
             if backend == "mlx":
                 out = _transcribe_mlx(wav_path, model_name)
             else:
-                out = _transcribe_faster_whisper(audio, model_name, backend, compute_type, hw["cpu_threads"])
+                out, fw_model = _transcribe_faster_whisper(audio, model_name, backend, compute_type, hw["cpu_threads"])
             break
         except Exception as exc:
             last_err = exc
@@ -279,7 +397,25 @@ def transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="
             else:
                 raise last_err
 
-    aligned = compute_aligned_segments(out or [], audio, sr)
+    def retranscribe_island(is_s, is_e):
+        if fw_model is None:
+            return None
+        s_idx = max(0, int(is_s * sr))
+        e_idx = min(len(audio), int(is_e * sr))
+        if e_idx - s_idx < int(0.15 * sr):
+            return None
+        segs = _faster_whisper_transcribe_slice(fw_model, audio[s_idx:e_idx], offset_s=is_s, vad_filter=False)
+        if not segs:
+            return None
+        words = [w for s in segs for w in (s.get("w") or [])]
+        return {
+            "s": segs[0]["s"],
+            "e": segs[-1]["e"],
+            "t": " ".join(s["t"] for s in segs if s.get("t")).strip(),
+            "w": words,
+        }
+
+    aligned = compute_aligned_segments(out or [], audio, sr, retranscribe_fn=retranscribe_island if fw_model else None)
     json.dump(aligned, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
     return aligned
 

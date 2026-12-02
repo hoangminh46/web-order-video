@@ -4,16 +4,25 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
 import { loadSkills } from './skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_PREPROCESS = path.join(APP_ROOT, 'scripts', 'preprocess', 'run.py');
 const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
 
-const DEFAULT_RUN_MS = { first: 30 * 60_000, revision: 15 * 60_000 };
+const DEFAULT_RUN_MS = { first: 30 * 60_000, revision: 15 * 60_000, storyboard: 8 * 60_000, build: 25 * 60_000 };
 const MIN_EXPECTED_MS = 60_000;
 const PROGRESS_TICK_MS = 5_000;
+
+// Gemini's response joins every message of the run, narration included; only the closing report belongs to the user.
+export function geminiReport(response, lastStep) {
+  const text = response.replace(PROGRESS_MARK, '').trim();
+  const start = Math.max(text.lastIndexOf('**Kết quả:**'), text.lastIndexOf('**Đã sửa:**'));
+  if (start >= 0) return text.slice(start);
+  const last = lastStep.replace(PROGRESS_MARK, '').trim();
+  return last && text.endsWith(last) ? last : text;
+}
 const CAPCUT_POLL_MS = 30_000;
 const CAPCUT_RETRY_REQUEST = 'Lượt vừa rồi chưa xuất project CapCut. Không cần sửa video demo, hãy xuất project CapCut theo đúng quy tắc bên dưới.';
 
@@ -26,9 +35,16 @@ const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.l
 
 export const orderDir = (config, id) => path.join(config.dataDir, 'orders', String(id));
 
+const VENV_BIN = path.join(APP_ROOT, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin');
+
 function childEnv() {
   // A server started from inside a Claude session must not hand that session's state to the child.
-  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CLAUDE')));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CLAUDE')));
+  // Skills call plain `python`/`python3`; putting the venv first makes that the one with the libraries on every OS.
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+  if (fs.existsSync(VENV_BIN)) env[pathKey] = [VENV_BIN, env[pathKey]].filter(Boolean).join(path.delimiter);
+  env.PYTHONUTF8 = '1';
+  return env;
 }
 
 function killTree(child) {
@@ -41,6 +57,34 @@ function killTree(child) {
 }
 
 const MEDIA_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.mp3', '.wav', '.aac', '.m4a']);
+const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi']);
+
+function hasOutputVideo(dir) {
+  if (!fs.existsSync(dir)) return false;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (hasOutputVideo(full)) return true;
+      } else if (entry.isFile() && VIDEO_EXT.has(path.extname(entry.name).toLowerCase()) && fs.statSync(full).size > 0) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+// Only a check storyboard.py wrote during this run counts, so a stale or hand-made storyboard never passes.
+function storyboardPassed(dir, sinceMs) {
+  const file = path.join(dir, 'work', 'storyboard_check.json');
+  try {
+    return fs.statSync(file).mtimeMs >= sinceMs - 1000 && JSON.parse(fs.readFileSync(file, 'utf8')).ok === true;
+  } catch {
+    return false;
+  }
+}
 
 function hasRealMedia(paths) {
   for (const p of paths) {
@@ -82,7 +126,7 @@ function describeEvent(event) {
 }
 
 export function createWorker(db, config) {
-  let current = null;
+  const running = new Map();
   let stopped = false;
 
   const nextQueued = db.prepare(`SELECT * FROM orders WHERE status = 'queued' ORDER BY approved_at, id LIMIT 1`);
@@ -107,13 +151,16 @@ export function createWorker(db, config) {
   }
   const finish = db.prepare(`UPDATE orders SET status = ?, result_text = ?, error = ?, denials = ?, finished_at = datetime('now') WHERE id = ?`);
   const filesOf = db.prepare('SELECT * FROM order_files WHERE order_id = ?');
+  const updateFileStored = db.prepare('UPDATE order_files SET stored_path = ?, size = ? WHERE id = ?');
   const saveSession = db.prepare('UPDATE orders SET session_id = ? WHERE id = ?');
   const addRun = db.prepare('INSERT INTO order_runs (order_id, kind, request, session_id, runner) VALUES (?, ?, ?, ?, ?)');
   const describeRun = db.prepare('UPDATE order_runs SET session_id = COALESCE(?, session_id), model = COALESCE(?, model) WHERE id = ?');
   const finishRun = db.prepare(`UPDATE order_runs SET status = ?, tokens = ?, cost_usd = ?, finished_at = datetime('now') WHERE id = ?`);
   const addReply = db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'claude', ?)`);
+  const setStoryboard = db.prepare('UPDATE orders SET storyboard_status = ? WHERE id = ?');
 
   const saveCapcut = db.prepare('UPDATE orders SET capcut_status = ?, capcut_name = ?, capcut_stage_hash = ?, capcut_installed_hash = ? WHERE id = ?');
+  const saveCapcutSeed = db.prepare('UPDATE orders SET capcut_seed_hash = ? WHERE id = ?');
   const retryForCapcut = db.prepare(`UPDATE orders SET status = 'queued', pending_revision = ?, capcut_retried = 1, approved_at = datetime('now'), finished_at = NULL WHERE id = ?`);
   const waitingCapcut = db.prepare(`SELECT * FROM orders WHERE capcut_status = 'waiting' AND status NOT IN ('queued', 'running')`);
   const getOrder = db.prepare('SELECT * FROM orders WHERE id = ?');
@@ -146,7 +193,10 @@ export function createWorker(db, config) {
     if (!config.capcutDrafts) return false;
     const order = getOrder.get(orderId);
     const staged = stagedDraftFile(stageOf(orderId));
-    if (!fs.existsSync(staged)) {
+    const hash = fs.existsSync(staged) ? sha256File(staged) : null;
+    // Preprocess seeds a raw draft before the agent starts; an unchanged hash means the real edit was never built.
+    const unbuilt = !hash || (order.capcut_seed_hash && hash === order.capcut_seed_hash);
+    if (unbuilt) {
       if (!order.capcut_retried) {
         retryForCapcut.run(CAPCUT_RETRY_REQUEST, orderId);
         return true;
@@ -154,7 +204,6 @@ export function createWorker(db, config) {
       saveCapcut.run('missing', order.capcut_name, order.capcut_stage_hash, order.capcut_installed_hash, orderId);
       return false;
     }
-    const hash = sha256File(staged);
     if (hash !== order.capcut_stage_hash) saveCapcut.run('waiting', order.capcut_name, hash, order.capcut_installed_hash, orderId);
     installWaitingCapcut();
     return false;
@@ -172,9 +221,14 @@ export function createWorker(db, config) {
     const isRevision = revision !== null;
     // The first report stays on the order; replies to revisions live in the chat.
     markRunning.run(isRevision ? order.result_text : null, order.id);
-    const kind = isRevision ? 'revision' : 'first';
+    // A review order stops after the storyboard; the owner's approval queues the build in the same session.
+    const kind = !isRevision ? 'first'
+      : order.storyboard_status === 'waiting' ? 'storyboard'
+        : order.storyboard_status === 'approved' ? 'build' : 'revision';
+    const stopsAtStoryboard = Boolean(order.storyboard_review) && (kind === 'first' || kind === 'storyboard');
+    if (kind === 'first') setStoryboard.run(order.storyboard_review ? 'waiting' : null, order.id);
     const runner = normalizeRunner(order.runner, config.runner);
-    const runnerLabel = runner === 'gemini' ? 'Gemini' : runner === 'codex' ? 'Codex' : 'Claude';
+    const runnerLabel = runner === 'gemini' ? 'Gemini' : 'Claude';
     const runId = addRun.run(order.id, kind, revision ?? '', order.session_id, runner).lastInsertRowid;
     const startedAt = Date.now();
     const expectedMs = expectedRunMs(kind, order.style);
@@ -188,18 +242,16 @@ export function createWorker(db, config) {
     fs.mkdirSync(outputDir, { recursive: true });
     fs.mkdirSync(path.join(dir, 'capcut'), { recursive: true });
     const log = fs.createWriteStream(path.join(dir, 'run.log'), { flags: isRevision ? 'a' : 'w' });
-    const files = filesOf.all(order.id);
+    let files = filesOf.all(order.id);
 
     const state = { id: order.id, cancelled: false, timedOut: false, sessionId: order.session_id, tokens: null, costUsd: null, resultText: null, resultError: null, denials: [] };
-    current = state;
+    running.set(order.id, state);
 
     const timer = setTimeout(() => {
       state.timedOut = true;
       if (state.child) killTree(state.child);
     }, config.orderTimeoutMs);
 
-    let codexLastMessage = null;
-    let codexLastError = null;
     let finished = false;
     const done = (spawnError, code) => {
       if (finished) return;
@@ -208,6 +260,7 @@ export function createWorker(db, config) {
       clearInterval(progressTicker);
       let status = 'done';
       let error = null;
+      const missingFirstVideo = (kind === 'build' || (kind === 'first' && !stopsAtStoryboard)) && !hasOutputVideo(outputDir);
       if (state.cancelled) {
         status = 'cancelled';
       } else if (state.timedOut) {
@@ -218,19 +271,32 @@ export function createWorker(db, config) {
         error = `Không chạy được ${runnerLabel} (${bin}): ${spawnError.message}`;
       } else if (state.resultError || code !== 0) {
         status = 'failed';
-        error = state.resultError || (runner === 'codex' ? codexLastError : null) || `${runnerLabel} kết thúc với mã lỗi ${code}.`;
+        error = state.resultError || `${runnerLabel} kết thúc với mã lỗi ${code}.`;
+      } else if (!state.resultText) {
+        status = 'failed';
+        error = missingFirstVideo
+          ? `${runnerLabel} kết thúc đột ngột mà không tạo video demo và câu trả lời.`
+          : `${runnerLabel} kết thúc đột ngột mà không trả về câu trả lời.`;
+      } else if (missingFirstVideo && !state.denials.length) {
+        status = 'failed';
+        error = `${runnerLabel} không tạo video demo trong thư mục sản phẩm.`;
+      } else if (stopsAtStoryboard) {
+        status = storyboardPassed(dir, startedAt) ? 'storyboard' : 'failed';
+        if (status === 'failed') error = `${runnerLabel} chưa tạo được kịch bản dựng đạt kiểm tra (storyboard.py).`;
       }
       // After stop() the database is closed; the next start marks this row as interrupted.
       if (!stopped) {
         if (state.sessionLost) saveSession.run(null, order.id);
-        if (status === 'done') completeProgress.run(order.id);
-        finishRun.run(status, state.tokens, state.costUsd, runId);
+        const succeeded = status === 'done' || status === 'storyboard';
+        if (succeeded) completeProgress.run(order.id);
+        finishRun.run(status === 'storyboard' ? 'done' : status, state.tokens, state.costUsd, runId);
         finish.run(status, isRevision ? order.result_text : state.resultText, error, JSON.stringify(state.denials), order.id);
-        if (isRevision && status === 'done' && state.resultText) addReply.run(order.id, state.resultText);
+        if (isRevision && succeeded && state.resultText) addReply.run(order.id, state.resultText);
+        if (kind === 'build' && status === 'done') setStoryboard.run('built', order.id);
         if (status === 'done') settleCapcut(order.id);
       }
       log.end();
-      current = null;
+      running.delete(order.id);
       tick();
     };
 
@@ -253,6 +319,12 @@ export function createWorker(db, config) {
     const launchAgent = () => {
       if (state.cancelled || state.timedOut || stopped) return done(null, 1);
 
+      if (!isRevision) {
+        const staged = stagedDraftFile(stageOf(order.id));
+        const seedHash = fs.existsSync(staged) ? sha256File(staged) : null;
+        saveCapcutSeed.run(seedHash && seedHash !== order.capcut_stage_hash ? seedHash : null, order.id);
+      }
+
       const args = buildArgs(order, files, config, dir, isRevision, runner);
       const isScript = bin.endsWith('.js');
       const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
@@ -269,9 +341,10 @@ export function createWorker(db, config) {
       });
       state.child = child;
 
-      const promptText = isRevision
-        ? buildRevisionPrompt(order, files, outputDir, revision, { skillsDir: config.skillsDir })
-        : buildPrompt(order, files, outputDir, { skillsDir: config.skillsDir, pythonBin: config.pythonBin });
+      const promptOptions = { skillsDir: config.skillsDir, pythonBin: config.pythonBin, runner };
+      const promptText = kind === 'first' ? buildPrompt(order, files, outputDir, promptOptions)
+        : kind === 'revision' ? buildRevisionPrompt(order, files, outputDir, revision, promptOptions)
+          : buildStoryboardPrompt(order, files, outputDir, revision, promptOptions);
       child.on('error', (err) => done(err));
       child.on('close', (code) => done(null, code));
       child.stdin.on('error', () => {});
@@ -279,9 +352,8 @@ export function createWorker(db, config) {
 
       let agyStepIndex = null;
       let agyStepText = '';
+      let agyLastStep = '';
       let agyStarted = false;
-      let codexStarted = false;
-      const codexSeenCommands = new Set();
       let stderrText = '';
 
       readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -319,7 +391,10 @@ export function createWorker(db, config) {
               }
               if (update.state === 'DONE') {
                 const cleaned = agyStepText.replace(PROGRESS_MARK, '').trim();
-                if (cleaned) log.write(`${cleaned}\n`);
+                if (cleaned) {
+                  log.write(`${cleaned}\n`);
+                  agyLastStep = cleaned;
+                }
               }
             } else if (update.step_type === 'tool' && update.state === 'ACTIVE') {
               const summary = describeAgyToolInput(update.tool_info?.parameters);
@@ -340,59 +415,7 @@ export function createWorker(db, config) {
             if (result.status === 'ERROR') {
               state.resultError = result.error || result.response || 'Gemini báo lỗi.';
             } else {
-              state.resultText = result.response?.replace(PROGRESS_MARK, '').trim() ?? null;
-            }
-            return;
-          }
-          return;
-        }
-
-        if (runner === 'codex') {
-          if (event.type === 'thread.started') {
-            updateSession(event.thread_id);
-            if (!stopped) describeRun.run(event.thread_id ?? null, config.codexModel || null, runId);
-            if (!codexStarted) {
-              codexStarted = true;
-              log.write('[Codex đã khởi động]\n');
-            }
-            return;
-          }
-          if ((event.type === 'item.started' || event.type === 'item.completed') && event.item) {
-            const item = event.item;
-            if (item.type === 'command_execution') {
-              const key = item.id || item.command;
-              if (!codexSeenCommands.has(key)) {
-                codexSeenCommands.add(key);
-                log.write(`[command_execution] ${String(item.command ?? '').slice(0, 300)}\n`);
-              }
-            } else if (event.type === 'item.completed' && item.type === 'file_change') {
-              log.write(`[file_change] ${item.status ?? 'completed'}\n`);
-            } else if (event.type === 'item.completed' && item.type === 'agent_message' && item.text) {
-              codexLastMessage = item.text;
-              recordProgressMarks(item.text);
-              const cleaned = item.text.replace(PROGRESS_MARK, '').trim();
-              if (cleaned) log.write(`${cleaned}\n`);
-            }
-            return;
-          }
-          if (event.type === 'turn.completed') {
-            const usage = event.usage ?? {};
-            state.tokens = (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0) + (usage.output_tokens ?? 0);
-            if (!state.sessionLost && codexLastMessage !== null) {
-              state.resultText = codexLastMessage.replace(PROGRESS_MARK, '').trim() ?? null;
-            }
-            return;
-          }
-          if (event.type === 'turn.failed') {
-            state.resultError = event.error?.message || 'Codex báo lỗi.';
-            return;
-          }
-          if (event.type === 'error' && event.message) {
-            log.write(`${event.message}\n`);
-            codexLastError = event.message;
-            if (isRevision && /session|thread|conversation|rollout/i.test(event.message) && /not found|missing|no such/i.test(event.message)) {
-              state.sessionLost = true;
-              state.resultError = 'Phiên làm việc cũ của Codex không còn. Hãy gửi lại yêu cầu, Codex sẽ làm tiếp từ các bản đã có.';
+              state.resultText = result.response == null ? null : geminiReport(result.response, agyLastStep);
             }
             return;
           }
@@ -431,12 +454,11 @@ export function createWorker(db, config) {
       });
       child.stderr.on('data', (chunk) => {
         log.write(chunk);
-        if (isRevision && !state.sessionLost && (runner === 'gemini' || runner === 'codex')) {
+        if (isRevision && !state.sessionLost && runner === 'gemini') {
           stderrText = (stderrText + chunk.toString('utf8')).slice(-2048);
           // If --resume misses, continuing would run without the original order context.
           const lostGemini = runner === 'gemini' && /warning:\s*conversation\s+"[^"]+"\s+not found/i.test(stderrText);
-          const lostCodex = runner === 'codex' && /(session|thread|rollout|conversation)[^\n]*not found/i.test(stderrText);
-          if (lostGemini || lostCodex) {
+          if (lostGemini) {
             state.sessionLost = true;
             state.resultError = `Phiên làm việc cũ của ${runnerLabel} không còn. Hãy gửi lại yêu cầu, ${runnerLabel} sẽ làm tiếp từ các bản đã có.`;
             killTree(child);
@@ -458,10 +480,11 @@ export function createWorker(db, config) {
     const prepScript = !isRevision && config.preprocess !== false
       ? (skillPrep && fs.existsSync(skillPrep) ? skillPrep : (fs.existsSync(SHARED_PREPROCESS) ? SHARED_PREPROCESS : null))
       : null;
-    const aRoll = [...JSON.parse(order.source_paths), ...files.filter((f) => f.roll === 'a').map((f) => f.stored_path)];
-    const bRoll = [...JSON.parse(order.broll_paths), ...files.filter((f) => f.roll === 'b').map((f) => f.stored_path)];
+    const aRoll = files.filter((f) => f.roll === 'a').map((f) => f.stored_path);
+    const bRoll = files.filter((f) => f.roll === 'b').map((f) => f.stored_path);
+    const voice = files.filter((f) => f.roll === 'v').map((f) => f.stored_path);
 
-    if (prepScript && hasRealMedia(aRoll)) {
+    if (prepScript && hasRealMedia([...aRoll, ...voice])) {
       const workDir = path.join(dir, 'work');
       fs.mkdirSync(workDir, { recursive: true });
       fs.writeFileSync(path.join(workDir, 'prep_input.json'), JSON.stringify({
@@ -470,9 +493,11 @@ export function createWorker(db, config) {
         capcut_tool: CAPCUT_TOOL,
         a_roll: aRoll,
         b_roll: bRoll,
+        voice,
         skill_id: resolvedSkill?.id || order.style || 'auto',
         skill_dir: resolvedSkill?.dir || '',
         shared_assets_dir: fs.existsSync(SHARED_ASSETS) ? SHARED_ASSETS : '',
+        glossary: order.glossary || '',
         whisper_model: config.whisperModel || 'large-v3',
         whisper_device: config.whisperDevice || 'auto',
       }, null, 2), 'utf8');
@@ -503,6 +528,22 @@ export function createWorker(db, config) {
         if (code !== 0 && !state.cancelled && !state.timedOut) {
           log.write(`[prep] Tiền xử lý kết thúc với mã ${code}, chuyển cho AI xử lý tiếp.\n`);
         }
+        const replacedPath = path.join(workDir, 'replaced_uploads.json');
+        if (fs.existsSync(replacedPath)) {
+          try {
+            const replaced = JSON.parse(fs.readFileSync(replacedPath, 'utf8'));
+            const byPath = new Map(Object.entries(replaced).map(([k, v]) => [path.resolve(k).toLowerCase(), v]));
+            for (const file of files) {
+              const nextPath = byPath.get(path.resolve(file.stored_path).toLowerCase());
+              if (nextPath && fs.existsSync(nextPath)) {
+                updateFileStored.run(nextPath, fs.statSync(nextPath).size, file.id);
+              }
+            }
+            files = filesOf.all(order.id);
+          } catch (err) {
+            log.write(`[prep] Không cập nhật được đường dẫn file sau nén: ${err.message}\n`);
+          }
+        }
         launchAgent();
       });
     } else {
@@ -511,18 +552,22 @@ export function createWorker(db, config) {
   }
 
   function tick() {
-    if (stopped || current) return;
-    const order = nextQueued.get();
-    if (order) run(order);
+    // run() marks the order running synchronously, so nextQueued never returns it twice.
+    while (!stopped && running.size < (config.maxConcurrent ?? 1)) {
+      const order = nextQueued.get();
+      if (!order) return;
+      run(order);
+    }
   }
 
   return {
     tick,
 
     cancelRunning(id) {
-      if (current?.id !== id) return false;
-      current.cancelled = true;
-      killTree(current.child);
+      const state = running.get(id);
+      if (!state) return false;
+      state.cancelled = true;
+      killTree(state.child);
       return true;
     },
 
@@ -537,9 +582,9 @@ export function createWorker(db, config) {
     stop() {
       stopped = true;
       clearInterval(capcutTimer);
-      if (current) {
-        current.cancelled = true;
-        killTree(current.child);
+      for (const state of running.values()) {
+        state.cancelled = true;
+        killTree(state.child);
       }
     },
   };

@@ -28,8 +28,9 @@ Hệ thống web cá nhân / nội bộ phục vụ quy trình đặt hàng và 
 
 ```text
 web-order-video-main/
-├── Bat-server.bat         # Script bật server nhanh & mở trình duyệt (Windows)
-├── Tat-server.bat         # Script kiểm tra order & tắt server an toàn
+├── Cai-dat.bat / .command      # Cài đặt một lần trên máy mới (Windows / macOS)
+├── Bat-server.bat / .command   # Bật server & mở trình duyệt
+├── Tat-server.bat / .command   # Kiểm tra order & tắt server an toàn
 ├── .gitignore             # Cấu hình bỏ qua file trong Git
 ├── README.md              # Tài liệu hướng dẫn dự án (file này)
 └── app/                   # Mã nguồn chính của ứng dụng
@@ -44,43 +45,47 @@ web-order-video-main/
 
 ---
 
-## ⚙️ Yêu cầu môi trường
+## 🚀 Cài đặt trên máy mới (Windows & macOS)
 
-- **Hệ điều hành**: Windows 10 / 11 (khuyến nghị để tận dụng tích hợp Task Scheduler & CapCut)
-- **Node.js**: Phiên bản `>= 24.0.0`
-- **Package Manager**: `pnpm` (khuyến nghị) hoặc `npm`
-- **Claude Code CLI**: Đã cài đặt và đăng nhập trên máy (`claude login`)
-- **CapCut PC** *(tùy chọn)*: Để mở và hoàn thiện sản phẩm sau khi Claude dựng xong
+Chỉ cần **Git** để tải dự án về. Mọi thứ còn lại (Node.js 24+, Python 3.10+, ffmpeg, Claude Code, thư viện Whisper) script cài đặt sẽ tự kiểm tra và cài cái còn thiếu.
 
----
-
-## 🚀 Hướng dẫn cài đặt & Khởi chạy
-
-### 1. Cài đặt thư viện
-
-Mở terminal tại thư mục `app` và chạy:
+### 1. Tải dự án
 
 ```bash
-cd app
-pnpm install
+git clone <link-repo> web-order-video
 ```
 
-### 2. Khởi chạy Server
+> [!IMPORTANT]
+> Nên dùng `git clone` thay vì tải file ZIP. Bản ZIP trên macOS mất quyền chạy của các file `.command`. Nếu lỡ tải ZIP, chạy bằng `bash Cai-dat.command` trong Terminal.
 
-#### Cách 1: Sử dụng File Tiện ích (.bat)
-Ở thư mục gốc dự án:
-- Nhấp đúp vào **`Bat-server.bat`**: Khởi động server và tự động mở trình duyệt tại `http://127.0.0.1:3210`.
-- Nhấp đúp vào **`Tat-server.bat`**: Kiểm tra nếu có order đang chạy và xác nhận tắt server an toàn.
+### 2. Chạy cài đặt (một lần)
 
-#### Cách 2: Chạy trực tiếp từ Terminal
-```bash
-cd app
-pnpm start
-```
-Mở trình duyệt và truy cập: **`http://127.0.0.1:3210`**
+| | Windows 10/11 | macOS (Apple Silicon hoặc Intel) |
+|---|---|---|
+| Cài đặt | Nhấp đúp **`Cai-dat.bat`** | Nhấp đúp **`Cai-dat.command`** |
+| Cài bằng | `winget` | Homebrew (tự cài nếu chưa có, máy sẽ hỏi mật khẩu) |
+
+Script sẽ: cài các phần còn thiếu → `npm install` → tạo `app/.venv` và cài Whisper, tự chọn GPU (NVIDIA CUDA trên Windows, MLX trên Mac M-series, CPU nếu không có) → bật server → in ra **mật khẩu admin**. Chạy lại script bao nhiêu lần cũng được, phần nào có rồi sẽ được bỏ qua.
+
+Sau khi cài xong, làm thêm:
+1. **Đăng nhập Claude một lần**: mở terminal, gõ `claude` và đăng nhập. Muốn dùng Gemini thì đặt `RUNNER=gemini` trong `app/.env`.
+2. **Cài CapCut PC / CapCut for Mac và mở nó một lần** để có thư mục project, rồi tắt và bật lại server. Không có CapCut thì vẫn edit và xem demo được, chỉ thiếu bước xuất project CapCut.
 
 > [!NOTE]
-> Lần đầu tiên khởi chạy, hệ thống sẽ tự động tạo file `.env` tại thư mục `app/` và tạo sẵn mật khẩu Admin ngẫu nhiên ở biến `APP_PASSWORD`.
+> Lần đầu chạy order, Whisper `large-v3` tự tải model về (khoảng 3 GB). Máy yếu có thể đặt `WHISPER_MODEL=large-v3-turbo` hoặc `medium` trong `app/.env`.
+
+### 3. Bật / tắt hằng ngày
+
+| | Windows | macOS |
+|---|---|---|
+| Bật server và mở web | `Bat-server.bat` | `Bat-server.command` |
+| Tắt (cảnh báo nếu còn order đang chạy) | `Tat-server.bat` | `Tat-server.command` |
+
+Web chạy tại **`http://127.0.0.1:3210`**. Server chạy ngầm và tự bật lại nếu bị dừng. Log ghi tại `app/data/server.log`. Muốn chạy tay không qua script: `cd app && npm start`.
+
+### Skill edit video
+
+Các skill nằm trong [`app/skills/`](app/skills/) (`bltk-style1`, `bltk-style2`) và đi kèm repo, cùng với font, nhạc và SFX dùng chung ở `app/assets/shared/`. Không cần copy vào `~/.claude/skills`: server tự đưa thư mục skill cho Claude mỗi khi chạy order. Muốn thêm skill thì tạo thư mục mới trong `app/skills/` (có `SKILL.md` + `skill.json`).
 
 ---
 
@@ -115,11 +120,13 @@ node scripts/create-client.mjs <ten-dang-nhap> "<Tên hiển thị>"
 
 ---
 
-## 🔄 Tự động bật cùng Windows (Task Scheduler)
+## 🔄 Tự động bật cùng máy
 
-Dự án hỗ trợ chạy server dưới dạng một background task thông qua Task Scheduler:
+**macOS**: vào *System Settings → General → Login Items*, bấm `+` rồi chọn `Bat-server.command`.
 
-- **Tác vụ**: `Web Order Video` chạy `app/scripts/start-server.ps1` khi người dùng đăng nhập Windows.
+**Windows**: `Cai-dat.bat` tự đăng ký task trong Task Scheduler:
+
+- **Tác vụ**: `Web Order Video` chạy `app/scripts/start-server.ps1` khi người dùng đăng nhập Windows. Nếu chưa có task, `Bat-server.bat` sẽ tự chạy thẳng script này.
 - **Log server**: Được ghi lại tại `app/data/server.log`.
 
 Các lệnh PowerShell quản trị:

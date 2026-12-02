@@ -23,11 +23,10 @@ PORT=3210
 # RUNNER=claude
 # AGY_BIN=C:\\duong\\dan\\agy.exe
 # AGY_MODEL=Gemini 4 Hydrogen (High)
-# CODEX_BIN=C:\\duong\\dan\\codex.exe
-# CODEX_MODEL=gpt-5.4
 # CLAUDE_BIN=C:\\duong\\dan\\claude.exe
-# CLAUDE_ALLOWED_TOOLS=Read,Write,Edit,Bash(ffmpeg:*)
 # ORDER_TIMEOUT_MIN=240
+# Số order chạy song song (mặc định 1). Tăng theo RAM/VRAM của máy.
+# MAX_CONCURRENT_ORDERS=2
 # MAX_UPLOAD_MB=20480
 # ZALO_PHONE=0912345678
 `, { flag: 'wx' });
@@ -56,6 +55,8 @@ const { app, close } = createApp(config);
 const server = app.listen(config.port, config.host, () => {
   console.log(`Web Order Video: http://${config.host}:${config.port}`);
 });
+// Allow slow multi-GB uploads over remote tunnels without hitting Node's 5-minute default request timeout.
+server.requestTimeout = 0;
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

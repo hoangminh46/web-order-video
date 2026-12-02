@@ -3,13 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { installedDraftFile, stagedDraftFile } from './capcut.js';
 import { formatRunnerInput, normalizeRunner, resolveRunnerBin } from './claude.js';
-import { getSkill, getSkillDetail, isValidSkillId, slugifySkillId } from './skills.js';
+import { getSkillDetail, isValidSkillId, slugifySkillId } from './skills.js';
 
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const LEARN_SCRIPT = path.join(SCRIPTS_DIR, 'learn-capcut.py');
-const DIFF_SCRIPT = path.join(SCRIPTS_DIR, 'diff-capcut.py');
+const SHARED_ASSETS = path.resolve(SCRIPTS_DIR, '..', 'assets', 'shared');
 
 export class SkillLearnError extends Error {
   constructor(status, message) {
@@ -96,82 +95,38 @@ export function learnSkillFromProject({
   }
 }
 
-export function learnFromOrderDiff({
-  skillsDir,
-  orderDir,
-  capcutDraftsDir,
-  capcutName,
-  skillId,
-  pythonBin = 'python',
-  projectDirOverride = '',
-}) {
-  const skill = getSkill(skillsDir, skillId);
-  if (!skill) throw new SkillLearnError(404, `Không tìm thấy skill "${skillId}".`);
-  const baseDraft = stagedDraftFile(path.join(orderDir, 'capcut'));
-  if (!fs.existsSync(baseDraft)) {
-    throw new SkillLearnError(400, 'Order này chưa có bản draft CapCut gốc để đối chiếu.');
-  }
-  const editedDraft = projectDirOverride
-    ? path.join(path.resolve(projectDirOverride), 'draft_content.json')
-    : capcutDraftsDir && capcutName
-      ? installedDraftFile(capcutDraftsDir, capcutName)
-      : '';
-  if (!editedDraft || !fs.existsSync(editedDraft)) {
-    throw new SkillLearnError(400, 'Không tìm thấy project CapCut đã sửa để học.');
-  }
-
-  const tplArg = fs.existsSync(skill.tplPath) ? ['--merge-tpl', skill.tplPath] : [];
-  const diff = runPythonJson(DIFF_SCRIPT, ['--base', baseDraft, '--edited', editedDraft, ...tplArg], pythonBin);
-
-  const lines = [];
-  if (diff.durationBeforeS !== diff.durationAfterS) {
-    lines.push(`- Thời lượng đổi từ ${diff.durationBeforeS}s thành ${diff.durationAfterS}s.`);
-  }
-  if (diff.addedFonts?.length) lines.push(`- Font thêm mới: ${diff.addedFonts.join(', ')}.`);
-  if (diff.removedFonts?.length) lines.push(`- Font đã bỏ: ${diff.removedFonts.join(', ')}.`);
-  if (diff.addedAnimations?.length) lines.push(`- Text animation mới: ${diff.addedAnimations.join(', ')}.`);
-  if (diff.addedTransitions?.length) lines.push(`- Transition mới: ${diff.addedTransitions.join(', ')}.`);
-  if (diff.hiddenTexts?.length) lines.push(`- Lớp chữ bị ẩn: ${diff.hiddenTexts.slice(0, 5).join(' | ')}.`);
-  if (diff.musicVolumeAfter?.length && JSON.stringify(diff.musicVolumeBefore) !== JSON.stringify(diff.musicVolumeAfter)) {
-    lines.push(`- Âm lượng nhạc đổi từ ${diff.musicVolumeBefore.join('/')} thành ${diff.musicVolumeAfter.join('/')}.`);
-  }
-
-  if (lines.length) {
-    fs.mkdirSync(path.dirname(skill.styleMdPath), { recursive: true });
-    const stamp = new Date().toISOString().slice(0, 10);
-    const block = `\n\n## Cập nhật học từ bản sửa (${stamp}, ${capcutName || 'CapCut'})\n${lines.join('\n')}\n`;
-    fs.appendFileSync(skill.styleMdPath, block, 'utf8');
-  }
-
-  return {
-    diff,
-    skill: getSkillDetail(skillsDir, skillId),
-  };
-}
-
 function buildLearnPrompt(skill, { notes = '', fixedRules = '', videoPath = '' } = {}) {
   const sheetPath = path.join(skill.dir, 'references', 'reference_sheet.jpg');
   const hasSheet = fs.existsSync(sheetPath);
+  const tplPath = skill.tplPath.replaceAll('\\', '/');
+  const skillDirSlash = skill.dir.replaceAll('\\', '/');
   return `Bạn đang giúp tạo một skill biên tập video hoàn chỉnh trong hệ thống Web Order Video.
 
 Thư mục skill mới: ${skill.dir}
-Hãy đọc toàn bộ các file đã được trích xuất tự động từ project CapCut mẫu:
-- \`${skill.analysisPath}\`: Số liệu đo được từ \`draft_content.json\` (nhịp cắt, font chữ, kích thước, màu sắc, toạ độ chữ, animations, transitions, grade, beauty, nhạc, SFX).
-- \`${skill.tplPath}\`: Template CapCut đã trích xuất.
+Hãy đọc toàn bộ các dữ liệu đã được trích xuất tự động từ project CapCut mẫu:
+- \`${skill.analysisPath}\`: Số liệu đo được từ \`draft_content.json\` (nhịp cắt xuyên compound clip, nhóm style chữ \`textStyleGroups\` đã quy đổi sang \`px\`, font chữ đã copy vào \`assets/fonts/\`, ảnh/logo \`assets/el/\`, nhạc \`assets/music/\`, SFX \`assets/sfx/\`, animations, transitions, grade, beauty, keyframes).
+- \`${skill.tplPath}\`: Template CapCut đã trích xuất (\`anim\`, \`trans\`, \`grade\`, \`beauty\`, \`sfx\`).
 - \`${skill.styleMdPath}\` và \`${skill.skillMdPath}\`: Bản nháp ban đầu.
-${hasSheet ? `- \`${sheetPath}\`: Ảnh contact-sheet của video mẫu để quan sát trực quan bố cục.\n` : ''}${videoPath ? `- Video mẫu tham chiếu: \`${videoPath}\`\n` : ''}
-Yêu cầu bổ sung từ chủ máy:
+${hasSheet ? `- \`${sheetPath}\`: Ảnh contact-sheet của video/project mẫu — HÃY ĐỌC ẢNH NÀY để quan sát trực quan bố cục khung hình, vị trí chủ thể, kích thước & màu sắc chữ.\n` : ''}${videoPath ? `- Video mẫu tham chiếu: \`${videoPath}\`\n` : ''}
+Yêu cầu bổ sung từ người dùng:
 - Quy chuẩn cố định (Fixed): ${fixedRules || '(suy luận hợp lý từ phân tích project mẫu)'}
 - Ghi chú phong cách (Free): ${notes || '(mô tả linh hoạt theo từng nội dung video)'}
 
+Lưu ý kỹ thuật quan trọng (bắt buộc tuân thủ):
+- Skill này chạy theo chế độ \`capcutMode: "plan"\` (dùng \`capcut.mjs build <order>/capcut/plan.json\` + \`render_plan_demo.py\`). Không giả định các script Python riêng như \`build.py\` hay \`planlib.py\` của skill khác.
+- Trong \`plan.json\`, luôn khai báo \`"template": "${tplPath}"\` để sử dụng được toàn bộ \`anim\` (\`in\`/\`out\`/\`loop\`), \`transition\`, \`grade\`, \`beauty\` trích từ project mẫu.
+- Mọi toạ độ \`x\`, \`y\` và kích thước chữ \`size\` trong \`plan.json\` đều tính bằng **px** trên canvas (tuyệt đối dùng \`sizePx\`, \`xPx\`, \`yPx\` trong \`draft_analysis.json\`, KHÔNG dùng đơn vị gốc của CapCut).
+- Font chữ, đồ hoạ, nhạc nền và SFX đã được copy vào \`${skillDirSlash}/assets/fonts/\`, \`assets/el/\`, \`assets/music/\`, \`assets/sfx/\` — hãy ghi rõ tên file và đường dẫn tuyệt đối tương ứng vào \`style.md\` và \`SKILL.md\` để Agent dựng order dùng trực tiếp.
+- NGOẠI LỆ: file trùng nội dung với kho dùng chung thì KHÔNG được copy vào skill. Trong \`draft_analysis.json\` chúng có \`copiedPath\` bắt đầu bằng \`shared/\`, trong \`tpl.json\` có \`path\` dạng \`SHARED:...\`; file thật nằm tại \`${SHARED_ASSETS.replaceAll('\\', '/')}/<phần sau shared/ hoặc SHARED:>\` (ví dụ \`shared/sfx/bltk/bonk.mp3\` → \`${SHARED_ASSETS.replaceAll('\\', '/')}/sfx/bltk/bonk.mp3\`). Ghi đúng đường dẫn tuyệt đối này, không ghi \`assets/...\` của skill.
+
 Nhiệm vụ của bạn:
 1. Viết lại \`${skill.styleMdPath}\` thật chi tiết, mạch lạc theo cấu trúc:
-   - Thông số kỹ thuật đo được từ project mẫu
-   - Quy chuẩn nhận diện thương hiệu / style (Fixed)
+   - Thông số kỹ thuật đo được từ project mẫu (khung hình, fps, nhịp cắt A-roll/B-roll, grade, beauty, keyframe zoom/chuyển động)
+   - Quy chuẩn nhận diện thương hiệu / style (Fixed): font cụ thể trong \`assets/fonts/\`, bảng role chữ (phụ đề / tiêu đề / nhấn mạnh kèm \`sizePx\`, \`xPx\`, \`yPx\`, màu hex, nền \`bg\`, shadow, animation), logo/overlay trong \`assets/el/\`
    - Phần linh hoạt theo từng video (Free)
-   - Quy tắc cắt A-roll, chèn B-roll, đặt chữ/phụ đề, hiệu ứng, âm thanh
-2. Viết lại \`${skill.skillMdPath}\` rõ ràng, thực tế, không để placeholder mơ hồ, hướng dẫn AI agent từng bước dựng video và xuất project CapCut theo đúng style này. Nhớ giữ lại bước kiểm tra \`work/prep_summary.md\` (để bỏ qua bước tách audio/Whisper/quét B-roll khi hệ thống đã tiền xử lý sẵn) và dùng lệnh \`render_plan_demo.py\` (nếu có trong \`prep_summary.md\`) để xuất video demo nhanh.
-3. Không sửa \`skill.json\` (chủ máy sẽ kiểm tra và bật trên web) và không xoá \`assets/tpl.json\` hay \`references/draft_analysis.json\`.
+   - Quy tắc cắt A-roll, chèn B-roll, đặt chữ/phụ đề, transition, SFX và nhạc nền
+2. Viết lại \`${skill.skillMdPath}\` rõ ràng, thực tế, không để placeholder mơ hồ, hướng dẫn AI agent từng bước dựng \`capcut/plan.json\` và xuất project CapCut + demo theo đúng style này. Nhớ giữ lại bước kiểm tra \`work/prep_summary.md\` (để bỏ qua bước tách audio/Whisper/quét B-roll khi hệ thống đã tiền xử lý sẵn) và dùng lệnh \`node <capcut.mjs> build\` + \`render_plan_demo.py\` (trong \`prep_summary.md\`).
+3. Không sửa \`skill.json\` (người dùng sẽ kiểm tra và bật trên web) và không xoá \`assets/tpl.json\`, \`assets/fonts/\`, \`assets/el/\`, \`assets/music/\`, \`assets/sfx/\`, hay \`references/draft_analysis.json\`.
 4. Trả lời ngắn gọn bằng tiếng Việt về những quy luật chính đã tổng hợp được.`;
 }
 
@@ -181,7 +136,7 @@ export function createSkillLearner(config) {
   let stopped = false;
   const activeChildren = new Set();
 
-  function startAiRefinement(skill, { notes = '', fixedRules = '', videoPath = '', runner: requestedRunner } = {}) {
+  function startAiRefinement(skill, { notes = '', fixedRules = '', videoPath = '', runner: requestedRunner, onFinish } = {}) {
     const runner = normalizeRunner(requestedRunner || config.runner, 'claude');
     const id = nextJobId++;
     const job = {
@@ -213,11 +168,13 @@ export function createSkillLearner(config) {
 
     let lastText = '';
     let lastError = '';
+    let stderrTail = '';
     let finished = false;
     const finish = (err, code) => {
       if (finished) return;
       finished = true;
       activeChildren.delete(child);
+      try { onFinish?.(); } catch { /* ignore cleanup error */ }
       if (stopped) return;
       job.finishedAt = new Date().toISOString();
       if (err) {
@@ -225,7 +182,7 @@ export function createSkillLearner(config) {
         job.error = err.message;
       } else if (code !== 0) {
         job.status = 'failed';
-        job.error = lastError || `AI kết thúc với mã lỗi ${code}.`;
+        job.error = lastError || stderrTail.trim() || `AI kết thúc với mã lỗi ${code}.`;
       } else {
         job.status = 'done';
         job.summary = lastText || 'Đã hoàn thiện SKILL.md và references/style.md.';
@@ -234,6 +191,9 @@ export function createSkillLearner(config) {
 
     child.on('error', (err) => finish(err));
     child.on('close', (code) => finish(null, code));
+    child.stderr.on('data', (chunk) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1000);
+    });
     child.stdin.on('error', () => {});
     child.stdin.end(formatRunnerInput(prompt, config, runner));
 
@@ -243,9 +203,6 @@ export function createSkillLearner(config) {
       if (runner === 'gemini' && ev.event === 'result' && ev.result) {
         if (ev.result.status === 'ERROR') lastError = ev.result.error || ev.result.response || '';
         else lastText = ev.result.response || lastText;
-      } else if (runner === 'codex') {
-        if (ev.type === 'item.completed' && ev.item?.type === 'agent_message' && ev.item.text) lastText = ev.item.text;
-        else if (ev.type === 'turn.failed') lastError = ev.error?.message || '';
       } else if (ev.type === 'result') {
         if (ev.is_error) lastError = ev.result || ev.errors?.join('\n') || '';
         else lastText = ev.result || lastText;
@@ -283,23 +240,11 @@ function buildLearnArgs(runner, config, skillDir, videoPath) {
       ...extraDirs.flatMap((d) => ['--add-dir', d]),
     ];
   }
-  if (runner === 'codex') {
-    return [
-      'exec',
-      '--json',
-      '--dangerously-bypass-approvals-and-sandbox',
-      '--skip-git-repo-check',
-      ...(config.codexModel ? ['--model', config.codexModel] : []),
-      ...extraDirs.flatMap((d) => ['--add-dir', d]),
-      '-',
-    ];
-  }
   return [
     '-p',
     '--output-format', 'stream-json',
     '--verbose',
-    '--permission-mode', 'acceptEdits',
-    '--allowedTools', config.allowedTools || 'Read,Write,Edit,Glob,Grep',
+    '--dangerously-skip-permissions',
     ...extraDirs.flatMap((d) => ['--add-dir', d]),
   ];
 }

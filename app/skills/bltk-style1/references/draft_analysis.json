@@ -1,0 +1,2001 @@
+{
+  "projectName": "V11.15",
+  "projectDir": "C:\\Users\\Admin\\AppData\\Local\\CapCut\\User Data\\Projects\\CapCut Drafts\\V11.15",
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30.0,
+    "durationSeconds": 19.0
+  },
+  "hasCompoundClips": true,
+  "compoundClipCount": 27,
+  "videoTracks": [
+    {
+      "trackIndex": 0,
+      "flag": 0,
+      "segmentCount": 16,
+      "effectiveSegmentCount": 16,
+      "totalDurationS": 18.99,
+      "isMain": true
+    },
+    {
+      "trackIndex": 2,
+      "flag": 2,
+      "segmentCount": 5,
+      "effectiveSegmentCount": 5,
+      "totalDurationS": 15.34,
+      "isMain": false
+    },
+    {
+      "trackIndex": 4,
+      "flag": 2,
+      "segmentCount": 1,
+      "effectiveSegmentCount": 1,
+      "totalDurationS": 19.0,
+      "isMain": false
+    },
+    {
+      "trackIndex": 5,
+      "flag": 2,
+      "segmentCount": 2,
+      "effectiveSegmentCount": 2,
+      "totalDurationS": 5.44,
+      "isMain": false
+    },
+    {
+      "trackIndex": 6,
+      "flag": 2,
+      "segmentCount": 2,
+      "effectiveSegmentCount": 2,
+      "totalDurationS": 16.3,
+      "isMain": false
+    },
+    {
+      "trackIndex": 7,
+      "flag": 2,
+      "segmentCount": 1,
+      "effectiveSegmentCount": 1,
+      "totalDurationS": 2.63,
+      "isMain": false
+    },
+    {
+      "trackIndex": 14,
+      "flag": 2,
+      "segmentCount": 9,
+      "effectiveSegmentCount": 9,
+      "totalDurationS": 16.73,
+      "isMain": false
+    },
+    {
+      "trackIndex": 15,
+      "flag": 2,
+      "segmentCount": 1,
+      "effectiveSegmentCount": 1,
+      "totalDurationS": 1.8,
+      "isMain": false
+    }
+  ],
+  "cutting": {
+    "mainSegments": 16,
+    "avgShotS": 1.19,
+    "minShotS": 1.0,
+    "maxShotS": 1.8,
+    "overlaySegments": 21,
+    "avgOverlayS": 3.68
+  },
+  "fonts": [
+    {
+      "path": "/Users/bltkhp/Library/Containers/com.lemon.lvoverseas/Data/Library/Fonts/UTM Bebas.ttf",
+      "name": "UTM Bebas.ttf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 14,
+      "sizeMin": 11.0,
+      "sizeMax": 11.0,
+      "sizeMinPx": 55.5,
+      "sizeMaxPx": 55.5
+    },
+    {
+      "path": "/Users/bltkhp/Movies/CapCut/User Data/Cache/effect/7542214368361057553/d376267c892ee3a53654ae93a78dcfb7/font.ttf",
+      "name": "font.ttf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 1,
+      "sizeMin": 14.17,
+      "sizeMax": 14.17,
+      "sizeMinPx": 71.6,
+      "sizeMaxPx": 71.6
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/UTM-Impact.ttf",
+      "name": "UTM-Impact.ttf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 4,
+      "sizeMin": 5.0,
+      "sizeMax": 15.0,
+      "sizeMinPx": 25.2,
+      "sizeMaxPx": 75.8
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/SVN-Swashington.otf",
+      "name": "SVN-Swashington.otf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 3,
+      "sizeMin": 15.0,
+      "sizeMax": 15.0,
+      "sizeMinPx": 75.8,
+      "sizeMaxPx": 75.8
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/Montserrat-ExtraBold.ttf",
+      "name": "Montserrat-ExtraBold.ttf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 1,
+      "sizeMin": 15.0,
+      "sizeMax": 15.0,
+      "sizeMinPx": 75.8,
+      "sizeMaxPx": 75.8
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/BucklaneScript.otf",
+      "name": "BucklaneScript.otf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 2,
+      "sizeMin": 10.0,
+      "sizeMax": 15.0,
+      "sizeMinPx": 50.5,
+      "sizeMaxPx": 75.8
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/SVN-Amperzand.ttf",
+      "name": "SVN-Amperzand.ttf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 3,
+      "sizeMin": 7.88,
+      "sizeMax": 15.0,
+      "sizeMinPx": 39.8,
+      "sizeMaxPx": 75.8
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/SVN-Abril Fatface.ttf",
+      "name": "SVN-Abril Fatface.ttf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 2,
+      "sizeMin": 15.0,
+      "sizeMax": 15.0,
+      "sizeMinPx": 75.8,
+      "sizeMaxPx": 75.8
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/SVN-Wallows.otf",
+      "name": "SVN-Wallows.otf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 2,
+      "sizeMin": 15.0,
+      "sizeMax": 15.0,
+      "sizeMinPx": 75.8,
+      "sizeMaxPx": 75.8
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/SVN-Helga.otf",
+      "name": "SVN-Helga.otf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 1,
+      "sizeMin": 5.0,
+      "sizeMax": 5.0,
+      "sizeMinPx": 25.2,
+      "sizeMaxPx": 25.2
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/SVN-Aleo Light.otf",
+      "name": "SVN-Aleo Light.otf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 1,
+      "sizeMin": 25.0,
+      "sizeMax": 25.0,
+      "sizeMinPx": 126.2,
+      "sizeMaxPx": 126.2
+    },
+    {
+      "path": "/Users/bltkhp/Library/Containers/com.lemon.lvoverseas/Data/Library/Fonts/SVN-Snell Roundhand Script Bold.ttf",
+      "name": "SVN-Snell Roundhand Script Bold.ttf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 2,
+      "sizeMin": 11.0,
+      "sizeMax": 11.0,
+      "sizeMinPx": 55.5,
+      "sizeMaxPx": 55.5
+    },
+    {
+      "path": "/Users/bltkhp/Library/Fonts/Montserrat-SemiBold.ttf",
+      "name": "Montserrat-SemiBold.ttf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 1,
+      "sizeMin": 15.0,
+      "sizeMax": 15.0,
+      "sizeMinPx": 75.8,
+      "sizeMaxPx": 75.8
+    },
+    {
+      "path": "/Users/bltkhp/Library/Containers/com.lemon.lvoverseas/Data/Library/Fonts/SVN-Product Sans Bold.otf",
+      "name": "SVN-Product Sans Bold.otf",
+      "exists": false,
+      "copiedPath": null,
+      "count": 1,
+      "sizeMin": 11.0,
+      "sizeMax": 11.0,
+      "sizeMinPx": 55.5,
+      "sizeMaxPx": 55.5
+    }
+  ],
+  "copiedFonts": [],
+  "textStyleGroups": [
+    {
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "approxSizePx": 34.4,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "#ff3000",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 5,
+      "inAnims": [
+        [
+          "Thu phóng nhỏ",
+          5
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "SÂN, HIÊN NHÀ VƯỜN",
+        "MEN MỜ",
+        "60x60",
+        "TÔNG XÁM · KEM"
+      ],
+      "yPxAvg": 580,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "approxSizePx": 34.4,
+      "color": "#FFFFFF",
+      "hasBg": true,
+      "bgColor": "#ff3000",
+      "bgAlpha": 1.0,
+      "align": "center",
+      "count": 5,
+      "inAnims": [
+        [
+          "Thu phóng nhỏ",
+          5
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "chọn gạch gì?",
+        "đỡ trơn khi ẩm ướt",
+        "dễ tạo dốc thoát nước",
+        "hợp nhà vườn Tây Nguyên"
+      ],
+      "yPxAvg": 691,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "UTM-Impact.ttf",
+      "copiedFont": null,
+      "approxSizePx": 91.4,
+      "color": "#B83A1B",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 2,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Đỡ lộ bụi đỏ",
+        "Đỡ lộ bụi đỏ"
+      ],
+      "yPxAvg": 1140,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "font.ttf",
+      "copiedFont": null,
+      "approxSizePx": 50.0,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Sân · hiên"
+      ],
+      "yPxAvg": 1164,
+      "roleGuess": "supporting (chữ phụ / nhãn)"
+    },
+    {
+      "font": "SVN-Swashington.otf",
+      "copiedFont": null,
+      "approxSizePx": 92.5,
+      "color": "#FFD24A",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "hoặc"
+      ],
+      "yPxAvg": 681,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "Montserrat-ExtraBold.ttf",
+      "copiedFont": null,
+      "approxSizePx": 50.8,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Jogar fora",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Thoát nước nhanh"
+      ],
+      "yPxAvg": 928,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "UTM-Impact.ttf",
+      "copiedFont": null,
+      "approxSizePx": 73.5,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Rebote a la izquierda",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "BÁN LẺ TẠI KHO"
+      ],
+      "yPxAvg": 928,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "BucklaneScript.otf",
+      "copiedFont": null,
+      "approxSizePx": 106.9,
+      "color": "#FFD24A",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Deslizar hacia arriba",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Nhà vườn"
+      ],
+      "yPxAvg": 985,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Amperzand.ttf",
+      "copiedFont": null,
+      "approxSizePx": 133.3,
+      "color": "#FFD24A",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Aparición burbujeante",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Men Mờ"
+      ],
+      "yPxAvg": 960,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Abril Fatface.ttf",
+      "copiedFont": null,
+      "approxSizePx": 118.2,
+      "color": "#FFD24A",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "VỪA TAY THỢ"
+      ],
+      "yPxAvg": 960,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Wallows.otf",
+      "copiedFont": null,
+      "approxSizePx": 157.7,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Deslizar hacia abajo",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "dễ lát theo độ dốc"
+      ],
+      "yPxAvg": 1055,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Amperzand.ttf",
+      "copiedFont": null,
+      "approxSizePx": 147.3,
+      "color": "#FFD24A",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Aparición burbujeante",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Men Mờ"
+      ],
+      "yPxAvg": 875,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Helga.otf",
+      "copiedFont": null,
+      "approxSizePx": 98.0,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Cartel publicitario hacia arriba",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "đỡ trơn chân"
+      ],
+      "yPxAvg": 1180,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Amperzand.ttf",
+      "copiedFont": null,
+      "approxSizePx": 248.6,
+      "color": "#FFD24A",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Deslizar hacia arriba",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "hay ẩm ướt"
+      ],
+      "yPxAvg": 1022,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Aleo Light.otf",
+      "copiedFont": null,
+      "approxSizePx": 122.4,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Ngoài trời"
+      ],
+      "yPxAvg": 882,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "UTM-Impact.ttf",
+      "copiedFont": null,
+      "approxSizePx": 50.4,
+      "color": "#262626",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "CHỌN GẠCH GÌ?"
+      ],
+      "yPxAvg": 1189,
+      "roleGuess": "supporting (chữ phụ / nhãn)"
+    },
+    {
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "approxSizePx": 43.8,
+      "color": "#FFFFFF",
+      "hasBg": true,
+      "bgColor": "#ff3000",
+      "bgAlpha": 1.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Lên trên",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "nên chọn gạch gì?"
+      ],
+      "yPxAvg": 455,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "approxSizePx": 45.5,
+      "color": "#FFFFFF",
+      "hasBg": true,
+      "bgColor": "#000000",
+      "bgAlpha": 1.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Lên trên",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "lát sân, hiên, vườn"
+      ],
+      "yPxAvg": 357,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Snell Roundhand Script Bold.ttf",
+      "copiedFont": null,
+      "approxSizePx": 85.5,
+      "color": "#000000",
+      "hasBg": true,
+      "bgColor": "#000000",
+      "bgAlpha": 1.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Trải nghiệm sen tắm"
+      ],
+      "yPxAvg": 960,
+      "roleGuess": "supporting (chữ phụ / nhãn)"
+    },
+    {
+      "font": "SVN-Snell Roundhand Script Bold.ttf",
+      "copiedFont": null,
+      "approxSizePx": 85.5,
+      "color": "#FFFFFF",
+      "hasBg": true,
+      "bgColor": "#000000",
+      "bgAlpha": 1.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Trải nghiệm sen tắm"
+      ],
+      "yPxAvg": 960,
+      "roleGuess": "supporting (chữ phụ / nhãn)"
+    },
+    {
+      "font": "SVN-Wallows.otf",
+      "copiedFont": null,
+      "approxSizePx": 379.0,
+      "color": "#FFD98A",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Deslizar hacia abajo",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Ghé"
+      ],
+      "yPxAvg": 772,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "Montserrat-SemiBold.ttf",
+      "copiedFont": null,
+      "approxSizePx": 116.7,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "525A Võ Văn Kiệt · BMT"
+      ],
+      "yPxAvg": 1088,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Abril Fatface.ttf",
+      "copiedFont": null,
+      "approxSizePx": 144.8,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "KHỔ 60x60"
+      ],
+      "yPxAvg": 960,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "SVN-Product Sans Bold.otf",
+      "copiedFont": null,
+      "approxSizePx": 86.0,
+      "color": "#FFFFFF",
+      "hasBg": true,
+      "bgColor": "#000000",
+      "bgAlpha": 1.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Lên trên",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "Nắm rõ chính sách"
+      ],
+      "yPxAvg": 960,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "BucklaneScript.otf",
+      "copiedFont": null,
+      "approxSizePx": 53.0,
+      "color": "#262626",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "hợp nhà vườn Tây Nguyên"
+      ],
+      "yPxAvg": 1427,
+      "roleGuess": "supporting (chữ phụ / nhãn)"
+    },
+    {
+      "font": "SVN-Swashington.otf",
+      "copiedFont": null,
+      "approxSizePx": 81.1,
+      "color": "#FFFFFF",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "TÔNG XÁM"
+      ],
+      "yPxAvg": 681,
+      "roleGuess": "supporting (chữ phụ / nhãn)"
+    },
+    {
+      "font": "SVN-Swashington.otf",
+      "copiedFont": null,
+      "approxSizePx": 92.5,
+      "color": "#FFE7B0",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "TÔNG KEM"
+      ],
+      "yPxAvg": 681,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "approxSizePx": 57.7,
+      "color": "#FFFFFF",
+      "hasBg": true,
+      "bgColor": "#000000",
+      "bgAlpha": 1.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Tiếp xúc xuống",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "khai trương"
+      ],
+      "yPxAvg": 370,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    },
+    {
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "approxSizePx": 66.6,
+      "color": "#FFFFFF",
+      "hasBg": true,
+      "bgColor": "#5f2918",
+      "bgAlpha": 1.0,
+      "align": "center",
+      "count": 1,
+      "inAnims": [
+        [
+          "Tiếp xúc xuống",
+          1
+        ]
+      ],
+      "outAnims": [],
+      "loopAnims": [],
+      "examples": [
+        "văn phòng bltk"
+      ],
+      "yPxAvg": 492,
+      "roleGuess": "title / keyword (tiêu đề / từ khoá nhấn)"
+    }
+  ],
+  "animations": [
+    [
+      "Thu phóng nhỏ",
+      10
+    ],
+    [
+      "Lên trên",
+      3
+    ],
+    [
+      "Deslizar hacia arriba",
+      2
+    ],
+    [
+      "Aparición burbujeante",
+      2
+    ],
+    [
+      "Deslizar hacia abajo",
+      2
+    ],
+    [
+      "Tiếp xúc xuống",
+      2
+    ],
+    [
+      "Fade In",
+      1
+    ],
+    [
+      "Jogar fora",
+      1
+    ],
+    [
+      "Rebote a la izquierda",
+      1
+    ],
+    [
+      "Cartel publicitario hacia arriba",
+      1
+    ]
+  ],
+  "transitions": [
+    [
+      "Chói lòa 2",
+      2
+    ]
+  ],
+  "keyframes": {
+    "KFTypePositionX": 9,
+    "KFTypePositionY": 9,
+    "KFTypeGlobalAlpha": 9,
+    "KFTypeCommonMaskPositionX": 2,
+    "KFTypeCommonMaskPositionY": 2,
+    "KFTypeCommonMaskRotation": 2,
+    "KFTypeCommonMaskFeather": 2,
+    "KFTypeCommonMaskSizeWidth": 2,
+    "KFTypeCommonMaskSizeHeight": 2
+  },
+  "effects": [
+    [
+      "brightness",
+      8
+    ],
+    [
+      "contrast",
+      6
+    ],
+    [
+      "highlight",
+      6
+    ],
+    [
+      "shadow",
+      6
+    ],
+    [
+      "temperature",
+      4
+    ],
+    [
+      "Biển cam",
+      3
+    ],
+    [
+      "figure",
+      3
+    ],
+    [
+      "white",
+      3
+    ],
+    [
+      "Làn da lấp lánh",
+      2
+    ],
+    [
+      "Xóa nhăn",
+      2
+    ],
+    [
+      "Làm trắng",
+      2
+    ],
+    [
+      "Vẻ đẹp ban đầu",
+      2
+    ],
+    [
+      "Làm mịn",
+      2
+    ],
+    [
+      "Đầy đặn",
+      2
+    ],
+    [
+      "Chiều rộng",
+      2
+    ],
+    [
+      "Thon thả",
+      2
+    ],
+    [
+      "Xoá nếp nhăn khoé miệng",
+      2
+    ],
+    [
+      "Làm đều màu da",
+      2
+    ],
+    [
+      "Trắng hồng",
+      2
+    ],
+    [
+      "Xóa quầng thâm mắt",
+      2
+    ],
+    [
+      "Căng da mặt",
+      2
+    ],
+    [
+      "Cười lệch",
+      2
+    ],
+    [
+      "makeup_root",
+      2
+    ],
+    [
+      "tone",
+      2
+    ],
+    [
+      "体育花字4",
+      2
+    ],
+    [
+      "ART Liquid M2 GOLD",
+      2
+    ],
+    [
+      "saturation",
+      1
+    ],
+    [
+      "sharpen",
+      1
+    ],
+    [
+      "black",
+      1
+    ],
+    [
+      "clear",
+      1
+    ],
+    [
+      "light_sensation",
+      1
+    ]
+  ],
+  "stickers": [],
+  "textTemplateCount": 0,
+  "maskCount": 19,
+  "grade": {
+    "brightness": -0.068,
+    "contrast": 0.0,
+    "temperature": -0.159,
+    "saturation": 0.203,
+    "sharpen": 0.102
+  },
+  "beautyCount": 15,
+  "copiedElements": [
+    "assets/el/18e1335628e7e75dcaf1f3b52b62c093.png",
+    "assets/el/ce577223f8c90e5b5da63336b32d4e37.png",
+    "assets/el/43c3e51c7c1dd11c3fafae8ea31a0cde_2866666-sdr709.jpg",
+    "assets/el/9c8b50a997fcc10c3212ec72bc3002a8.png"
+  ],
+  "elementsInfo": [
+    {
+      "path": "assets/el/ce577223f8c90e5b5da63336b32d4e37.png",
+      "count": 1,
+      "totalDurS": 19.0,
+      "xPx": 540,
+      "yPx": 960,
+      "widthPx": 1080,
+      "roleGuess": "overlay / sticker"
+    },
+    {
+      "path": "assets/el/9c8b50a997fcc10c3212ec72bc3002a8.png",
+      "count": 3,
+      "totalDurS": 9.0,
+      "xPx": 540,
+      "yPx": 1926,
+      "widthPx": 1080,
+      "roleGuess": "overlay / sticker"
+    },
+    {
+      "path": "assets/el/43c3e51c7c1dd11c3fafae8ea31a0cde_2866666-sdr709.jpg",
+      "count": 1,
+      "totalDurS": 3.0,
+      "xPx": 569,
+      "yPx": 1084,
+      "widthPx": 1220,
+      "roleGuess": "overlay / sticker"
+    },
+    {
+      "path": "assets/el/18e1335628e7e75dcaf1f3b52b62c093.png",
+      "count": 1,
+      "totalDurS": 2.97,
+      "xPx": 134,
+      "yPx": 355,
+      "widthPx": 105,
+      "roleGuess": "overlay / sticker"
+    }
+  ],
+  "copiedMusic": [
+    "assets/music/3D50D0CB-ACA6-4E28-AB02-17683FF55FCC_audio.m4a"
+  ],
+  "music": [
+    {
+      "name": "Clip ghép914",
+      "volume": 4.47,
+      "atS": 0.0,
+      "durS": 19.0,
+      "copiedPath": "assets/music/3D50D0CB-ACA6-4E28-AB02-17683FF55FCC_audio.m4a"
+    },
+    {
+      "name": "e66d90689c0451bce1f0ac7246f16cab.mp3",
+      "volume": 0.99,
+      "atS": 1.8,
+      "durS": 0.7,
+      "copiedPath": null
+    },
+    {
+      "name": "946f7a5efaf9f75cfb98e6e61614d66b.mp3",
+      "volume": 0.8,
+      "atS": 4.8,
+      "durS": 0.6,
+      "copiedPath": null
+    },
+    {
+      "name": "TING.mp3",
+      "volume": 0.7,
+      "atS": 6.3,
+      "durS": 0.8,
+      "copiedPath": null
+    },
+    {
+      "name": "POP 2.mp3",
+      "volume": 1.0,
+      "atS": 7.7,
+      "durS": 0.27,
+      "copiedPath": null
+    }
+  ],
+  "copiedSfx": [],
+  "sfxNames": [
+    "Kasha (camera, photography)",
+    "V11.15"
+  ],
+  "sfxDetails": {
+    "Kasha (camera, photography)": {
+      "path": "/Users/bltkhp/Movies/CapCut/User Data/Cache/music/c0e214c11b0c4c2e4898d83f3670fe6c.mp3",
+      "assetPath": null,
+      "dur": 0.467,
+      "kind": "sound",
+      "volume": 1.0
+    },
+    "V11.15": {
+      "path": "/Volumes/KINGSTON/TBVS/2026/THÁNG 11/23.11.26 - VOICE BMT/V11.15.MOV",
+      "assetPath": null,
+      "dur": 0.233,
+      "kind": "video_original_sound",
+      "volume": 10.0
+    }
+  },
+  "sfxCount": 11,
+  "textSamples": [
+    {
+      "text": "SÂN, HIÊN NHÀ VƯỜN",
+      "atS": 0.0,
+      "durS": 3.27,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 34.4,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.63,
+      "xPx": 540,
+      "yPx": 355,
+      "scale": 0.62,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "#ff3000",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.6,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "MEN MỜ",
+      "atS": 3.27,
+      "durS": 3.03,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 34.4,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.63,
+      "xPx": 540,
+      "yPx": 355,
+      "scale": 0.62,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "#ff3000",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.6,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "60x60",
+      "atS": 6.3,
+      "durS": 4.2,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 28.9,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.63,
+      "xPx": 540,
+      "yPx": 355,
+      "scale": 0.52,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "#ff3000",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.6,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "TÔNG XÁM · KEM",
+      "atS": 10.5,
+      "durS": 4.47,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 28.9,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.63,
+      "xPx": 540,
+      "yPx": 355,
+      "scale": 0.52,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "#ff3000",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.6,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "525A VÕ VĂN KIỆT",
+      "atS": 14.97,
+      "durS": 3.37,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 34.4,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": -0.54,
+      "xPx": 540,
+      "yPx": 1478,
+      "scale": 0.62,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "#ff3000",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.6,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "chọn gạch gì?",
+      "atS": 0.0,
+      "durS": 3.27,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 34.4,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.51,
+      "xPx": 540,
+      "yPx": 470,
+      "scale": 0.62,
+      "align": "center",
+      "hasBg": true,
+      "bgColor": "#ff3000",
+      "bgAlpha": 1.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "đỡ trơn khi ẩm ướt",
+      "atS": 3.27,
+      "durS": 3.03,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 34.4,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.51,
+      "xPx": 540,
+      "yPx": 470,
+      "scale": 0.62,
+      "align": "center",
+      "hasBg": true,
+      "bgColor": "#ff3000",
+      "bgAlpha": 1.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "dễ tạo dốc thoát nước",
+      "atS": 6.3,
+      "durS": 4.2,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 28.9,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.51,
+      "xPx": 540,
+      "yPx": 470,
+      "scale": 0.52,
+      "align": "center",
+      "hasBg": true,
+      "bgColor": "#ff3000",
+      "bgAlpha": 1.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "hợp nhà vườn Tây Nguyên",
+      "atS": 10.5,
+      "durS": 4.47,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 28.9,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.51,
+      "xPx": 540,
+      "yPx": 470,
+      "scale": 0.52,
+      "align": "center",
+      "hasBg": true,
+      "bgColor": "#ff3000",
+      "bgAlpha": 1.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "BMT · 0973 311 188",
+      "atS": 14.97,
+      "durS": 3.37,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 34.4,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": -0.64,
+      "xPx": 540,
+      "yPx": 1574,
+      "scale": 0.62,
+      "align": "center",
+      "hasBg": true,
+      "bgColor": "#ff3000",
+      "bgAlpha": 1.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Thu phóng nhỏ",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Sân · hiên",
+      "atS": 0.0,
+      "durS": 5.47,
+      "font": "font.ttf",
+      "copiedFont": null,
+      "size": 14.17,
+      "sizePx": 71.5,
+      "effectiveSizePx": 50.0,
+      "color": "#FFFFFF",
+      "x": -0.124,
+      "y": -0.212,
+      "xPx": 473,
+      "yPx": 1164,
+      "scale": 0.7,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": -0.05,
+      "stroke": null,
+      "in": null,
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Đỡ lộ bụi đỏ",
+      "atS": 0.0,
+      "durS": 5.53,
+      "font": "UTM-Impact.ttf",
+      "copiedFont": null,
+      "size": 10.0,
+      "sizePx": 50.5,
+      "effectiveSizePx": 91.4,
+      "color": "#B83A1B",
+      "x": 0.036,
+      "y": -0.188,
+      "xPx": 560,
+      "yPx": 1140,
+      "scale": 1.81,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.55,
+      "letterSpacing": -0.05,
+      "stroke": null,
+      "in": null,
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Đỡ lộ bụi đỏ",
+      "atS": 0.0,
+      "durS": 5.53,
+      "font": "UTM-Impact.ttf",
+      "copiedFont": null,
+      "size": 10.0,
+      "sizePx": 50.5,
+      "effectiveSizePx": 91.4,
+      "color": "#B83A1B",
+      "x": 0.036,
+      "y": -0.188,
+      "xPx": 560,
+      "yPx": 1140,
+      "scale": 1.81,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.55,
+      "letterSpacing": -0.05,
+      "stroke": null,
+      "in": null,
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "hoặc",
+      "atS": 0.23,
+      "durS": 6.7,
+      "font": "SVN-Swashington.otf",
+      "copiedFont": null,
+      "size": 15.0,
+      "sizePx": 75.8,
+      "effectiveSizePx": 92.5,
+      "color": "#FFD24A",
+      "x": 0.0,
+      "y": 0.29,
+      "xPx": 540,
+      "yPx": 681,
+      "scale": 1.22,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.9,
+      "letterSpacing": 0.0,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": null,
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Thoát nước nhanh",
+      "atS": 0.0,
+      "durS": 5.0,
+      "font": "Montserrat-ExtraBold.ttf",
+      "copiedFont": null,
+      "size": 15.0,
+      "sizePx": 75.8,
+      "effectiveSizePx": 50.8,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.033,
+      "xPx": 540,
+      "yPx": 928,
+      "scale": 0.67,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.4,
+      "letterSpacing": -0.05,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": "Jogar fora",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "BÁN LẺ TẠI KHO",
+      "atS": 0.0,
+      "durS": 5.0,
+      "font": "UTM-Impact.ttf",
+      "copiedFont": null,
+      "size": 15.0,
+      "sizePx": 75.8,
+      "effectiveSizePx": 73.5,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.033,
+      "xPx": 540,
+      "yPx": 928,
+      "scale": 0.97,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.72,
+      "letterSpacing": 0.0,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": "Rebote a la izquierda",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Nhà vườn",
+      "atS": 0.0,
+      "durS": 6.57,
+      "font": "BucklaneScript.otf",
+      "copiedFont": null,
+      "size": 15.0,
+      "sizePx": 75.8,
+      "effectiveSizePx": 106.9,
+      "color": "#FFD24A",
+      "x": 0.17,
+      "y": -0.026,
+      "xPx": 632,
+      "yPx": 985,
+      "scale": 1.41,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Deslizar hacia arriba",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Men Mờ",
+      "atS": 0.0,
+      "durS": 9.53,
+      "font": "SVN-Amperzand.ttf",
+      "copiedFont": null,
+      "size": 7.88,
+      "sizePx": 39.8,
+      "effectiveSizePx": 133.3,
+      "color": "#FFD24A",
+      "x": 0.0,
+      "y": 0.0,
+      "xPx": 540,
+      "yPx": 960,
+      "scale": 3.35,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": -0.05,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": "Aparición burbujeante",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "VỪA TAY THỢ",
+      "atS": 0.0,
+      "durS": 6.7,
+      "font": "SVN-Abril Fatface.ttf",
+      "copiedFont": null,
+      "size": 15.0,
+      "sizePx": 75.8,
+      "effectiveSizePx": 118.2,
+      "color": "#FFD24A",
+      "x": 0.0,
+      "y": 0.0,
+      "xPx": 540,
+      "yPx": 960,
+      "scale": 1.56,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.9,
+      "letterSpacing": 0.0,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": null,
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "dễ lát theo độ dốc",
+      "atS": 0.0,
+      "durS": 5.1,
+      "font": "SVN-Wallows.otf",
+      "copiedFont": null,
+      "size": 15.0,
+      "sizePx": 75.8,
+      "effectiveSizePx": 157.7,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": -0.099,
+      "xPx": 540,
+      "yPx": 1055,
+      "scale": 2.08,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": 0.0,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": "Deslizar hacia abajo",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Men Mờ",
+      "atS": 0.0,
+      "durS": 9.53,
+      "font": "SVN-Amperzand.ttf",
+      "copiedFont": null,
+      "size": 7.88,
+      "sizePx": 39.8,
+      "effectiveSizePx": 147.3,
+      "color": "#FFD24A",
+      "x": 0.0,
+      "y": 0.089,
+      "xPx": 540,
+      "yPx": 875,
+      "scale": 3.7,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": -0.05,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": "Aparición burbujeante",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "đỡ trơn chân",
+      "atS": 0.17,
+      "durS": 9.37,
+      "font": "SVN-Helga.otf",
+      "copiedFont": null,
+      "size": 5.0,
+      "sizePx": 25.2,
+      "effectiveSizePx": 98.0,
+      "color": "#FFFFFF",
+      "x": -0.021,
+      "y": -0.23,
+      "xPx": 529,
+      "yPx": 1180,
+      "scale": 3.89,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.9,
+      "letterSpacing": 0.0,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": "Cartel publicitario hacia arriba",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "hay ẩm ướt",
+      "atS": 0.0,
+      "durS": 4.9,
+      "font": "SVN-Amperzand.ttf",
+      "copiedFont": null,
+      "size": 15.0,
+      "sizePx": 75.8,
+      "effectiveSizePx": 248.6,
+      "color": "#FFD24A",
+      "x": 0.0,
+      "y": -0.064,
+      "xPx": 540,
+      "yPx": 1022,
+      "scale": 3.28,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.45,
+      "letterSpacing": -0.05,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": "Deslizar hacia arriba",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Ngoài trời",
+      "atS": 0.0,
+      "durS": 5.23,
+      "font": "SVN-Aleo Light.otf",
+      "copiedFont": null,
+      "size": 25.0,
+      "sizePx": 126.2,
+      "effectiveSizePx": 122.4,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.081,
+      "xPx": 540,
+      "yPx": 882,
+      "scale": 0.97,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.52,
+      "letterSpacing": -0.15,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": null,
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "CHỌN GẠCH GÌ?",
+      "atS": 0.0,
+      "durS": 6.7,
+      "font": "UTM-Impact.ttf",
+      "copiedFont": null,
+      "size": 5.0,
+      "sizePx": 25.2,
+      "effectiveSizePx": 50.4,
+      "color": "#262626",
+      "x": 0.0,
+      "y": -0.238,
+      "xPx": 540,
+      "yPx": 1189,
+      "scale": 2.0,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.55,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": null,
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "nên chọn gạch gì?",
+      "atS": 0.0,
+      "durS": 3.0,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 43.8,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.526,
+      "xPx": 540,
+      "yPx": 455,
+      "scale": 0.79,
+      "align": "center",
+      "hasBg": true,
+      "bgColor": "#ff3000",
+      "bgAlpha": 1.0,
+      "shadowAlpha": 0.0,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Lên trên",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "lát sân, hiên, vườn",
+      "atS": 0.0,
+      "durS": 3.0,
+      "font": "UTM Bebas.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 45.5,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.628,
+      "xPx": 540,
+      "yPx": 357,
+      "scale": 0.82,
+      "align": "center",
+      "hasBg": true,
+      "bgColor": "#000000",
+      "bgAlpha": 1.0,
+      "shadowAlpha": 0.9,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": "Lên trên",
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Trải nghiệm sen tắm",
+      "atS": 0.0,
+      "durS": 0.8,
+      "font": "SVN-Snell Roundhand Script Bold.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 85.5,
+      "color": "#000000",
+      "x": 0.0,
+      "y": 0.0,
+      "xPx": 540,
+      "yPx": 960,
+      "scale": 1.54,
+      "align": "center",
+      "hasBg": true,
+      "bgColor": "#000000",
+      "bgAlpha": 1.0,
+      "shadowAlpha": 0.34,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": null,
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Trải nghiệm sen tắm",
+      "atS": 0.8,
+      "durS": 0.9,
+      "font": "SVN-Snell Roundhand Script Bold.ttf",
+      "copiedFont": null,
+      "size": 11.0,
+      "sizePx": 55.5,
+      "effectiveSizePx": 85.5,
+      "color": "#FFFFFF",
+      "x": 0.0,
+      "y": 0.0,
+      "xPx": 540,
+      "yPx": 960,
+      "scale": 1.54,
+      "align": "center",
+      "hasBg": true,
+      "bgColor": "#000000",
+      "bgAlpha": 1.0,
+      "shadowAlpha": 0.34,
+      "letterSpacing": 0.0,
+      "stroke": null,
+      "in": null,
+      "out": null,
+      "loop": null
+    },
+    {
+      "text": "Ghé",
+      "atS": 0.0,
+      "durS": 5.1,
+      "font": "SVN-Wallows.otf",
+      "copiedFont": null,
+      "size": 15.0,
+      "sizePx": 75.8,
+      "effectiveSizePx": 379.0,
+      "color": "#FFD98A",
+      "x": -0.336,
+      "y": 0.196,
+      "xPx": 358,
+      "yPx": 772,
+      "scale": 5.0,
+      "align": "center",
+      "hasBg": false,
+      "bgColor": "",
+      "bgAlpha": 0.0,
+      "shadowAlpha": 0.2,
+      "letterSpacing": 0.0,
+      "stroke": {
+        "color": "#1A1A1A",
+        "width": 0.06
+      },
+      "in": "Deslizar hacia abajo",
+      "out": null,
+      "loop": null
+    }
+  ],
+  "referenceSheet": "C:\\Users\\Admin\\Desktop\\Project\\web-order-video-main\\app\\skills\\bltk-style1\\references\\reference_sheet.jpg"
+}

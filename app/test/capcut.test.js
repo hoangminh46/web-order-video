@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { buildDraft, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
 import { buildArgs, buildPrompt } from '../src/claude.js';
-import { adminStylesMap, clientStylesMap } from '../src/skills.js';
+import { adminStylesMap } from '../src/skills.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
 const probe = () => ({ duration: 60, width: 1080, height: 1920, hasAudio: true });
@@ -20,7 +21,7 @@ const samplePlan = () => ({
   tracks: [
     { type: 'video', name: 'A-roll', items: [{ file: anyFile, at: 0, dur: 3, from: 10 }, { file: anyFile, at: 3, dur: 2, from: 20 }] },
     { type: 'image', name: 'Đồ hoạ', items: [{ file: 'C:/nguon/sticker.png', at: 1, dur: 2, x: 540, y: 960, width: 540, keyframes: { opacity: [[0, 0], [0.5, 1]], scale: [[0, 1], [2, 1.2]] } }] },
-    { type: 'text', name: 'Phụ đề', items: [{ runs: [{ text: 'chữ ', color: '#FFFFFF' }, { text: 'vàng', color: '#FFEE00' }], at: 0, dur: 2, x: 540, y: 1500, size: 101, in: 'Bật lên' }] },
+    { type: 'text', name: 'Phụ đề', items: [{ runs: [{ text: 'chữ ', color: '#FFFFFF' }, { text: 'vàng', color: '#FFEE00' }], at: 0, dur: 2, x: 540, y: 1500, size: 136, in: 'Bật lên' }] },
     { type: 'audio', name: 'SFX', items: [{ file: 'C:/nguon/pop.mp3', at: 1, dur: 0.5, volume: 0.5 }] },
     { type: 'audio', name: 'Nhạc', music: true, items: [{ file: 'C:/nguon/nhac.mp3', at: 0, dur: 5, fadeOut: 1, volume: 0.2 }] },
   ],
@@ -56,7 +57,7 @@ test('every plan item becomes its own segment in CapCut draft format', () => {
   assert.equal(sticker.clip.scale.x, 0.5);
   assert.equal(sticker.uniform_scale.value, 1, 'CapCut squashes the picture under scale keyframes otherwise');
   assert.equal(sticker.clip.alpha, 0);
-  assert.deepEqual(sticker.common_keyframes.map((k) => k.property_type), ['KFTypeGlobalAlpha', 'KFTypeScaleX']);
+  assert.deepEqual(sticker.common_keyframes.map((k) => k.property_type), ['KFTypeAlpha', 'KFTypeScaleX']);
 
   const textSegment = draft.tracks[2].segments[0];
   const text = draft.materials.texts.find((m) => m.id === textSegment.material_id);
@@ -72,6 +73,24 @@ test('every plan item becomes its own segment in CapCut draft format', () => {
 
   const fade = draft.materials.audio_fades.find((f) => draft.tracks[4].segments[0].extra_material_refs.includes(f.id));
   assert.equal(fade.fade_out_duration, 1_000_000);
+});
+
+test('gaps on the magnetic main track are filled so CapCut cannot pull the CTA left', () => {
+  const plan = samplePlan();
+  plan.tracks[0].items = [{ file: anyFile, at: 0, dur: 5 }, { file: anyFile, at: 28, dur: 6 }, { file: anyFile, at: 34, dur: 2 }];
+  const main = buildDraft(plan, probe).tracks[0].segments.map((s) => [s.target_timerange.start, s.target_timerange.duration]);
+  assert.deepEqual(main, [[0, 5_000_000], [5_000_000, 23_000_000], [28_000_000, 6_000_000], [34_000_000, 2_000_000]]);
+});
+
+test('italic text slants every run the way CapCut stores it, and plain text stays upright', () => {
+  const plan = samplePlan();
+  plan.tracks[2].items.push({ text: 'NGHIÊNG', italic: true, at: 2, dur: 1, x: 540, y: 600, size: 90 });
+  const draft = buildDraft(plan, probe);
+  const [plain, slanted] = draft.tracks[2].segments.map((s) => draft.materials.texts.find((m) => m.id === s.material_id));
+  assert.ok(JSON.parse(plain.content).styles.every((s) => !s.italic));
+  assert.notEqual(plain.italic_degree, 10);
+  assert.ok(JSON.parse(slanted.content).styles.every((s) => s.italic === true));
+  assert.equal(slanted.italic_degree, 10);
 });
 
 test('text must name the font the demo used, and a line too wide for the frame is flagged', () => {
@@ -102,19 +121,27 @@ test('native styles start from all raw clips in order and keep their work inside
   assert.equal(seeded.duration, 15_000_000);
 
   const defaultSkillsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills');
-  assert.ok(adminStylesMap(defaultSkillsDir).editnamkhanh);
-  assert.ok(clientStylesMap(defaultSkillsDir).editnamkhanh);
+  assert.ok(adminStylesMap(defaultSkillsDir)['bltk-style1']);
 
-  const order = { id: 9, title: 'Shop', style: 'editnamkhanh', brief: '', source_paths: '[]', broll_paths: '[]' };
-  const prompt = buildPrompt(order, [], path.join('C:/data/orders/9', 'output'));
-  assert.ok(prompt.includes('`editnamkhanh`'));
-  assert.ok(prompt.includes('SKILL.md'));
-  assert.ok(prompt.includes('Với skill này: chạy'));
-  assert.ok(prompt.includes('Không dùng new_project.py'));
-  assert.ok(prompt.includes('`Order 9 - Shop`'), 'the report names the project as CapCut shows it');
-  assert.ok(prompt.includes(path.join('C:/data/orders/9', 'work')));
-  assert.ok(!prompt.includes('plan.json'));
-  assert.ok(prompt.includes('1280 px'), 'the demo stays light');
+  const tempSkills = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-native-'));
+  try {
+    fs.mkdirSync(path.join(tempSkills, 'native-sample'));
+    fs.writeFileSync(path.join(tempSkills, 'native-sample', 'skill.json'), JSON.stringify({ id: 'native-sample', enabled: true, capcutMode: 'native' }));
+    fs.writeFileSync(path.join(tempSkills, 'native-sample', 'SKILL.md'), '# native-sample\n');
+
+    const order = { id: 9, title: 'Shop', style: 'native-sample', brief: '' };
+    const prompt = buildPrompt(order, [], path.join('C:/data/orders/9', 'output'), { skillsDir: tempSkills });
+    assert.ok(prompt.includes('`native-sample`'));
+    assert.ok(prompt.includes('SKILL.md'));
+    assert.ok(prompt.includes('Với skill này: chạy'));
+    assert.ok(prompt.includes('Không dùng new_project.py'));
+    assert.ok(prompt.includes('`Order 9 - Shop`'), 'the report names the project as CapCut shows it');
+    assert.ok(prompt.includes(path.join('C:/data/orders/9', 'work')));
+    assert.ok(!prompt.includes('plan.json'));
+    assert.ok(prompt.includes('1280 px'), 'the demo stays light');
+  } finally {
+    fs.rmSync(tempSkills, { recursive: true, force: true });
+  }
 });
 
 test('a project installs through a junction, as the CapCut folder can be one', { skip: process.platform !== 'win32' }, () => {
@@ -130,7 +157,7 @@ test('a project installs through a junction, as the CapCut folder can be one', {
   assert.ok(entry.draft_fold_path.includes('/link/Qua junction'), 'the index keeps the path CapCut uses');
 });
 
-test('only the owner’s web-image-enabled orders may search the web for images', () => {
+test('only orders on web-image-enabled skills may search the web for images', () => {
   const tempSkills = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-skills-'));
   try {
     fs.mkdirSync(path.join(tempSkills, 'web-on'));
@@ -138,24 +165,23 @@ test('only the owner’s web-image-enabled orders may search the web for images'
     fs.mkdirSync(path.join(tempSkills, 'web-off'));
     fs.writeFileSync(path.join(tempSkills, 'web-off', 'skill.json'), JSON.stringify({ id: 'web-off', enabled: true, allowWebImages: false, capcutMode: 'native' }));
 
-    const run = (style, client_id) => {
-      const order = { id: 9, title: 'X', style, client_id, brief: '', source_paths: '[]', broll_paths: '[]' };
-      const args = buildArgs(order, [], { allowedTools: 'Read', skillsDir: tempSkills }, 'C:/data/orders/9');
+    const run = (style, client_id = null) => {
+      const order = { id: 9, title: 'X', style, client_id, brief: '' };
+      const args = buildArgs(order, [], { skillsDir: tempSkills }, 'C:/data/orders/9');
       return {
         args,
-        tools: args[args.indexOf('--allowedTools') + 1],
+        blocked: args.includes('--disallowedTools') ? args[args.indexOf('--disallowedTools') + 1] : '',
         prompt: buildPrompt(order, [], 'C:/data/orders/9/output', { skillsDir: tempSkills }),
       };
     };
     const owner = run('web-on', null);
-    assert.equal(owner.tools, 'Read,WebSearch,WebFetch');
+    assert.equal(owner.blocked, '');
+    assert.ok(owner.args.includes('--dangerously-skip-permissions'));
     assert.ok(owner.args.includes(tempSkills));
     assert.ok(owner.prompt.includes('Được tìm ảnh'));
-    const client = run('web-on', 3);
-    assert.equal(client.tools, 'Read');
-    assert.ok(client.prompt.includes('không được tải ảnh'));
+    assert.equal(run('web-on', 3).blocked, '', 'an order made by another account gets the same rights');
     const other = run('web-off', null);
-    assert.equal(other.tools, 'Read');
+    assert.equal(other.blocked, 'WebSearch,WebFetch');
     assert.ok(!other.prompt.includes('fetch_asset.py'));
   } finally {
     fs.rmSync(tempSkills, { recursive: true, force: true });
@@ -227,6 +253,13 @@ const call = async (url, { method = 'GET', body } = {}) => {
   return { status: res.status, data: await res.json() };
 };
 
+async function uploadSource(orderId) {
+  const form = new FormData();
+  form.append('files', new Blob(['x']), 'nguon.mp4');
+  const res = await fetch(`${base}/api/orders/${orderId}/files`, { method: 'POST', headers: { 'x-app-request': '1', cookie }, body: form });
+  assert.equal(res.status, 201);
+}
+
 async function waitUntil(id, check) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
@@ -238,9 +271,8 @@ async function waitUntil(id, check) {
 }
 
 async function startOrder(title, brief) {
-  const source = path.join(dir, 'nguon.mp4');
-  fs.writeFileSync(source, 'x');
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title, brief, source_paths: [source] } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title, brief } });
+  await uploadSource(order.id);
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   return order;
 }
@@ -278,6 +310,19 @@ test('a run that skips the project is asked once more, then reported as missing'
   assert.equal(session.capcut_status, 'missing');
   assert.match(session.runs[0].request, /chưa xuất project CapCut/);
   assert.match(fs.readFileSync(path.join(dir, 'orders', String(order.id), 'prompt.txt'), 'utf8'), /BẮT BUỘC với mọi style/);
+});
+
+test('an untouched pre-seeded draft does not count as a built CapCut project', async () => {
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Seed thôi', brief: 'MODE_OK' } });
+  await uploadSource(order.id);
+  const stage = stageOf(order.id);
+  const { buildDraft, stageDraft } = await import('../src/capcut.js');
+  stageDraft(stage, buildDraft({ canvas: [1080, 1920], font: 'C:/Windows/Fonts/arial.ttf', tracks: [{ type: 'video', name: 'A-roll', items: [] }] }));
+
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  const done = await waitUntil(order.id, (o) => o.status === 'done' && o.capcut_status === 'missing');
+  assert.equal(done.capcut_retried, 1);
+  assert.equal(fs.existsSync(path.join(drafts, `Order ${order.id} - Seed thôi`, 'draft_content.json')), false);
 });
 
 test('the project waits for CapCut to close, and a hand-edited project is never replaced unasked', async () => {
@@ -318,4 +363,127 @@ test('an unchanged project does not ask to overwrite again', async () => {
   const done = await waitUntil(order.id, (o) => o.status === 'done' && o.messages.length === 2);
   assert.equal(done.capcut_status, 'installed');
   assert.equal(fs.statSync(stagedDraftFile(stageOf(order.id))).size, before2);
+});
+
+test('text background sets check_flag bit 16, writes style shadows, clears missing cache paths, skips covered beauty, and sets 30fps', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-fix-'));
+  try {
+    const tplPath = path.join(tmp, 'tpl.json');
+    fs.writeFileSync(tplPath, JSON.stringify({
+      anim: {
+        'Missing Anim': { id: 'A', name: 'Missing Anim', type: 'in', start: 0, duration: 500000, path: '/Users/someone/missing/anim' },
+      },
+      trans: {
+        'Missing Trans': { id: 'T', name: 'Missing Trans', duration: 400000, path: '/Users/someone/missing/trans' },
+      },
+      grade: {
+        contrast: { id: 'G', type: 'contrast', value: 0.1, path: '/Users/someone/missing/grade' },
+      },
+      beauty: [
+        { id: 'B1', type: 'figure', name: 'Làm mịn', value: 0.3, path: '/Users/someone/missing/beauty' },
+      ],
+    }));
+
+    const probe24 = () => ({ duration: 20, width: 1080, height: 1920, hasAudio: true, fps: 23.976 });
+    const plan = {
+      canvas: [1080, 1920],
+      template: tplPath,
+      grade: true,
+      font: 'C:/fonts/Demo Bold.ttf',
+      tracks: [
+        {
+          type: 'video',
+          name: 'A-roll',
+          items: [
+            { file: anyFile, at: 0, dur: 2, from: 0, beauty: true, transition: 'Missing Trans' },
+            { file: anyFile, at: 2, dur: 2, from: 2, beauty: true },
+          ],
+        },
+        {
+          type: 'video',
+          name: 'B-roll',
+          items: [
+            { file: 'C:/nguon/b.mp4', at: 0, dur: 2, from: 0 },
+          ],
+        },
+        {
+          type: 'text',
+          name: 'Labels',
+          items: [
+            { text: 'CÓ NỀN', at: 0, dur: 2, x: 540, y: 350, size: 42, bg: { color: '#ff3000', alpha: 1.0, radius: 0.15 }, shadow: false, in: 'Missing Anim' },
+            { text: 'CÓ BÓNG', at: 2, dur: 2, x: 540, y: 250, size: 48, shadow: 0.8 },
+          ],
+        },
+      ],
+    };
+
+    const draft = buildDraft(plan, probe24);
+    assert.equal(draft.fps, 30, '24fps sources default timeline to 30fps instead of forcing 60fps');
+
+    // Text background sets bit 16 on check_flag, clears residual words, and handles shadows inside styles[]
+    const [bgText, shadowText] = draft.materials.texts;
+    assert.equal(bgText.background_style, 1);
+    assert.equal(bgText.background_color, '#ff3000');
+    assert.equal((bgText.check_flag & 16), 16);
+    assert.equal(bgText.has_shadow, false);
+    assert.deepEqual(bgText.words, { start_time: [], end_time: [], text: [] });
+    assert.equal(JSON.parse(bgText.content).styles[0].shadows, undefined);
+
+    assert.equal(shadowText.background_style, 0);
+    assert.equal((shadowText.check_flag & 16), 0);
+    assert.equal(shadowText.has_shadow, true);
+    assert.equal(shadowText.shadow_alpha, 0.8);
+    assert.equal(JSON.parse(shadowText.content).styles[0].shadows[0].alpha, 0.8);
+
+    // Dead cross-OS cache paths are stripped
+    assert.equal(draft.materials.material_animations[0].animations[0].path, '');
+    assert.equal(draft.materials.transitions[0].path, '');
+    assert.ok(draft.materials.effects.every((e) => e.path === ''));
+
+    // Hidden A-roll segment (0..2s completely covered by B-roll) skips beauty, visible A-roll segment (2..4s) keeps beauty
+    const aRollSeg0 = draft.tracks[0].segments[0];
+    const aRollSeg1 = draft.tracks[0].segments[1];
+    const beautyIds = new Set(draft.materials.effects.filter((e) => e.type === 'figure').map((e) => e.id));
+    assert.equal(aRollSeg0.extra_material_refs.filter((id) => beautyIds.has(id)).length, 0);
+    assert.equal(aRollSeg1.extra_material_refs.filter((id) => beautyIds.has(id)).length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('audio_master levels a quiet A-roll voice, the music bed and an SFX over speech to the house standard', (t) => {
+  const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? 'python';
+  const ff = (...args) => spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]);
+  if (ff('-version').error) return t.skip('ffmpeg not installed');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-master-'));
+  try {
+    const [aroll, sfx, music] = ['aroll.mp4', 'sfx.wav', 'music.wav'].map((f) => path.join(tmp, f).replaceAll('\\', '/'));
+    ff('-f', 'lavfi', '-i', 'color=black:s=64x64:d=4', '-f', 'lavfi', '-i', 'sine=f=300:d=4,volume=0.03', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', aroll);
+    ff('-f', 'lavfi', '-i', 'sine=f=1000:d=0.6,volume=7', sfx);
+    ff('-f', 'lavfi', '-i', 'sine=f=200:d=4,volume=7', music);
+    const plan = { canvas: [1080, 1920], tracks: [
+      { type: 'video', name: 'A-roll', items: [{ file: aroll, at: 0, dur: 4, from: 0, volume: 1 }] },
+      { type: 'audio', name: 'SFX', items: [{ file: sfx, at: 1, dur: 0.6, volume: 1 }] },
+      { type: 'audio', name: 'BGM', music: true, items: [{ file: music, at: 0, dur: 4, volume: 0.3 }] },
+    ] };
+    const code = `import json, sys
+sys.path.insert(0, sys.argv[1])
+from audio_master import master_plan, loudness, VOICE_LUFS
+p = json.load(sys.stdin)
+master_plan(p, sys.argv[2])
+voice = next(t for t in p["tracks"] if t["name"] == "Giọng A-roll")["items"][0]["file"]
+print(json.dumps({"plan": p, "voice_i": loudness(voice)[0], "target": VOICE_LUFS}))`;
+    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'scripts', 'preprocess'), path.join(tmp, 'audio')],
+      { input: JSON.stringify(plan), encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout.trim().split('\n').pop());
+    const byName = Object.fromEntries(out.plan.tracks.map((tr) => [tr.name, tr]));
+    assert.equal(byName['A-roll'].items[0].volume, 0, 'camera sound is replaced by the processed voice');
+    assert.ok(Math.abs(out.voice_i - out.target) < 0.6, `voice at ${out.voice_i} LUFS`);
+    assert.ok(byName.SFX.items[0].volume < 0.3, 'a full-scale SFX over speech is turned down');
+    assert.ok(byName.BGM.items[0].volume < 0.1, 'the music bed sits far under the voice');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

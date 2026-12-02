@@ -4,8 +4,7 @@ import path from 'node:path';
 
 export const AUTO_STYLE = {
   adminLabel: 'Để AI tự chọn',
-  clientLabel: 'Tự chọn kiểu phù hợp',
-  hint: 'Xem video rồi chọn cách edit phù hợp nhất trong các skill đang bật.',
+  hint: 'AI xem nội dung clip rồi tự chọn style phù hợp nhất.',
 };
 
 const SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -84,15 +83,11 @@ function normalizeSkill(id, dir) {
 
   const capcutMode = meta.capcutMode === 'plan' ? 'plan' : 'native';
   const adminLabel = String(meta.adminLabel ?? fm.name ?? id).trim() || id;
-  const clientLabel = meta.clientLabel === null
-    ? null
-    : String(meta.clientLabel ?? adminLabel).trim() || null;
 
   return {
     id,
     enabled: meta.enabled !== undefined ? Boolean(meta.enabled) : true,
     adminLabel,
-    clientLabel,
     hint: String(meta.hint ?? fm.description ?? '').trim(),
     capcutMode,
     allowWebImages: Boolean(meta.allowWebImages),
@@ -162,9 +157,6 @@ export function saveSkill(skillsDir, id, patch = {}) {
     id: current.id,
     enabled: 'enabled' in patch ? Boolean(patch.enabled) : current.enabled,
     adminLabel: 'adminLabel' in patch ? (String(patch.adminLabel ?? '').trim() || current.id) : current.adminLabel,
-    clientLabel: 'clientLabel' in patch
-      ? (patch.clientLabel === null || String(patch.clientLabel).trim() === '' ? null : String(patch.clientLabel).trim())
-      : current.clientLabel,
     hint: 'hint' in patch ? String(patch.hint ?? '').trim() : current.hint,
     capcutMode: 'capcutMode' in patch ? (patch.capcutMode === 'plan' ? 'plan' : 'native') : current.capcutMode,
     allowWebImages: 'allowWebImages' in patch ? Boolean(patch.allowWebImages) : current.allowWebImages,
@@ -197,19 +189,10 @@ export function adminStylesMap(skillsDir) {
   return out;
 }
 
-export function clientStylesMap(skillsDir) {
-  const out = { auto: AUTO_STYLE.clientLabel };
-  for (const skill of loadSkills(skillsDir)) {
-    if (skill.enabled && skill.clientLabel) out[skill.id] = skill.clientLabel;
-  }
-  return out;
-}
-
-export function styleHintsMap(skillsDir, clientOnly = false) {
+export function styleHintsMap(skillsDir) {
   const out = { auto: AUTO_STYLE.hint };
   for (const skill of loadSkills(skillsDir)) {
     if (!skill.enabled) continue;
-    if (clientOnly && !skill.clientLabel) continue;
     out[skill.id] = skill.hint;
   }
   return out;
@@ -219,7 +202,6 @@ export function syncSkillsToHomes(skillsDir) {
   const roots = [
     path.join(os.homedir(), '.gemini', 'config', 'skills'),
     path.join(os.homedir(), '.claude', 'skills'),
-    path.join(os.homedir(), '.codex', 'skills'),
   ];
   const skills = loadSkills(skillsDir).filter((s) => s.enabled);
   const synced = [];

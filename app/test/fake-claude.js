@@ -28,7 +28,13 @@ if (prompt.includes('MODE_CAPCUT')) {
   stageDraft('capcut', buildDraft({ canvas: [1080, 1920], font: 'C:/Windows/Fonts/arial.ttf', tracks: [{ type: 'text', items: [{ text: 'chữ', at: 0, dur: 1 }] }] }));
 }
 
-if (prompt.includes('MODE_HANG')) {
+if (prompt.includes('MODE_STORYBOARD') || prompt.includes('Người dùng góp ý kịch bản')) {
+  // Stands in for the agent and storyboard.py: a storyboard plus a passing check, and no video.
+  fs.mkdirSync('work', { recursive: true });
+  fs.writeFileSync('work/storyboard.json', JSON.stringify({ message: 'Bồn cầu tiết kiệm nước', beats: [{ role: 'hook', s: 0, e: 2, line: 'xin chào', intent: 'mở đầu' }] }));
+  fs.writeFileSync('work/storyboard_check.json', JSON.stringify({ ok: !prompt.includes('MODE_BAD_STORYBOARD'), errors: [], warnings: [] }));
+  emit({ type: 'result', is_error: false, result: 'Kịch bản: 1 nhịp', session_id, usage, total_cost_usd: 0.1 });
+} else if (prompt.includes('MODE_HANG')) {
   setInterval(() => {}, 1000);
 } else if (prompt.includes('MODE_CRASH')) {
   console.error('fake crash');
@@ -41,6 +47,7 @@ if (prompt.includes('MODE_HANG')) {
     permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'rm -rf x' } }],
   });
 } else if (resumed) {
+  fs.mkdirSync('output/sub', { recursive: true });
   fs.writeFileSync('output/sub/ket-qua.mp4', 'fake video v2');
   emit({ type: 'result', is_error: false, result: 'Đã sửa xong', session_id, usage, total_cost_usd: 0.25 });
 } else {

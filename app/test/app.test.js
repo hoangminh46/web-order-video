@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,13 +7,17 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { buildRevisionPrompt } from '../src/claude.js';
+import { geminiReport } from '../src/worker.js';
+import { buildPrompt, buildRevisionPrompt, REPORT_SEPARATOR } from '../src/claude.js';
 import { zaloUrl } from '../src/config.js';
 import { openDb } from '../src/db.js';
-import { estimateProgress } from '../src/worker.js';
+import { createWorker, estimateProgress } from '../src/worker.js';
 
 const PASSWORD = 'test-password';
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const STORYBOARD_PY = path.join(APP_ROOT, 'scripts', 'storyboard.py');
+const PYTHON_BIN = [path.join(APP_ROOT, '.venv', 'Scripts', 'python.exe'), path.join(APP_ROOT, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? 'python';
 
 let dataDir;
 let base;
@@ -34,9 +39,18 @@ async function call(url, { method = 'GET', body, form, auth = true, appHeader = 
   return { res, status: res.status, data: contentType.includes('json') ? await res.json() : await res.text() };
 }
 
-const createOrder = async (brief, source_paths = [dataDir]) => {
-  const { status, data } = await call('/api/orders', { method: 'POST', body: { title: 'Order', brief, source_paths } });
+const uploadFile = async (orderId, name, { content = 'video', roll = 'a' } = {}) => {
+  const form = new FormData();
+  form.append('files', new Blob([content]), name);
+  const { status, data } = await call(`/api/orders/${orderId}/files?roll=${roll}`, { method: 'POST', form });
   assert.equal(status, 201);
+  return data;
+};
+
+const createOrder = async (brief) => {
+  const { status, data } = await call('/api/orders', { method: 'POST', body: { title: 'Order', brief } });
+  assert.equal(status, 201);
+  await uploadFile(data.id, 'nguon.mp4');
   return data;
 };
 
@@ -111,17 +125,8 @@ test('tasks can be created, updated and deleted', async () => {
   assert.equal((await call(`/api/tasks/${created.data.id}`, { method: 'DELETE' })).status, 404);
 });
 
-test('an order rejects source paths that do not exist or are relative', async () => {
-  const missing = await call('/api/orders', { method: 'POST', body: { title: 'x', source_paths: [path.join(dataDir, 'missing.mp4')] } });
-  assert.equal(missing.status, 400);
-  const relative = await call('/api/orders', { method: 'POST', body: { title: 'x', source_paths: ['clip.mp4'] } });
-  assert.equal(relative.status, 400);
-});
-
 test('an order does not run until approved, then produces downloadable output', async () => {
-  const sourceFile = path.join(dataDir, 'nguon.mp4');
-  fs.writeFileSync(sourceFile, 'source');
-  const order = await createOrder('MODE_OK cắt 60 giây', [sourceFile]);
+  const order = await createOrder('MODE_OK cắt 60 giây');
   const dir = path.join(dataDir, 'orders', String(order.id));
 
   await new Promise((r) => setTimeout(r, 200));
@@ -137,14 +142,13 @@ test('an order does not run until approved, then produces downloadable output', 
   assert.deepEqual(finished.outputs.map(({ modified, ...file }) => file), [{ path: 'sub/ket-qua.mp4', size: 10, isVideo: true }]);
 
   const prompt = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
-  assert.ok(prompt.includes(sourceFile));
+  assert.ok(prompt.includes('nguon.mp4'));
   assert.ok(prompt.includes('cắt 60 giây'));
   assert.ok(prompt.includes(path.join(dir, 'output')));
   assert.ok(prompt.includes('--workers 1'));
   const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
-  assert.ok(args.includes('Read,Write'));
-  assert.ok(args.includes(dataDir));
-  assert.ok(!args.includes('--dangerously-skip-permissions'));
+  assert.ok(args.includes('--dangerously-skip-permissions'));
+  assert.ok(!args.includes('--allowedTools'));
 
   const download = await call(`/api/orders/${order.id}/output?path=${encodeURIComponent('sub/ket-qua.mp4')}`);
   assert.equal(download.data, 'fake video');
@@ -185,36 +189,43 @@ test('uploads keep Vietnamese names, reach the prompt and are limited to pending
   assert.equal((await call(`/api/orders/${order.id}/files`, { method: 'POST', form: late })).status, 409);
 });
 
-test('A-roll and B-roll stay separate in the prompt and B-roll folders are readable', async () => {
-  const bDir = path.join(dataDir, 'broll');
-  fs.mkdirSync(bDir, { recursive: true });
-  const aFile = path.join(dataDir, 'a-roll.mp4');
-  const bFile = path.join(bDir, 'b-roll.mp4');
-  fs.writeFileSync(aFile, 'a');
-  fs.writeFileSync(bFile, 'b');
-
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'AB', brief: 'MODE_OK', source_paths: [aFile], broll_paths: [bFile] } });
-  assert.deepEqual(order.broll_paths, [bFile]);
-  const form = new FormData();
-  form.append('files', new Blob(['x']), 'chen-them.mp4');
-  const uploaded = await call(`/api/orders/${order.id}/files?roll=b`, { method: 'POST', form });
-  assert.equal(uploaded.data.files[0].roll, 'b');
+test('A-roll and B-roll stay separate in the prompt', async () => {
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'AB', brief: 'MODE_OK' } });
+  await uploadFile(order.id, 'a-roll.mp4', { roll: 'a' });
+  await uploadFile(order.id, 'chen-them.mp4', { roll: 'b' });
 
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   await waitForStatus(order.id, 'done');
   const dir = path.join(dataDir, 'orders', String(order.id));
   const prompt = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
   const [aPart, bPart] = prompt.split('Nguồn B-roll');
-  assert.ok(aPart.includes(aFile));
-  assert.ok(bPart.includes(bFile) && bPart.includes('chen-them.mp4'));
-  assert.ok(!aPart.includes(bFile));
-  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')).includes(bDir));
+  assert.ok(aPart.includes('a-roll.mp4'));
+  assert.ok(bPart.includes('chen-them.mp4'));
+  assert.ok(!aPart.includes('chen-them.mp4'));
 });
 
 test('an order with only B-roll cannot run', async () => {
-  const bFile = path.join(dataDir, 'chi-b.mp4');
-  fs.writeFileSync(bFile, 'b');
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'B', broll_paths: [bFile] } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'B' } });
+  await uploadFile(order.id, 'chi-b.mp4', { roll: 'b' });
+  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 400);
+});
+
+test('B-roll with a voice recording runs and the voice reaches the prompt', async () => {
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'BV', brief: 'MODE_OK' } });
+  await uploadFile(order.id, 'canh-b.mp4', { roll: 'b' });
+  await uploadFile(order.id, 'giong-doc.wav', { roll: 'v' });
+
+  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 200);
+  await waitForStatus(order.id, 'done');
+  const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
+  const voicePart = prompt.split('Nguồn giọng đọc')[1];
+  assert.ok(voicePart.includes('giong-doc.wav'));
+  assert.ok(voicePart.includes('chỉ B-roll + giọng đọc'));
+});
+
+test('a voice recording without B-roll cannot run', async () => {
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'V' } });
+  await uploadFile(order.id, 'chi-giong.wav', { roll: 'v' });
   assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 400);
 });
 
@@ -274,7 +285,7 @@ test('a chat message continues the same Claude session and keeps the first repor
 
   const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
   assert.equal(args[args.indexOf('--resume') + 1], 'fake-session-1');
-  assert.ok(args.includes('Read,Write'));
+  assert.ok(args.includes('--dangerously-skip-permissions'));
   const prompt = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
   assert.ok(prompt.includes('phụ đề to hơn'));
   assert.ok(!prompt.includes('bản đầu'));
@@ -352,9 +363,9 @@ test('timeline marks are checked, sent as one feedback message and then cleared'
   assert.equal((await call(`/api/orders/${order.id}/marks/${removed.data.id}`, { method: 'DELETE' })).status, 404);
   assert.deepEqual((await call(`/api/orders/${order.id}`)).data.marks.map((m) => m.text), ['chữ to hơn', 'cắt nhanh hơn']);
 
-  assert.equal((await call(`/api/orders/${order.id}/marks/send`, { method: 'POST', body: { path: file } })).status, 201);
+  assert.equal((await call(`/api/orders/${order.id}/marks/send`, { method: 'POST', body: { path: file, text: ' nhạc nhỏ lại ' } })).status, 201);
   const finished = await waitForStatus(order.id, 'done');
-  const expected = `Feedback theo mốc thời gian trên file ${file}:\n- 0:03.2: chữ to hơn\n- 0:12.4 đến 0:15.0: cắt nhanh hơn`;
+  const expected = `Feedback theo mốc thời gian trên file ${file}:\n- 0:03.2: chữ to hơn\n- 0:12.4 đến 0:15.0: cắt nhanh hơn\n\nGóp ý chung: nhạc nhỏ lại`;
   assert.equal(finished.messages[0].text, expected);
   assert.ok(fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8').includes(expected));
   assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')).includes('--resume'));
@@ -474,19 +485,139 @@ test('starting over forgets the chat and the Claude session', async () => {
   assert.ok(!args.includes('--resume'));
 });
 
-test('custom skill promptNote and SKILL.md path reach the runner prompt without stopping', async () => {
+test('a storyboard review order stops for approval, takes feedback, then builds in the same session', async () => {
+  const { data: order } = await call('/api/orders', {
+    method: 'POST',
+    body: { title: 'Order', brief: 'MODE_STORYBOARD', glossary: 'VF-1862', storyboard_review: true },
+  });
+  await uploadFile(order.id, 'nguon.mp4');
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+
+  const waiting = await waitForStatus(order.id, 'storyboard');
+  assert.equal(waiting.storyboard_status, 'waiting');
+  assert.equal(waiting.storyboard.message, 'Bồn cầu tiết kiệm nước');
+  assert.equal(waiting.storyboard.check.ok, true);
+  assert.equal(waiting.result_text, 'Kịch bản: 1 nhịp');
+  const first = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  assert.ok(first.includes('DỪNG SAU KỊCH BẢN'));
+  assert.ok(first.includes('VF-1862'));
+  assert.equal((await call(`/api/orders/${order.id}/messages`, { method: 'POST', body: { text: 'x' } })).status, 409);
+
+  assert.equal((await call(`/api/orders/${order.id}/storyboard`, { method: 'POST', body: { approve: false, text: '' } })).status, 400);
+  await call(`/api/orders/${order.id}/storyboard`, { method: 'POST', body: { approve: false, text: 'hook mạnh hơn' } });
+  await waitForStatus(order.id, 'storyboard');
+  const fix = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  assert.ok(fix.includes('hook mạnh hơn'));
+  assert.ok(fix.includes('DỪNG SAU KỊCH BẢN'));
+
+  await call(`/api/orders/${order.id}/storyboard`, { method: 'POST', body: { approve: true, text: 'nhạc vui' } });
+  const built = await waitForStatus(order.id, 'done');
+  const build = fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8');
+  assert.ok(build.includes('Kịch bản đã được duyệt. Ghi chú thêm: nhạc vui'));
+  assert.ok(!build.includes('DỪNG SAU KỊCH BẢN'));
+  const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'));
+  assert.ok(args.includes('--resume'));
+  assert.equal(built.storyboard_status, 'built');
+  assert.deepEqual(built.outputs.map((file) => file.path), ['sub/ket-qua.mp4']);
+  assert.deepEqual(built.messages.map((m) => m.role), ['user', 'claude', 'user', 'claude']);
+});
+
+test('a storyboard review order fails when the storyboard check did not pass', async () => {
+  const { data: order } = await call('/api/orders', {
+    method: 'POST',
+    body: { title: 'Order', brief: 'MODE_STORYBOARD MODE_BAD_STORYBOARD', storyboard_review: true },
+  });
+  await uploadFile(order.id, 'nguon.mp4');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  const failed = await waitForStatus(order.id, 'failed');
+  assert.match(failed.error, /storyboard\.py/);
+});
+
+test('storyboard.py rejects a line that differs from the transcript and a shot from an unusable part', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'storyboard-'));
+  const write = (name, value) => {
+    fs.mkdirSync(path.dirname(path.join(work, name)), { recursive: true });
+    fs.writeFileSync(path.join(work, name), JSON.stringify(value));
+  };
+  write('clips.json', [{ name: 'a.mp4', path: 'missing.mp4', offset: 0, src: 0, dur: 6 }]);
+  write('transcript.json', [{ s: 0, e: 3, t: 'bồn cầu VF-1862 tiết kiệm nước', w: [
+    { w: 'bồn', s: 0, e: 0.4 }, { w: 'cầu', s: 0.4, e: 0.8 }, { w: 'VF-1862', s: 0.8, e: 1.6 }, { w: 'tiết', s: 1.6, e: 2 }, { w: 'kiệm', s: 2, e: 2.4 }, { w: 'nước', s: 2.4, e: 3 },
+  ] }]);
+  write('broll/catalog.json', [{ i: 0, f: 'b.mp4', path: 'missing-b.mp4', dur: 4 }]);
+  write('broll_index.json', [{ clip: 0, summary: 'vòi sen', segments: [{ s: 0, e: 2, desc: 'cận vòi sen', ok: true }, { s: 2, e: 4, desc: 'rung', ok: false }] }]);
+  const beat = { role: 'hook', s: 0, e: 3, line: 'máy giặt giá rẻ bất ngờ', intent: 'mở đầu', shots: [{ clip: 0, s: 2.2, e: 3.8, why: 'cận sản phẩm' }] };
+  write('storyboard.json', { message: 'tiết kiệm nước', beats: [beat] });
+
+  const run = () => spawnSync(PYTHON_BIN, [STORYBOARD_PY], { cwd: work, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+  const bad = run();
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.match(bad.stdout, /does not match what is said/);
+  assert.match(bad.stdout, /outside the parts broll_index marks ok/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(work, 'storyboard_check.json'), 'utf8')).ok, false);
+
+  const shot = [{ clip: 0, s: 0.2, e: 1.8, why: 'cận sản phẩm' }];
+  const hook = { role: 'hook', s: 0, e: 0.8, line: 'bồn cầu', intent: 'mở đầu', shots: shot };
+  const body = { role: 'detail', s: 0.8, e: 1.6, line: 'VF-1862', intent: 'mã', shots: shot };
+  const recap = { role: 'recap', s: 1.6, e: 2.4, line: 'tiết kiệm', intent: 'chốt', shots: shot };
+  const cta = { role: 'cta', s: 2.4, e: 3, line: 'nước', intent: 'kêu gọi', shots: shot };
+
+  write('storyboard.json', { message: 'tiết kiệm nước', beats: [hook, recap, body] });
+  const disordered = run();
+  assert.equal(disordered.status, 1);
+  assert.match(disordered.stdout, /last beat is not a cta/);
+  assert.match(disordered.stdout, /recap sums up points the viewer has not heard yet/);
+
+  write('storyboard.json', { message: 'tiết kiệm nước', beats: [hook, body, { ...cta, s: 1.2 }] });
+  assert.match(run().stdout, /reuses audio already in beat 2/);
+
+  // Play order differs from the raw clock (the voice-over sits after the A-roll), which is allowed.
+  write('storyboard.json', { message: 'tiết kiệm nước', beats: [{ ...hook, s: 2.4, e: 3, line: 'nước' }, body, recap, { ...cta, s: 0, e: 0.8, line: 'bồn cầu' }] });
+  const good = run();
+  assert.equal(good.status, 0, good.stdout + good.stderr);
+  assert.match(good.stdout, /STORYBOARD OK/);
+  fs.rmSync(work, { recursive: true, force: true });
+});
+
+test('render_plan_demo.py picks QA frames at text entries and cuts and writes contact sheets', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-qa-'));
+  const mp4 = path.join(work, 'demo.mp4');
+  const ff = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=270x480:rate=30:duration=3', '-pix_fmt', 'yuv420p', mp4]);
+  assert.equal(ff.status, 0, String(ff.stderr));
+  const plan = { tracks: [
+    { type: 'video', items: [{ at: 0, dur: 1.5 }, { at: 1.5, dur: 1.5 }] },
+    { type: 'text', items: [{ at: 0.1, dur: 1 }, { at: 1.6, dur: 0.4 }] },
+    { type: 'audio', items: [{ at: 0, dur: 3 }] },
+  ] };
+  const code = `import json, sys; sys.path.insert(0, ${JSON.stringify(path.join(APP_ROOT, 'scripts', 'preprocess'))})
+import render_plan_demo as r
+times = r.qa_times(json.loads(sys.argv[1]), 3.0)
+stagger = r.qa_times({"tracks": [{"type": "text", "items": [{"at": 0.0, "dur": 1.6}, {"at": 0.45, "dur": 1.15}, {"at": 0.9, "dur": 0.7}]}]}, 2.0)
+print(json.dumps({"times": times, "stagger": stagger, "sheets": r.qa_sheets(sys.argv[2], times * 3)}))`;
+  const res = spawnSync(PYTHON_BIN, ['-c', code, JSON.stringify(plan), mp4], { cwd: work, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout.trim().split('\n').pop());
+  // Each text lands within 0.6s of a cut and replaces it; the short text settles at dur/2.
+  assert.deepEqual(out.times.map(([t, k]) => [Number(t.toFixed(2)), k]), [[0.55, 'TEXT'], [1.8, 'TEXT']]);
+  assert.deepEqual(out.stagger.map(([t, k]) => [Number(t.toFixed(2)), k]), [[0.45, 'TEXT'], [0.9, 'TEXT'], [1.25, 'TEXT']]);
+  assert.deepEqual(out.sheets, ['demo_qa_0.jpg']);
+  assert.ok(fs.statSync(path.join(work, 'demo_qa_0.jpg')).size > 0);
+  fs.rmSync(work, { recursive: true, force: true });
+});
+
+test('installed skill SKILL.md path reaches the runner prompt without stopping', async () => {
   const styles = (await call('/api/styles')).data;
   assert.ok(styles.auto);
-  assert.ok(styles.editnamkhanh);
+  assert.ok(styles['bltk-style1']);
   assert.equal(styles['video-shotcraft'], undefined, 'uninstalled hardcoded styles are no longer shown');
 
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'editnamkhanh', brief: 'MODE_OK', source_paths: [dataDir] } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'bltk-style1', brief: 'MODE_OK' } });
+  await uploadFile(order.id, 'nguon.mp4');
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   await waitForStatus(order.id, 'done');
   const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
-  assert.ok(prompt.includes('`editnamkhanh`'));
+  assert.ok(prompt.includes('`bltk-style1`'));
   assert.ok(prompt.includes('SKILL.md'));
-  assert.ok(prompt.includes('finish(logo=False)'));
 });
 
 test('progress follows what Claude reports, never moves back, and starts over for a revision', async () => {
@@ -533,8 +664,6 @@ test('the time estimate rises steadily and never claims to be finished', () => {
 
 test('a silent run keeps climbing on its own, and Claude reporting more wins', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-'));
-  const source = path.join(dir, 'nguon.mp4');
-  fs.writeFileSync(source, 'x');
   const created = createApp({ password: 'x', dataDir: dir, claudeBin: FAKE, allowedTools: 'Read', orderTimeoutMs: 60_000, maxUploadBytes: 1024, expectedRunMs: 300, progressTickMs: 20 });
   const plain = await new Promise((resolve) => { const s = created.app.listen(0, '127.0.0.1', () => resolve(s)); });
   const url = `http://127.0.0.1:${plain.address().port}/api`;
@@ -543,7 +672,10 @@ test('a silent run keeps climbing on its own, and Claude reporting more wins', a
   headers.cookie = login.headers.getSetCookie()[0].split(';')[0];
   const post = (p, body) => fetch(`${url}${p}`, { method: 'POST', headers, body: JSON.stringify(body ?? {}) });
 
-  const order = await (await post('/orders', { title: 'Im lặng', brief: 'MODE_HANG', source_paths: [source] })).json();
+  const order = await (await post('/orders', { title: 'Im lặng', brief: 'MODE_HANG' })).json();
+  const form = new FormData();
+  form.append('files', new Blob(['x']), 'nguon.mp4');
+  await fetch(`${url}/orders/${order.id}/files`, { method: 'POST', headers: { 'x-app-request': '1', cookie: headers.cookie }, body: form });
   await post(`/orders/${order.id}/approve`);
   const seen = [];
   const deadline = Date.now() + 8000;
@@ -562,12 +694,32 @@ test('a silent run keeps climbing on its own, and Claude reporting more wins', a
 });
 
 test('a revision without a saved session repeats the original order in its prompt', () => {
-  const order = { title: 'Cũ', style: 'auto', brief: 'cắt 60 giây', source_paths: '[]', broll_paths: '[]', session_id: null, result_text: 'báo cáo cũ' };
+  const order = { title: 'Cũ', style: 'auto', brief: 'cắt 60 giây', session_id: null, result_text: 'báo cáo cũ' };
   const prompt = buildRevisionPrompt(order, [], 'out', 'nhạc nhỏ lại');
   for (const part of ['cắt 60 giây', 'báo cáo cũ', 'nhạc nhỏ lại']) assert.ok(prompt.includes(part));
   const resumed = buildRevisionPrompt({ ...order, session_id: 's' }, [], 'out', 'nhạc nhỏ lại');
   assert.ok(resumed.includes('nhạc nhỏ lại'));
   assert.ok(!resumed.includes('cắt 60 giây'));
+});
+
+test('a Gemini report without the standard headings keeps only the last message', () => {
+  assert.equal(geminiReport('Waiting for render.\nĐã xong video.', 'Đã xong video.'), 'Đã xong video.');
+  assert.equal(geminiReport('Đã xong bằng agy', 'Đang dựng'), 'Đã xong bằng agy', 'a response that is not the joined messages stays whole');
+  assert.equal(geminiReport('Chạy xong [TIEN_DO 90% | Xuất]', ''), 'Chạy xong');
+});
+
+test('every run asks for the same report: a short part for users, then the technical part', () => {
+  const order = { title: 'Mới', style: 'auto', brief: '', session_id: 's' };
+  const first = buildPrompt(order, [], 'out');
+  const revision = buildRevisionPrompt(order, [], 'out', 'nhạc nhỏ lại');
+  for (const prompt of [first, revision]) {
+    assert.ok(prompt.includes(REPORT_SEPARATOR));
+    assert.ok(prompt.includes('**Cần xem lại:**'));
+  }
+  assert.ok(first.includes('**Kết quả:**') && !first.includes('**Đã sửa:**'));
+  assert.ok(revision.includes('**Đã sửa:**') && !revision.includes('**Kết quả:**'));
+  const page = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'app.js'), 'utf8');
+  assert.ok(page.includes(`const REPORT_SEPARATOR = '${REPORT_SEPARATOR}';`), 'the page splits reports on the same line');
 });
 
 test('an older database gains the chat columns', () => {
@@ -594,14 +746,11 @@ test('the retired Google Drive table is removed from an older database', () => {
   fs.rmSync(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-test('deleting an order keeps the source files on the machine', async () => {
-  const source = path.join(dataDir, 'giu-nguyen.mp4');
-  fs.writeFileSync(source, 'keep');
-  const order = await createOrder('MODE_OK', [source]);
+test('deleting an order removes its uploads', async () => {
+  const order = await createOrder('MODE_OK');
   const dir = path.join(dataDir, 'orders', String(order.id));
   assert.equal((await call(`/api/orders/${order.id}`, { method: 'DELETE' })).status, 200);
   assert.equal(fs.existsSync(dir), false);
-  assert.equal(fs.existsSync(source), true);
 });
 
 test('repeated wrong passwords lock the login, even for the right password', async () => {
@@ -633,12 +782,9 @@ test('logout ends the session', async () => {
   assert.equal((await call('/api/tasks')).status, 401);
 });
 
-test('per-order AI runner supports claude, gemini (agy) and codex on the same server', async () => {
+test('per-order AI runner supports claude and gemini (agy) on the same server', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-runners-'));
-  const source = path.join(dir, 'nguon.mp4');
-  fs.writeFileSync(source, 'src');
   const fakeAgy = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agy.js');
-  const fakeCodex = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-codex.js');
   const created = createApp({
     password: 'x',
     dataDir: dir,
@@ -646,8 +792,6 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
     claudeBin: FAKE,
     agyBin: fakeAgy,
     agyModel: 'Gemini 4 Hydrogen (High)',
-    codexBin: fakeCodex,
-    codexModel: 'gpt-5.4',
     allowedTools: 'Read,Write',
     orderTimeoutMs: 60_000,
     maxUploadBytes: 1024 * 1024,
@@ -660,6 +804,13 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
   const reqJson = async (p, method = 'GET', body) => {
     const res = await fetch(`${url}${p}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: res.status, data: await res.json() };
+  };
+  const createWithSource = async (body) => {
+    const { data } = await reqJson('/orders', 'POST', body);
+    const form = new FormData();
+    form.append('files', new Blob(['src']), 'nguon.mp4');
+    await fetch(`${url}/orders/${data.id}/files`, { method: 'POST', headers: { 'x-app-request': '1', cookie: headers.cookie }, body: form });
+    return data;
   };
   const wait = async (id, wanted) => {
     const deadline = Date.now() + 15_000;
@@ -675,13 +826,13 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
     const runnersResp = await reqJson('/runners');
     assert.equal(runnersResp.status, 200);
     assert.equal(runnersResp.data.default, 'gemini');
-    assert.deepEqual(Object.keys(runnersResp.data.runners), ['claude', 'gemini', 'codex']);
+    assert.deepEqual(Object.keys(runnersResp.data.runners), ['claude', 'gemini']);
 
-    const badRunner = await reqJson('/orders', 'POST', { title: 'Bad', runner: 'unknown', source_paths: [source] });
+    const badRunner = await reqJson('/orders', 'POST', { title: 'Bad', runner: 'unknown' });
     assert.equal(badRunner.status, 400);
 
     // 1. Gemini (Antigravity) order
-    const { data: gemOrder } = await reqJson('/orders', 'POST', { title: 'Gemini Order', runner: 'gemini', brief: 'cắt nhanh', source_paths: [source] });
+    const gemOrder = await createWithSource({ title: 'Gemini Order', runner: 'gemini', brief: 'cắt nhanh' });
     await reqJson(`/orders/${gemOrder.id}/approve`, 'POST', {});
     const gemDone = await wait(gemOrder.id, 'done');
     assert.equal(gemDone.runner, 'gemini');
@@ -706,41 +857,32 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
     assert.match(gemLost.error, /không còn/);
     assert.equal(gemLost.session_id, null);
 
-    // 2. Codex order (created with claude, switched to codex before approve)
-    const { data: codexOrder } = await reqJson('/orders', 'POST', { title: 'Codex Order', runner: 'claude', brief: 'dựng video', source_paths: [source] });
-    const patched = await reqJson(`/orders/${codexOrder.id}`, 'PATCH', { runner: 'codex' });
-    assert.equal(patched.data.runner, 'codex');
-    await reqJson(`/orders/${codexOrder.id}/approve`, 'POST', {});
-    const codexDone = await wait(codexOrder.id, 'done');
-    assert.equal(codexDone.runner, 'codex');
-    assert.equal(codexDone.session_id, 'codex-thread-1');
-    assert.match(codexDone.result_text, /Đã xong bằng codex/);
-    assert.match(codexDone.log, /\[Codex đã khởi động\]/);
-    assert.match(codexDone.log, /\[command_execution\] python scripts\/build\.py/);
-    assert.match(codexDone.log, /\[file_change\] completed/);
+    // 1b. Gemini exits 0 with empty response / missing demo video
+    const gemEmpty = await createWithSource({ title: 'Gemini Empty', runner: 'gemini', brief: 'MODE_EMPTY' });
+    await reqJson(`/orders/${gemEmpty.id}/approve`, 'POST', {});
+    const gemEmptyFailed = await wait(gemEmpty.id, 'failed');
+    assert.match(gemEmptyFailed.error, /không tạo video demo và câu trả lời/);
+    assert.equal(gemEmptyFailed.session_id, 'agy-conv-1');
+    assert.equal(gemEmptyFailed.capcut_status, null);
 
-    const codexFolder = path.join(dir, 'orders', String(codexOrder.id));
-    const codexArgs = JSON.parse(fs.readFileSync(path.join(codexFolder, 'args.json'), 'utf8'));
-    assert.equal(codexArgs[0], 'exec');
-    assert.ok(codexArgs.includes('--dangerously-bypass-approvals-and-sandbox'));
-    assert.equal(codexArgs[codexArgs.indexOf('--model') + 1], 'gpt-5.4');
-    assert.equal(codexArgs.at(-1), '-');
+    await reqJson(`/orders/${gemEmpty.id}/messages`, 'POST', { text: 'làm nốt đi' });
+    const gemRecovered = await wait(gemEmpty.id, 'done');
+    assert.equal(gemRecovered.outputs[0].path, 'ket-qua.mp4');
+    assert.equal(gemRecovered.messages.at(-1).text, 'Đã sửa bằng agy');
 
-    await reqJson(`/orders/${codexOrder.id}/messages`, 'POST', { text: 'đổi màu chữ' });
-    const codexRev = await wait(codexOrder.id, 'done');
-    assert.equal(codexRev.session_id, 'codex-thread-2');
-    const codexRevArgs = JSON.parse(fs.readFileSync(path.join(codexFolder, 'args.json'), 'utf8'));
-    assert.deepEqual(codexRevArgs.slice(0, 2), ['exec', 'resume']);
-    assert.equal(codexRevArgs.at(-2), 'codex-thread-1');
-    assert.equal(codexRevArgs.at(-1), '-');
+    const gemNoVid = await createWithSource({ title: 'Gemini No Video', runner: 'gemini', brief: 'MODE_NO_VIDEO' });
+    await reqJson(`/orders/${gemNoVid.id}/approve`, 'POST', {});
+    const gemNoVidFailed = await wait(gemNoVid.id, 'failed');
+    assert.match(gemNoVidFailed.error, /không tạo video demo/);
+    assert.equal(gemNoVidFailed.result_text, 'Chưa render video demo');
 
-    await reqJson(`/orders/${codexOrder.id}/messages`, 'POST', { text: 'MODE_LOST_SESSION' });
-    const codexLost = await wait(codexOrder.id, 'failed');
-    assert.match(codexLost.error, /không còn/);
-    assert.equal(codexLost.session_id, null);
+    const gemNarrate = await createWithSource({ title: 'Gemini Narrate', runner: 'gemini', brief: 'MODE_NARRATE' });
+    await reqJson(`/orders/${gemNarrate.id}/approve`, 'POST', {});
+    const narrated = await wait(gemNarrate.id, 'done');
+    assert.equal(narrated.result_text, '**Kết quả:** Video 22 giây.\n--- Chi tiết kỹ thuật ---\nKiểm duyệt: đã xem 3 ảnh.', 'the narration before the report is dropped');
 
-    // 3. Claude order on the same server
-    const { data: claudeOrder } = await reqJson('/orders', 'POST', { title: 'Claude Order', runner: 'claude', brief: 'MODE_OK', source_paths: [source] });
+    // 2. Claude order on the same server
+    const claudeOrder = await createWithSource({ title: 'Claude Order', runner: 'claude', brief: 'MODE_OK' });
     await reqJson(`/orders/${claudeOrder.id}/approve`, 'POST', {});
     const claudeDone = await wait(claudeOrder.id, 'done');
     assert.equal(claudeDone.runner, 'claude');
@@ -748,12 +890,29 @@ test('per-order AI runner supports claude, gemini (agy) and codex on the same se
 
     const { data: sessions } = await reqJson('/sessions');
     assert.equal(sessions.find((s) => s.id === gemOrder.id).runner, 'gemini');
-    assert.equal(sessions.find((s) => s.id === codexOrder.id).runner, 'codex');
     assert.equal(sessions.find((s) => s.id === claudeOrder.id).runner, 'claude');
-    assert.equal(sessions.find((s) => s.id === codexOrder.id).runs[1].tokens, 280);
   } finally {
     created.close();
     await new Promise((resolve) => plain.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
+});
+
+test('worker runs up to maxConcurrent orders at once and keeps the rest queued', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-par-'));
+  const db = openDb(dir);
+  const add = db.prepare(`INSERT INTO orders (title, brief, status, approved_at) VALUES ('x', 'MODE_HANG', 'queued', datetime('now'))`);
+  for (let i = 0; i < 3; i++) add.run();
+  const worker = createWorker(db, { dataDir: dir, claudeBin: FAKE, allowedTools: 'Read', orderTimeoutMs: 60_000, preprocess: false, maxConcurrent: 2 });
+  worker.tick();
+  const counts = () => Object.fromEntries(db.prepare('SELECT status, COUNT(*) n FROM orders GROUP BY status').all().map((r) => [r.status, r.n]));
+  assert.deepEqual(counts(), { running: 2, queued: 1 });
+  worker.cancelRunning(1);
+  const deadline = Date.now() + 15_000;
+  while (counts().queued && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(counts(), { cancelled: 1, running: 2 });
+  worker.stop();
+  await new Promise((r) => setTimeout(r, 300));
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });

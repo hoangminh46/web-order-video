@@ -32,6 +32,19 @@ emit({ event: 'step_update', step_update: { conversation_id, step_index: 2, stat
 if (prompt.includes('MODE_ERROR')) {
   emit({ event: 'result', result: { conversation_id, status: 'ERROR', response: '', error: 'agy lỗi thử nghiệm', usage } });
   process.exit(1);
+} else if (prompt.includes('MODE_EMPTY')) {
+  emit({ event: 'result', result: { conversation_id, status: 'SUCCESS', response: '', usage } });
+} else if (prompt.includes('MODE_NO_VIDEO')) {
+  emit({ event: 'result', result: { conversation_id, status: 'SUCCESS', response: 'Chưa render video demo', usage } });
+} else if (prompt.includes('MODE_NARRATE')) {
+  // Like the real CLI: the response joins every message, the narration before the report included.
+  const narration = 'I have reviewed the skill. Waiting for the render.';
+  const report = '**Kết quả:** Video 22 giây.\n--- Chi tiết kỹ thuật ---\nKiểm duyệt: đã xem 3 ảnh.';
+  emit({ event: 'step_update', step_update: { conversation_id, step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: narration } });
+  emit({ event: 'step_update', step_update: { conversation_id, step_index: 4, state: 'DONE', step_type: 'agent_response', text_delta: report } });
+  fs.mkdirSync('output', { recursive: true });
+  fs.writeFileSync('output/ket-qua.mp4', 'agy video v1');
+  emit({ event: 'result', result: { conversation_id, status: 'SUCCESS', response: `Đang dựng bằng agy\n\n${narration}\n${report}`, usage } });
 } else if (resumed) {
   fs.writeFileSync('output/ket-qua.mp4', 'agy video v2');
   emit({ event: 'result', result: { conversation_id, status: 'SUCCESS', response: 'Đã sửa bằng agy', usage } });

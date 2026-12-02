@@ -1,0 +1,11 @@
+{
+  "id": "bltk-style1",
+  "enabled": true,
+  "adminLabel": "bltk-style1",
+  "clientLabel": "bltk-style1",
+  "hint": "Style đỏ–trắng tối giản cho showroom, vật liệu xây dựng & nội thất (phát triển từ mẫu V11.15): nhịp cắt nhanh (~1.1–1.8s/cảnh), màu dịu mát tăng nét, chữ đỏ–trắng Montserrat + phụ đề Nexa Rush, nhạc funk và SFX theo nhịp cắt, không dùng sticker hay chữ vàng.",
+  "capcutMode": "plan",
+  "allowWebImages": false,
+  "promptNote": "",
+  "learnedFrom": "V11.15"
+}

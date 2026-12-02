@@ -41,14 +41,11 @@ Khi tác vụ đang chạy, `pnpm start` chỉ báo server đã chạy sẵn r�
 
 ## Nguồn video
 
-Mỗi order có nguồn A-roll (bắt buộc) và B-roll (có thể bỏ trống). Mỗi loại nhận hai cách, có thể dùng cùng lúc:
-
-- **Đường dẫn trên máy:** file hoặc thư mục trên ổ của máy đang chạy server, gồm cả ổ cắm ngoài và ổ mạng. Không sao chép nên không tốn thêm dung lượng.
-- **Upload:** tải file lên qua web, tối đa 20 GB mỗi file và 50 file mỗi lần. File được lưu trong `data` cho đến khi xoá order.
+Mỗi order có nguồn A-roll (bắt buộc) và B-roll (có thể bỏ trống). Nguồn được tải lên qua web, tối đa 20 GB mỗi file và 50 file mỗi lần. File được lưu trong `data` cho đến khi xoá order.
 
 ## Prompt khi gửi nguồn
 
-Form order có ô prompt: video nói về gì, ai đang nói, thứ tự clip, đoạn cần giữ hoặc cắt. Claude dùng nó để hiểu nguồn và ưu tiên hơn mặc định của style. Nếu prompt không khớp với nguồn, Claude làm theo nguồn và ghi lại trong báo cáo. Client cũng có ô này, tối đa 5000 ký tự, và chỉ thấy prompt của chính mình.
+Form order có ô prompt: video nói về gì, ai đang nói, thứ tự clip, đoạn cần giữ hoặc cắt. Claude dùng nó để hiểu nguồn và ưu tiên hơn mặc định của style. Nếu prompt không khớp với nguồn, Claude làm theo nguồn và ghi lại trong báo cáo.
 
 ## Sửa bằng chat
 
@@ -71,7 +68,7 @@ Thanh tăng chậm dần, dừng ở tối đa 95% nếu Claude chạy lâu hơn
 
 Mọi style đều phải xuất project CapCut, trong đó mỗi đoạn cắt, B-roll, dòng chữ, đồ hoạ, SFX và nhạc là một lớp riêng.
 
-- Claude ghi project vào `data/orders/<id>/capcut/`, không đụng vào thư mục của CapCut. haisanvanlee, dailychitrang, editpovbyntran, editannspa, editnamkhanh, editgdttnamkhanh, editquahd và edityonomi dùng cách dựng riêng của skill, các style khác dùng `scripts/capcut.mjs`.
+- Claude ghi project vào `data/orders/<id>/capcut/`, không đụng vào thư mục của CapCut. haisanvanlee, dailychitrang, editpovbyntran, editannspa, editgdttnamkhanh, editquahd và edityonomi dùng cách dựng riêng của skill, các style khác dùng `scripts/capcut.mjs`.
 - Nếu lượt đầu chưa có project, server tự yêu cầu Claude xuất lại một lần. Vẫn không có thì trang order báo "Chưa có project CapCut".
 - Server chỉ cài project khi CapCut đã đóng hẳn, vì CapCut ghi đè danh sách project khi thoát. Nó kiểm tra mỗi 30 giây, và project hiện trong CapCut với tên `Order <id> - <tên>`.
 - Sau khi bạn mở hoặc sửa project trong CapCut, bản sửa tiếp của Claude không tự ghi đè. Trang order sẽ hỏi trước, và bản cũ được sao lưu trong `data/orders/<id>/capcut/backups/`.
@@ -81,7 +78,7 @@ Mọi style đều phải xuất project CapCut, trong đó mỗi đoạn cắt,
 
 ## Ảnh từ internet
 
-Order style editnamkhanh hoặc editgdttnamkhanh của admin được tìm và tải ảnh sản phẩm, sticker trên mạng (`WebSearch`, `WebFetch`), và báo cáo liệt kê nguồn ảnh. Order của khách và các style khác không có quyền này.
+Order thuộc các style được bật quyền `allowWebImages` được tìm và tải ảnh sản phẩm, sticker trên mạng (`WebSearch`, `WebFetch`), và báo cáo liệt kê nguồn ảnh. Các style khác không có quyền này.
 
 ## Tốc độ
 
@@ -97,16 +94,16 @@ Trang **Sessions** cho biết Claude đang làm gì ở từng order: lượt đ
 
 ## Tài khoản
 
-- **Admin:** tên đăng nhập `admin`, mật khẩu là `APP_PASSWORD` trong `.env`. Thấy toàn bộ order và trang Sessions, kể cả của client.
-- **Client:** chỉ thấy order của mình, không có trang Sessions, chỉ upload được file chứ không dán được đường dẫn trên máy, chỉ thấy trạng thái và video chứ không thấy báo cáo hay lỗi của Claude. Mỗi client có tối đa 3 order đang chạy.
+Mọi tài khoản có quyền như nhau: thấy và sửa toàn bộ order, trang Sessions và Skills. Order ghi lại người tạo. Nguồn video chỉ vào được bằng upload, không dán được đường dẫn trên máy.
 
-Tạo client (mật khẩu được in ra một lần):
+- Tài khoản có sẵn: tên đăng nhập `admin`, mật khẩu là `APP_PASSWORD` trong `.env`.
+- Thêm tài khoản (mật khẩu được in ra một lần):
 
 ```bash
 node scripts/create-client.mjs ten-dang-nhap "Tên hiển thị"
 ```
 
-Claude chạy ngay khi client gửi, và chữ của client được chuyển thẳng cho Claude, mà Claude chạy được Python và Node trên máy này. Vì vậy chỉ tạo tài khoản cho người bạn tin tưởng.
+Chữ của người dùng được chuyển thẳng cho agent, mà agent chạy được Python và Node trên máy này. Vì vậy chỉ tạo tài khoản cho người bạn tin tưởng.
 
 ## Dữ liệu
 
@@ -115,13 +112,18 @@ Claude chạy ngay khi client gửi, và chữ của client được chuyển th
 - `data/orders/<id>/output`: sản phẩm Claude tạo ra.
 - `data/orders/<id>/run.log`: nhật ký chạy, không hiện trên web, chỉ mở khi cần tìm lỗi.
 
-Xoá order chỉ xoá dữ liệu trong `data/orders/<id>`, không xoá file gốc theo đường dẫn trên máy.
+Xoá order chỉ xoá dữ liệu trong `data/orders/<id>`.
 
 ## Quyền của Claude
 
-Order chạy bằng `claude -p` với `--permission-mode acceptEdits` và danh sách công cụ trong `CLAUDE_ALLOWED_TOOLS` (mặc định ở `src/config.js`). Lệnh ngoài danh sách bị chặn và hiện trong mục **Claude bị chặn quyền** của order.
+Cả ba runner đều chạy không giới hạn quyền, vì các skill edit cần tự chạy Python, Node và ffmpeg dưới nhiều dạng lệnh:
 
-Danh sách mặc định có `python`, `node` và `npx`, vì các skill edit cần chạy script của chúng. Các lệnh này đủ mạnh để chạy mã tuỳ ý trên máy, nên hãy giữ mật khẩu cẩn thận và chỉ duyệt order bạn đã đọc.
+- Claude: `claude -p --dangerously-skip-permissions`
+- Gemini: `--dangerously-skip-permissions`
+
+Ngoại lệ duy nhất: Claude chỉ được dùng `WebSearch`/`WebFetch` ở order có skill bật tìm ảnh web; các order khác bị chặn hai công cụ này bằng `--disallowedTools`.
+
+Agent có thể chạy mã tuỳ ý trên máy, nên hãy giữ mật khẩu cẩn thận và chỉ duyệt order bạn đã đọc.
 
 ## Truy cập từ điện thoại
 
@@ -139,7 +141,7 @@ tailscale serve --bg 3210
 |---|---|---|
 | `PORT` | `3210` | Cổng web |
 | `CLAUDE_BIN` | Tự tìm | Đường dẫn tới `claude.exe` |
-| `CLAUDE_ALLOWED_TOOLS` | Xem `src/config.js` | Công cụ Claude được dùng || `ORDER_TIMEOUT_MIN` | `240` | Thời gian tối đa cho một order |
+| `ORDER_TIMEOUT_MIN` | `240` | Thời gian tối đa cho một order |
 | `MAX_UPLOAD_MB` | `20480` | Dung lượng tối đa mỗi file upload |
 | `ZALO_PHONE` | Không có | Số Zalo hoặc link `https://zalo.me/...` cho nút **Liên hệ qua Zalo**. Để trống thì nút không hiện |
 

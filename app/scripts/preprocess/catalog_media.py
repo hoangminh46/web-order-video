@@ -97,8 +97,45 @@ def strips(idx):
             sheet.save(f"strip_{s // 30}.jpg", quality=82)
 
 
+GRID_COLS, GRID_ROWS, CELL_W, CELL_H = 4, 2, 200, 356
+
+
+def grids():
+    """One 8-frame sheet per clip, each frame stamped with its second, so a model can describe the whole clip."""
+    cat = json.load(open("catalog.json", encoding="utf-8"))
+    frames = GRID_COLS * GRID_ROWS
+    os.makedirs("grids", exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        def times(c):
+            return [round(c["dur"] * (k + .5) / frames, 1) for k in range(frames)]
+
+        def fr(a):
+            c, k, t = a
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", c["path"], "-frames:v", "1",
+                            "-vf", f"scale={CELL_W}:{CELL_H}:force_original_aspect_ratio=decrease", f"{tmp}/{c['i']}_{k}.jpg"])
+
+        with ThreadPoolExecutor(10) as ex:
+            list(ex.map(fr, [(c, k, t) for c in cat for k, t in enumerate(times(c))]))
+        for c in cat:
+            sheet = Image.new("RGB", (GRID_COLS * CELL_W, GRID_ROWS * CELL_H), "#222")
+            dr = ImageDraw.Draw(sheet)
+            for k, t in enumerate(times(c)):
+                x, y = (k % GRID_COLS) * CELL_W, (k // GRID_COLS) * CELL_H
+                p = f"{tmp}/{c['i']}_{k}.jpg"
+                if os.path.exists(p):
+                    sheet.paste(Image.open(p), (x, y))
+                dr.rectangle([x, y, x + 74, y + 22], fill="black")
+                dr.text((x + 3, y + 1), f"{t:.1f}s", fill="yellow", font=FONT)
+            dr.rectangle([0, sheet.height - 24, sheet.width, sheet.height], fill="black")
+            dr.text((4, sheet.height - 22), f"#{c['i']} {c['f']} ({c['dur']:.1f}s)", fill="white", font=FONT)
+            sheet.save(f"grids/clip_{c['i']:03d}.jpg", quality=82)
+    print(f"{len(cat)} grids")
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "--strips":
+    if sys.argv[1] == "--grids":
+        grids()
+    elif sys.argv[1] == "--strips":
         strips([int(x) for x in sys.argv[2:]])
     else:
         scan(sys.argv[1:])

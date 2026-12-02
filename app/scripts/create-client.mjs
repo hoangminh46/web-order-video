@@ -1,4 +1,4 @@
-// Creates a client login and prints its generated password: node scripts/create-client.mjs <username> [name]
+// Creates a login and prints its generated password: node scripts/create-client.mjs <username> [name]
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
