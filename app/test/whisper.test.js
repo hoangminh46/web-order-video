@@ -114,3 +114,10 @@ print(json.dumps(out, ensure_ascii=False))
   const res = spawnSync(PYTHON_BIN, ['-c', code], { encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stderr || res.stdout);
 });
+
+test('speech_gaps finds pauses inside kept A-roll but keeps short breaths and soft initials', () => {
+  const script = path.join(APP_ROOT, 'scripts', 'preprocess', 'speech_gaps.py');
+  const res = spawnSync(PYTHON_BIN, [script], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /self-check ok/);
+});

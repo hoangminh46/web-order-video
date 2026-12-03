@@ -1081,6 +1081,11 @@ def variety():
             if min(pl["at"] + pl["dur"], sc["at"] + sc["dur"]) - max(pl["at"], sc["at"]) > 0.1:
                 WARN.append(f"STYLE MIX at {pl['at']:.2f}s: '{pl['_label']}' (#FF3000 pill) overlaps '{sc['_label']}' (hero text).")
 
+    sys.path.insert(0, os.path.abspath(os.path.join(_APP_ASSETS, "..", "..", "scripts", "preprocess")))
+    from speech_gaps import pause_warnings
+    marks = [(b["at"], "B-roll cut") for b in BROLL] + [(t["at"], f"text '{t['_label']}'") for t in titles]
+    WARN.extend(pause_warnings(AROLL, [(b["at"], b["at"] + b["dur"]) for b in BROLL], marks))
+
     _audit_visual_layout()
 
 

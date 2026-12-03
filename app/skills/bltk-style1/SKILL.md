@@ -96,6 +96,7 @@ Nếu `work/plan.py` chưa có (tức chưa tiền xử lý), chép `scripts/pla
    - Kỷ luật phong cách: `OFF-STYLE FONT`, `OFF-PALETTE COLOR`, `HILITE NOT FOUND`, `OFF-STYLE ANIM`, `LONE PILL`, `STYLE MIX`.
    - Chuyển động và âm thanh: `NO ZOOM`, `LONG SHOT`, `NO TRANSITION`, `TOO MANY TRANSITIONS`, `TRANSITION GOES NOWHERE`, `UNKNOWN TRANSITION`, `FEW SFX`, `TOO MANY SFX`, `SFX STACK`, `TRUNCATED SFX`, `BGM TOO SHORT`.
    - Tài nguyên: `MISSING FONT`, `FONT FALLBACK`.
+   - Nhịp nói: `PAUSE ... under B-roll` (khoảng lặng ≥ 0.25s trong một đoạn A-roll đang có B-roll che) thì **bắt buộc** tách dòng `set_aroll()` đúng theo mốc gợi ý và dời mốc `T()` rơi vào chỗ đã bỏ. `PAUSE ... on camera` chỉ là gợi ý, có thể giữ nguyên. `OFF-BEAT` (điểm cắt/chữ rơi vào chỗ lặng) thì dời tới âm đầu của từ tiếp theo.
 
 ### Bước 2: Preview, dựng CapCut và render `demo.mp4`
 1. Xuất ảnh kiểm tra bố cục và Safe-Zone (chạy trong `work/`):

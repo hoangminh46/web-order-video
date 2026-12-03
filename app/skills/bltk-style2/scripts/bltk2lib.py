@@ -734,6 +734,11 @@ def _audit():
             WARN.append(f"LONG FACE {s['dur']:.2f}s at {s['at']:.2f}s — cover part of it with B-roll.")
     if cur < total() - 0.05:
         WARN.append(f"PICTURE ENDS at {cur:.2f}s < {total():.2f}s.")
+    sys.path.insert(0, os.path.abspath(os.path.join(_APP_ASSETS, "..", "..", "scripts", "preprocess")))
+    from speech_gaps import pause_warnings
+    covers = [(s["at"], s["at"] + s["dur"]) for s in shots if s.get("_kind") != "face"]
+    marks = [(s["at"], "shot cut") for s in shots[1:]] + [(t["at"], f"text '{t['_label']}'") for t in TEXTS if t["_kind"] != "subtitle"]
+    WARN.extend(pause_warnings([dict(p, voice=_is_voice(p["a"])) for p in AROLL], covers, marks))
     if not any(s.get("_kind") == "outro" for s in SHOTS):
         WARN.append("NO OUTRO: every reference ends on outro() (animated logo + click).")
     trans = [s for s in shots if s.get("transition")]

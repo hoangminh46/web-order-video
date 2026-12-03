@@ -1494,7 +1494,7 @@ function renderBanner(order) {
     h('div', { class: 'banner-text' },
       h('strong', {}, title,
         order.status === 'running' && order.started_at ? h('span', { class: 'elapsed', 'data-since': order.started_at }, ` · ${formatElapsed(Date.now() - sqliteTime(order.started_at))}`) : null),
-      order.status === 'running' && order.progress_label ? h('p', { class: 'banner-step' }, `Đang: ${order.progress_label}`) : null,
+      order.status === 'running' && order.progress_label ? h('p', { class: 'banner-step' }, order.progress_label) : null,
       h('p', { class: order.status === 'running' ? 'muted small' : null }, text),
       order.error ? h('p', { class: 'error prose' }, order.error) : null,
       progressBar(order)),
@@ -1505,8 +1505,7 @@ function renderBanner(order) {
     order.started_at ? zaloContact() : null,
     canCancel ? act('Huỷ', async () => {
       if (await ask('Huỷ lần chạy này? Phần đang làm dở sẽ dừng lại.', 'Huỷ lần chạy', true)) await run('/cancel')();
-    }) : null,
-    order.status === 'running' ? h('div', { class: 'indeterminate', 'aria-hidden': 'true' }) : null);
+    }) : null);
 }
 
 const CAPCUT_NOTES = {
@@ -1709,7 +1708,7 @@ function renderThread(order) {
     ACTIVE.includes(order.status) ? h('div', { class: 'message claude typing' },
       h('div', { class: 'muted small' }, ai),
       h('p', {}, order.status === 'queued' ? 'Đang chờ đến lượt…'
-        : order.progress_label ? `Đang: ${order.progress_label}…` : 'Đang làm, trả lời sẽ hiện ở đây…')) : null,
+        : order.progress_label ? `${order.progress_label}…` : 'Đang làm, trả lời sẽ hiện ở đây…')) : null,
   ];
 }
 

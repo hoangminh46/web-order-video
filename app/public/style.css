@@ -1353,21 +1353,6 @@ button.sheet-del:hover {
 .banner-failed { border-left-color: var(--red-text); }
 .elapsed { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
 
-.indeterminate { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; overflow: hidden; background: var(--line); }
-.indeterminate::after {
-  content: "";
-  position: absolute;
-  width: 30%;
-  height: 100%;
-  background: var(--teal);
-  animation: slide 1.6s ease-in-out infinite;
-}
-
-@keyframes slide {
-  from { left: -30%; }
-  to { left: 100%; }
-}
-
 .order-toolbar { margin-bottom: 14px; }
 .order-toolbar:empty { display: none; }
 .order-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; margin-bottom: 18px; }

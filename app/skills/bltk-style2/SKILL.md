@@ -72,7 +72,7 @@ Chạy và sửa đến khi hết `[WARN]`:
 ```powershell
 Set-Location "<order_dir>/work"; $env:PYTHONUTF8=1; python plan.py
 ```
-Nhóm cảnh báo: hình (`PICTURE GAP`, `PICTURE OVERLAP`, `LONG SHOT`, `LONG FACE`, `NO OUTRO`, `NO TRANSITION`, `TOO MANY TRANSITIONS`), âm thanh (`FEW SFX`, `TOO MANY SFX`, `SFX STACK`, `BGM TOO SHORT`), chữ (`TOO WIDE`, `LONG SUB`, `HILITE NOT FOUND`, `SUBS OVERLAP`, `COLLISION`, `TIGHT STACK`, `SAFE_ZONE`, `LOW_CONTRAST`, `LOW_CONTRAST RED`, `PERSON_OVERLAP`, `OFF-STYLE FONT`, `OFF-PALETTE COLOR`), tài nguyên (`MISSING ...`, `FONT FALLBACK`).
+Nhóm cảnh báo: hình (`PICTURE GAP`, `PICTURE OVERLAP`, `LONG SHOT`, `LONG FACE`, `NO OUTRO`, `NO TRANSITION`, `TOO MANY TRANSITIONS`), âm thanh (`FEW SFX`, `TOO MANY SFX`, `SFX STACK`, `BGM TOO SHORT`), chữ (`TOO WIDE`, `LONG SUB`, `HILITE NOT FOUND`, `SUBS OVERLAP`, `COLLISION`, `TIGHT STACK`, `SAFE_ZONE`, `LOW_CONTRAST`, `LOW_CONTRAST RED`, `PERSON_OVERLAP`, `OFF-STYLE FONT`, `OFF-PALETTE COLOR`), tài nguyên (`MISSING ...`, `FONT FALLBACK`), nhịp nói (`PAUSE ... under B-roll`: khoảng lặng ≥ 0.25s trong đoạn giọng đang có B-roll che thì **bắt buộc** tách `set_aroll()` theo mốc gợi ý và dời các mốc `T()` rơi vào chỗ đã bỏ; `PAUSE ... on camera` chỉ là gợi ý; `OFF-BEAT`: điểm cắt/chữ rơi vào chỗ lặng thì dời tới âm đầu của từ tiếp theo).
 
 ### Bước 3: Xem trước, dựng CapCut, render demo
 ```powershell
