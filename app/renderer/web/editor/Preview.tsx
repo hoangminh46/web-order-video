@@ -4,8 +4,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
 import { PlanVideo } from '../../src/PlanVideo';
 import type { Keyframes } from '../../src/types.ts';
-import { toProps } from './api.ts';
-import { FPS, findItem, r3, updateItem } from './ops.ts';
+import { fmt, toProps } from './api.ts';
+import { Icon } from './icons.tsx';
+import { FPS, findItem, planEnd, r3, updateItem } from './ops.ts';
 import { get, gesture, set, useStore } from './store.ts';
 
 export const playerRef: { current: PlayerRef | null } = { current: null };
@@ -18,7 +19,15 @@ export function seek(t: number) {
   playerRef.current?.seekTo(f);
 }
 
+const sourceEl = () => document.querySelector<HTMLVideoElement>('.ed-source video');
+
 export function togglePlay() {
+  const src = sourceEl();
+  if (src) {
+    if (src.paused) src.play();
+    else src.pause();
+    return;
+  }
   const p = playerRef.current;
   if (!p) return;
   if (p.isPlaying()) p.pause();
@@ -39,16 +48,32 @@ export function Preview() {
     const p = ref.current;
     if (!p) return;
     const onFrame = (e: { detail: { frame: number } }) => set({ time: e.detail.frame / FPS });
-    const onPlay = () => set({ playing: true });
+    // Only one thing plays at a time: the video stops the library's sounds and source videos, and they stop it.
+    const others = (except?: EventTarget | null) =>
+      document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((el) => {
+        if (el !== except && !el.closest('.ed-frame')) el.pause();
+      });
+    const onPlay = () => {
+      set({ playing: true });
+      others();
+    };
     const onPause = () => set({ playing: false });
+    const onMediaPlay = (e: Event) => {
+      if ((e.target as Element).closest('.ed-frame')) return;
+      p.pause();
+      others(e.target);
+    };
     p.addEventListener('frameupdate', onFrame);
     p.addEventListener('play', onPlay);
     p.addEventListener('pause', onPause);
+    // Media 'play' does not bubble, so listen in the capture phase.
+    document.addEventListener('play', onMediaPlay, true);
     p.seekTo(Math.round(get().time * FPS));
     return () => {
       p.removeEventListener('frameupdate', onFrame);
       p.removeEventListener('play', onPlay);
       p.removeEventListener('pause', onPause);
+      document.removeEventListener('play', onMediaPlay, true);
     };
   }, []);
 
@@ -67,22 +92,111 @@ export function Preview() {
   }, [plan.canvas]);
 
   return (
-    <div className="ed-preview" ref={box}>
-      <div className="ed-frame" style={{ width: size.w, height: size.h }}>
-        <Player
-          ref={ref}
-          component={PlanVideo as unknown as React.FC<Record<string, unknown>>}
-          inputProps={props as unknown as Record<string, unknown>}
-          durationInFrames={props.durationInFrames}
-          fps={props.fps}
-          compositionWidth={props.canvas[0]}
-          compositionHeight={props.canvas[1]}
-          style={{ width: '100%', height: '100%' }}
-          clickToPlay={false}
-          acknowledgeRemotionLicense
-        />
-        <MoveHandle scale={size.w / plan.canvas[0]} />
+    <div className="ed-preview">
+      <div className="ed-pane-title">Trình phát</div>
+      <div className="ed-stage" ref={box}>
+        <div className="ed-frame" style={{ width: size.w, height: size.h }}>
+          <Player
+            ref={ref}
+            component={PlanVideo as unknown as React.FC<Record<string, unknown>>}
+            inputProps={props as unknown as Record<string, unknown>}
+            durationInFrames={props.durationInFrames}
+            fps={props.fps}
+            compositionWidth={props.canvas[0]}
+            compositionHeight={props.canvas[1]}
+            style={{ width: '100%', height: '100%' }}
+            clickToPlay={false}
+            acknowledgeRemotionLicense
+          />
+          <MoveHandle scale={size.w / plan.canvas[0]} />
+        </div>
+        <Source />
       </div>
+      <PlayerBar />
+    </div>
+  );
+}
+
+// A library file clicked in the library, laid over the video until something else is clicked.
+function Source() {
+  const peek = useStore((s) => s.peek);
+  useEffect(() => {
+    if (!peek) return;
+    playerRef.current?.pause();
+    const away = (e: PointerEvent) => {
+      if (!(e.target as Element).closest('[data-peek], .ed-source')) set({ peek: null });
+    };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && set({ peek: null });
+    window.addEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', esc);
+      set({ src: null });
+    };
+  }, [peek]);
+  if (!peek) return null;
+  const { kind, item } = peek;
+  // The player bar below drives it, as it does the video.
+  const sync = (e: React.SyntheticEvent<HTMLMediaElement>) => {
+    const el = e.currentTarget;
+    set({ src: { t: el.currentTime, dur: Number.isFinite(el.duration) ? el.duration : 0, playing: !el.paused } });
+  };
+  const media = { src: item.url, autoPlay: true, onTimeUpdate: sync, onPlay: sync, onPause: sync, onLoadedMetadata: sync, onEnded: sync, onClick: togglePlay };
+  return (
+    <div className="ed-source">
+      {kind === 'video' && <video key={item.url} {...media} playsInline />}
+      {kind === 'image' && <img src={item.url} alt={item.name} />}
+      <div className="ed-source-name">{item.name}</div>
+    </div>
+  );
+}
+
+/** A thin progress line; press or drag on it to seek. */
+export function Scrub({ t, dur, label, onSeek }: { t: number; dur: number; label: string; onSeek: (t: number) => void }) {
+  const down = (e: React.PointerEvent<HTMLDivElement>) => {
+    const bar = e.currentTarget;
+    const to = (x: number) => {
+      const r = bar.getBoundingClientRect();
+      if (dur) onSeek(Math.max(0, Math.min(1, (x - r.left) / r.width)) * dur);
+    };
+    bar.setPointerCapture(e.pointerId);
+    to(e.clientX);
+    bar.onpointermove = (ev) => to(ev.clientX);
+    bar.onpointerup = () => {
+      bar.onpointermove = null;
+    };
+  };
+  return (
+    <div className="ed-scrub" onPointerDown={down} role="slider" aria-label={label} aria-valuemin={0} aria-valuemax={dur} aria-valuenow={t}>
+      <div style={{ width: `${dur ? (t / dur) * 100 : 0}%` }} />
+    </div>
+  );
+}
+
+// Its own component so the frame-by-frame time does not re-render the Player.
+function PlayerBar() {
+  const time = useStore((s) => s.time);
+  const playing = useStore((s) => s.playing);
+  const end = useStore((s) => planEnd(s.plan));
+  const src = useStore((s) => s.src);
+  const still = useStore((s) => s.peek?.kind === 'image');
+  // A library file on show takes over the bar.
+  const t = src ? src.t : still ? 0 : time;
+  const total = src ? src.dur : still ? 0 : end;
+  const on = src ? src.playing : playing;
+  return (
+    <div className="ed-player-bar">
+      {src && (
+        <Scrub t={src.t} dur={src.dur} label="Tua file nguồn" onSeek={(x) => {
+          const el = sourceEl();
+          if (el) el.currentTime = x;
+        }} />
+      )}
+      <span className="ed-time"><b>{fmt(t)}</b> / {fmt(total)}</span>
+      <button type="button" className="ed-icon ed-play" onClick={togglePlay} disabled={still} title="Phát / dừng (Space)" aria-label={on ? 'Dừng' : 'Phát'}>
+        <Icon name={on ? 'pause' : 'play'} size={20} />
+      </button>
     </div>
   );
 }

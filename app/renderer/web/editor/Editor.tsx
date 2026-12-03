@@ -1,7 +1,7 @@
-// The editor page: library | preview | properties above the timeline.
+// The editor page, laid out like CapCut: library | properties | player above the timeline.
 import React, { useEffect } from 'react';
 import { duplicateSelected, exportMp4, removeSelected, save, splitAtPlayhead } from './actions.ts';
-import { fmt } from './api.ts';
+import { Icon } from './icons.tsx';
 import { FPS, planEnd } from './ops.ts';
 import { Inspector } from './Inspector.tsx';
 import { Library } from './Library.tsx';
@@ -9,7 +9,7 @@ import { Preview, seek, togglePlay } from './Preview.tsx';
 import { get, redo, set, undo, useStore } from './store.ts';
 import { Timeline } from './Timeline.tsx';
 
-const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'VIDEO', 'AUDIO'].includes(el.tagName));
 
 function onKey(e: KeyboardEvent) {
   const mod = e.ctrlKey || e.metaKey;
@@ -58,8 +58,6 @@ export function Editor() {
   const message = useStore((s) => s.message);
   const canUndo = useStore((s) => s.past.length > 0);
   const canRedo = useStore((s) => s.future.length > 0);
-  const playing = useStore((s) => s.playing);
-  const time = useStore((s) => s.time);
   const end = useStore((s) => planEnd(s.plan));
   const pps = useStore((s) => s.pps);
   const snap = useStore((s) => s.snap);
@@ -78,7 +76,7 @@ export function Editor() {
 
   const fit = () => {
     const w = document.querySelector('.ed-timeline')?.clientWidth ?? 1000;
-    set({ pps: Math.max(8, Math.min(600, (w - 190) / Math.max(1, end))) });
+    set({ pps: Math.max(8, Math.min(600, (w - 170) / Math.max(1, end))) });
   };
 
   return (
@@ -88,8 +86,6 @@ export function Editor() {
         <strong className="ed-title">{title}</strong>
         <span className={`ed-state${dirty ? ' is-dirty' : ''}`}>{locked ? 'Agent đang làm order này: chỉ xem' : saving ? 'Đang lưu…' : dirty ? 'Chưa lưu' : 'Đã lưu'}</span>
         <div className="ed-top-actions">
-          <button type="button" onClick={undo} disabled={!canUndo} title="Hoàn tác (Ctrl+Z)">↶</button>
-          <button type="button" onClick={redo} disabled={!canRedo} title="Làm lại (Ctrl+Y)">↷</button>
           <button type="button" className="primary" onClick={save} disabled={locked || saving || !dirty} title="Lưu (Ctrl+S)">Lưu</button>
           <button type="button" onClick={exportMp4} disabled={locked || saving} title="Lưu rồi xuất video MP4 thành phẩm">Xuất MP4</button>
         </div>
@@ -99,25 +95,36 @@ export function Editor() {
       </div>
       <main className="ed-main">
         <Library />
-        <Preview />
         <Inspector />
+        <Preview />
+        <section className="ed-tl-panel">
+          <div className="ed-tools">
+            <button type="button" className="ed-icon" onClick={undo} disabled={!canUndo} title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác"><Icon name="undo" /></button>
+            <button type="button" className="ed-icon" onClick={redo} disabled={!canRedo} title="Làm lại (Ctrl+Y)" aria-label="Làm lại"><Icon name="redo" /></button>
+            <span className="ed-sep" />
+            <button type="button" className="ed-icon" onClick={splitAtPlayhead} title="Tách tại đầu phát (S)" aria-label="Tách"><Icon name="split" /></button>
+            <button type="button" className="ed-icon" onClick={duplicateSelected} title="Nhân bản (Ctrl+D)" aria-label="Nhân bản"><Icon name="copy" /></button>
+            <button type="button" className="ed-icon" onClick={removeSelected} title="Xoá (Delete)" aria-label="Xoá"><Icon name="trash" /></button>
+            <span className="ed-spacer" />
+            <button
+              type="button"
+              className={`ed-icon${snap ? ' is-on' : ''}`}
+              aria-pressed={snap}
+              onClick={() => set({ snap: !snap })}
+              title="Hít: clip tự hít vào điểm cắt, đầu phát và mép clip khác khi kéo (giữ Alt để tạm tắt)"
+              aria-label="Hít"
+            >
+              <Icon name="magnet" />
+            </button>
+            <span className="ed-sep" />
+            <button type="button" className="ed-icon" onClick={() => set({ pps: Math.max(8, pps / 1.25) })} title="Thu nhỏ timeline" aria-label="Thu nhỏ timeline"><Icon name="zoomOut" /></button>
+            <input className="ed-zoom" type="range" min={8} max={600} value={pps} onChange={(e) => set({ pps: Number(e.target.value) })} aria-label="Độ phóng timeline" />
+            <button type="button" className="ed-icon" onClick={() => set({ pps: Math.min(600, pps * 1.25) })} title="Phóng to timeline" aria-label="Phóng to timeline"><Icon name="zoomIn" /></button>
+            <button type="button" className="ed-icon" onClick={fit} title="Vừa khung" aria-label="Vừa khung"><Icon name="fit" /></button>
+          </div>
+          <Timeline />
+        </section>
       </main>
-      <div className="ed-tools">
-        <button type="button" onClick={togglePlay} title="Phát / dừng (Space)">{playing ? '❚❚' : '▶'}</button>
-        <span className="ed-time">{fmt(time)} / {fmt(end)}</span>
-        <button type="button" onClick={splitAtPlayhead} title="Tách tại đầu phát (S)">Tách</button>
-        <button type="button" onClick={duplicateSelected} title="Nhân bản (Ctrl+D)">Nhân bản</button>
-        <button type="button" onClick={removeSelected} title="Xoá (Delete)">Xoá</button>
-        <label className="ed-check" title="Clip tự hít vào điểm cắt, đầu phát và mép clip khác khi kéo (giữ Alt để tạm tắt)">
-          <input type="checkbox" checked={snap} onChange={(e) => set({ snap: e.target.checked })} /> Hít
-        </label>
-        <span className="ed-spacer" />
-        <button type="button" onClick={() => set({ pps: Math.max(8, pps / 1.25) })} aria-label="Thu nhỏ timeline">−</button>
-        <input type="range" min={8} max={600} value={pps} onChange={(e) => set({ pps: Number(e.target.value) })} aria-label="Độ phóng timeline" />
-        <button type="button" onClick={() => set({ pps: Math.min(600, pps * 1.25) })} aria-label="Phóng to timeline">+</button>
-        <button type="button" onClick={fit}>Vừa khung</button>
-      </div>
-      <Timeline />
     </div>
   );
 }

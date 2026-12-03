@@ -124,8 +124,8 @@ const PROGRESS_RULE = '- Báo tiến độ: mỗi khi bắt đầu một bước
 
 const RENDER_RULE = '- Nếu render bằng HyperFrames, luôn thêm `--workers 1` vào lệnh `hyperframes render`, vì render song song làm video nháy sáng tối.';
 
-// The demo is only for reviewing the edit; the finished export comes from CapCut, and a full-quality render cost six minutes and 212 MB.
-const DEMO_RULE = '- Video demo chỉ để xem trước nên phải nhẹ: một file duy nhất, cạnh dài tối đa 1280 px, H.264 preset veryfast CRF 28, trừ khi prompt yêu cầu khác. Chỉ render lại khi lần trước có lỗi thật. Nếu skill có sẵn chế độ nháp thì dùng chế độ đó.';
+// The order page shows only this demo, so it matches the export: full canvas size, 30 fps (users asked for 1080p over a light copy).
+const DEMO_RULE = '- Video demo là bản duy nhất người dùng xem trên web nên phải đúng chất lượng bản xuất: một file duy nhất, đúng kích thước khung (1080x1920 với video dọc), 30 fps, H.264, trừ khi prompt yêu cầu khác. Chỉ render lại khi lần trước có lỗi thật. Nếu skill có sẵn lệnh render demo thì dùng lệnh đó.';
 
 /** A CapCut project is made only when the order asks for one, or when the skill writes nothing but a CapCut project. */
 export const wantsCapcut = (order, skill) => Boolean(order?.capcut_export) || skill?.capcutMode === 'native';

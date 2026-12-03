@@ -30,6 +30,9 @@ export type Item = {
   fadeOut?: number;
   in?: string;
   out?: string;
+  /** Seconds the in / out animation lasts; default the animation's own length. */
+  inDur?: number;
+  outDur?: number;
   loop?: string;
   // text
   text?: string;

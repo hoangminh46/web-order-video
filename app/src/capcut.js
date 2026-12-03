@@ -511,10 +511,10 @@ export function buildDraft(plan, probe = probeMedia) {
     segment.id = newId();
     segment.material_id = material.id;
     segment.extra_material_refs = [];
-    const animations = [[item.in, 0.5], [item.out, 0.3], [item.loop, 1.0]].filter(([name]) => name).map(([name, share]) => {
+    const animations = [[item.in, 0.5, item.inDur], [item.out, 0.3, item.outDur], [item.loop, 1.0]].filter(([name]) => name).map(([name, share, own]) => {
       const animation = clone(tpl.anim[name]);
       animation.start = 0;
-      animation.duration = share >= 1 ? us(item.dur) : Math.floor(Math.min(animation.duration, us(item.dur) * share));
+      animation.duration = share >= 1 ? us(item.dur) : Math.floor(Math.min(own ? us(own) : animation.duration, us(item.dur) * share));
       return animation;
     });
     if (animations.length) {

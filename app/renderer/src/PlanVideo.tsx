@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AbsoluteFill, Audio, continueRender, delayRender, Freeze, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig } from 'remotion';
+import { AbsoluteFill, Audio, continueRender, delayRender, Freeze, Img, OffthreadVideo, Sequence, useCurrentFrame, useRemotionEnvironment, useVideoConfig } from 'remotion';
 import { type CharStyle, gradeParams, interp, overlayAnim, resolveGrade } from './effects';
 import { type Cut, cutProgress, flattenVideo, frameSpan, type Segment } from './flatten';
 import { loadFonts } from './fonts';
@@ -13,6 +13,13 @@ const fontsOf = (p: RenderProps) =>
     .flatMap((t) => t.items.flatMap((it) => [it.font ?? p.font, ...(it.runs ?? []).map((r) => r.font)]))
     .filter((f): f is string => !!f);
 
+const hasSvgGrade = (grade: Grade) => {
+  const g = gradeParams(grade);
+  const slope = g.contrast;
+  const intercept = 0.5 - 0.5 * slope + g.brightness;
+  return slope !== 1 || intercept !== 0 || g.blackSlope !== 1 || g.blackIntercept !== 0 || g.shadowExp !== 1 || g.saturation !== 1 || g.temp !== 0;
+};
+
 const GradeFilter: React.FC<{ id: string; grade: Grade }> = ({ id, grade }) => {
   const g = gradeParams(grade);
   const slope = g.contrast;
@@ -20,30 +27,38 @@ const GradeFilter: React.FC<{ id: string; grade: Grade }> = ({ id, grade }) => {
   // Sharpen and clear are not here: an SVG convolution made rendering 6x slower, so render.mjs applies them to the source clips with ffmpeg.
   return (
     <svg width={0} height={0} style={{ position: 'absolute' }}>
-      <filter id={id} colorInterpolationFilters="sRGB">
-        <feComponentTransfer>
-          <feFuncR type="linear" slope={slope} intercept={intercept} />
-          <feFuncG type="linear" slope={slope} intercept={intercept} />
-          <feFuncB type="linear" slope={slope} intercept={intercept} />
-        </feComponentTransfer>
-        <feComponentTransfer>
-          <feFuncR type="linear" slope={g.blackSlope} intercept={g.blackIntercept} />
-          <feFuncG type="linear" slope={g.blackSlope} intercept={g.blackIntercept} />
-          <feFuncB type="linear" slope={g.blackSlope} intercept={g.blackIntercept} />
-        </feComponentTransfer>
+      <filter id={id} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        {(slope !== 1 || intercept !== 0) && (
+          <feComponentTransfer>
+            <feFuncR type="linear" slope={slope} intercept={intercept} />
+            <feFuncG type="linear" slope={slope} intercept={intercept} />
+            <feFuncB type="linear" slope={slope} intercept={intercept} />
+          </feComponentTransfer>
+        )}
+        {(g.blackSlope !== 1 || g.blackIntercept !== 0) && (
+          <feComponentTransfer>
+            <feFuncR type="linear" slope={g.blackSlope} intercept={g.blackIntercept} />
+            <feFuncG type="linear" slope={g.blackSlope} intercept={g.blackIntercept} />
+            <feFuncB type="linear" slope={g.blackSlope} intercept={g.blackIntercept} />
+          </feComponentTransfer>
+        )}
         {/* Shadow lifts the dark tones (exponent under 1) and leaves white where it is. */}
-        <feComponentTransfer>
-          <feFuncR type="gamma" amplitude={1} exponent={g.shadowExp} offset={0} />
-          <feFuncG type="gamma" amplitude={1} exponent={g.shadowExp} offset={0} />
-          <feFuncB type="gamma" amplitude={1} exponent={g.shadowExp} offset={0} />
-        </feComponentTransfer>
-        <feColorMatrix type="saturate" values={String(g.saturation)} />
+        {g.shadowExp !== 1 && (
+          <feComponentTransfer>
+            <feFuncR type="gamma" amplitude={1} exponent={g.shadowExp} offset={0} />
+            <feFuncG type="gamma" amplitude={1} exponent={g.shadowExp} offset={0} />
+            <feFuncB type="gamma" amplitude={1} exponent={g.shadowExp} offset={0} />
+          </feComponentTransfer>
+        )}
+        {g.saturation !== 1 && <feColorMatrix type="saturate" values={String(g.saturation)} />}
         {/* Temperature shifts the shadows, like ffmpeg colorbalance rs/gs/bs in the demo. */}
-        <feComponentTransfer>
-          <feFuncR type="table" tableValues={`${Math.max(0, g.temp)} 1`} />
-          <feFuncG type="table" tableValues={`${Math.max(0, g.temp * 0.2)} 1`} />
-          <feFuncB type="table" tableValues={`${Math.max(0, -g.temp)} 1`} />
-        </feComponentTransfer>
+        {g.temp !== 0 && (
+          <feComponentTransfer>
+            <feFuncR type="table" tableValues={`${Math.max(0, g.temp)} 1`} />
+            <feFuncG type="table" tableValues={`${Math.max(0, g.temp * 0.2)} 1`} />
+            <feFuncB type="table" tableValues={`${Math.max(0, -g.temp)} 1`} />
+          </feComponentTransfer>
+        )}
       </filter>
     </svg>
   );
@@ -53,6 +68,7 @@ const GradeFilter: React.FC<{ id: string; grade: Grade }> = ({ id, grade }) => {
 // start when a transition overlaps the cut) to `seg.end`.
 const SegmentLayer: React.FC<{ seg: Segment; canvas: [number, number]; filterId: string | null }> = ({ seg, canvas, filterId }) => {
   const { fps } = useVideoConfig();
+  const { isRendering } = useRemotionEnvironment();
   const frame = useCurrentFrame();
   const t = seg.start + frame / fps;
   const item = seg.item;
@@ -72,19 +88,37 @@ const SegmentLayer: React.FC<{ seg: Segment; canvas: [number, number]; filterId:
     ...(pIn !== null && seg.cutIn ? layerStyle(seg.cutIn, 'in', pIn, frame) : {}),
     ...(pOut !== null && seg.cutOut ? layerStyle(seg.cutOut, 'out', pOut, frame) : {}),
   };
-  const video = (
+  const hasMotion = Boolean(kf.scale?.length || kf.x?.length || kf.y?.length || item.punch);
+  // In live browser preview, Chrome snaps slow axis-aligned 2D scale/translate on <video> to integer pixels,
+  // making slow zoom-in/out keyframes visibly shake. A 3D GPU layer with a tiny 0.01deg rotation forces
+  // subpixel bilinear sampling, and clipping the graded container keeps the SVG filter surface a fixed size.
+  const motionStyle: React.CSSProperties = !isRendering && hasMotion
+    ? {
+        transform: `translate3d(${tx}px, ${ty}px, 0) scale(${sc}) rotate(0.01deg)`,
+        willChange: 'transform',
+        backfaceVisibility: 'hidden',
+      }
+    : {
+        transform: `translate(${tx}px, ${ty}px) scale(${sc})`,
+      };
+  // A still on a video track (the effect previews in the editor use them) is drawn as a picture.
+  const video = /\.(png|jpe?g|webp)$|^data:image\//i.test(item.file ?? '') ? (
+    <Img src={item.file!} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+  ) : (
     <OffthreadVideo
       src={item.file!}
       muted
       trimBefore={trimBefore}
       playbackRate={speed}
-      style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `translate(${tx}px, ${ty}px) scale(${sc})` }}
+      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
     />
   );
   return (
     <AbsoluteFill style={{ overflow: 'hidden', backgroundColor: 'black', ...style }}>
-      <AbsoluteFill style={{ opacity: interp(kf.opacity, lt, item.opacity ?? 1), filter: filterId ? `url(#${filterId})` : undefined }}>
-        {item.freeze ? <Freeze frame={0}>{video}</Freeze> : video}
+      <AbsoluteFill style={{ overflow: 'hidden', opacity: interp(kf.opacity, lt, item.opacity ?? 1), filter: filterId ? `url(#${filterId})` : undefined }}>
+        <AbsoluteFill style={motionStyle}>
+          {item.freeze ? <Freeze frame={0}>{video}</Freeze> : video}
+        </AbsoluteFill>
       </AbsoluteFill>
     </AbsoluteFill>
   );
@@ -148,7 +182,7 @@ export const PlanVideo: React.FC<RenderProps> = (all) => {
   const grades = new Map<string, Grade>();
   const filterIdOf = (it: Item) => {
     const g = resolveGrade('grade' in it ? it.grade : props.grade, props.tpl.grade);
-    if (!g) return null;
+    if (!g || !hasSvgGrade(g)) return null;
     const key = JSON.stringify(g);
     if (!grades.has(key)) grades.set(key, g);
     return `grade${[...grades.keys()].indexOf(key)}`;

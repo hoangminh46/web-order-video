@@ -2,7 +2,7 @@
 //
 //   node render.mjs <capcut/plan.json> <out.mp4> [--draft] [--frames=0-89] [--concurrency=6] [--no-audio]
 //
-// --draft: the light review copy the agent makes (long side 1280 px, CRF 28) plus contact sheets
+// --draft: the agent's demo, same full-size settings as the export, plus contact sheets
 // demo_qa_*.jpg of the moments worth checking, written to the order's work/ folder.
 // Media referenced by the plan is served from a local HTTP server bound to 127.0.0.1, only those files.
 import { spawnSync } from 'node:child_process';
@@ -88,9 +88,9 @@ try {
     composition,
     inputProps,
     codec: 'h264',
-    ...(draft
-      ? { scale: 1280 / Math.max(...plan.canvas), crf: 28, x264Preset: 'veryfast', audioBitrate: '128k' }
-      : { videoBitrate: '12M', audioBitrate: '192k' }),
+    // The demo uses the export settings too, so what the order page plays is what gets delivered.
+    videoBitrate: '12M',
+    audioBitrate: '192k',
     outputLocation: part,
     // Half the cores by default: the server also runs other orders and the bltk project.
     concurrency: Number(flag('concurrency') ?? process.env.RENDER_CONCURRENCY) || Math.max(1, Math.floor(os.cpus().length / 2)),

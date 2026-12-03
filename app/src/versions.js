@@ -54,7 +54,8 @@ export function listVersions(dir) {
 }
 
 const copyIfExists = (from, to, options = {}) => {
-  if (fs.existsSync(from)) fs.cpSync(from, to, { recursive: true, ...options });
+  // Timestamps kept: the export button compares the plan's date with demo.mp4's.
+  if (fs.existsSync(from)) fs.cpSync(from, to, { recursive: true, preserveTimestamps: true, ...options });
 };
 
 // Copies the current result aside. Skipped when there is no video yet or it is the same as the newest version.

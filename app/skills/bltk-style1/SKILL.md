@@ -107,7 +107,7 @@ Nếu `work/plan.py` chưa có (tức chưa tiền xử lý), chép `scripts/pla
    ```powershell
    node "<đường_dẫn_capcut.mjs>" build "<order_dir>/capcut/plan.json"
    ```
-3. Render video demo bằng Remotion (bản nháp `<= 1280px`, cùng bộ vẽ với nút "Xuất MP4" trên web):
+3. Render video demo bằng Remotion (1080x1920 30fps, cùng bộ vẽ và chất lượng với nút "Xuất MP4" trên web):
    ```powershell
    node "<đường_dẫn_render.mjs>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4" --draft
    ```

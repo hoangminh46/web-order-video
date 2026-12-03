@@ -4,7 +4,7 @@ import React, { useEffect, useRef } from 'react';
 import { addMedia, addText, describeItem, select, showError, type LibKind } from './actions.ts';
 import { fmt } from './api.ts';
 import {
-  arollIndex, arollMove, arollTrim, endOf, type EItem, type ETrack, findItem, moveItem, planEnd, type Plan, setTrack, trimItem, voiceIndexes,
+  arollIndex, arollMove, arollTrim, endOf, type EItem, type ETrack, findItem, moveItem, planEnd, type Plan, setTrack, trimItem, updateItem, voiceIndexes,
 } from './ops.ts';
 import { seek } from './Preview.tsx';
 import { edit, get, gesture, set, useStore } from './store.ts';
@@ -106,9 +106,10 @@ export function Timeline() {
     if (!raw) return;
     e.preventDefault();
     try {
-      const d = JSON.parse(raw) as { kind: LibKind | 'text'; item: never };
+      const d = JSON.parse(raw) as { kind: LibKind | 'text' | 'transition'; item: never };
       const at = timeAt(e.clientX);
-      if (d.kind === 'text') addText(d.item, ti, at);
+      if (d.kind === 'transition') dropTransition(ti, at, d.item);
+      else if (d.kind === 'text') addText(d.item, ti, at);
       else addMedia(d.kind, d.item, at, ti);
     } catch (err) {
       showError(err);
@@ -167,6 +168,20 @@ export function Timeline() {
       </div>
     </div>
   );
+}
+
+/** A transition dropped on a video track goes on the cut nearest the drop point (within 0.6s, or 24px). */
+function dropTransition(ti: number, at: number, spec: { name: string; dur: number }) {
+  const { plan, pps } = get();
+  const track = plan.tracks[ti];
+  if (track.type !== 'video') throw new Error('Thả chuyển cảnh lên track video, ở chỗ nối hai clip.');
+  const starts = new Set(track.items.map((x) => x.at.toFixed(3)));
+  // A cut: a clip whose end is where another clip on the track starts.
+  const cuts = track.items.filter((x) => starts.has(endOf(x).toFixed(3)));
+  const near = cuts.sort((x, y) => Math.abs(endOf(x) - at) - Math.abs(endOf(y) - at))[0];
+  if (!near || Math.abs(endOf(near) - at) > Math.max(0.6, 24 / pps)) throw new Error('Thả chuyển cảnh gần chỗ nối giữa hai clip.');
+  edit((p) => updateItem(p, near.id, { transition: spec }));
+  select(near.id);
 }
 
 function Ruler({ width, pps, onPointerDown }: { width: number; pps: number; onPointerDown: (e: React.PointerEvent) => void }) {
@@ -263,7 +278,20 @@ function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; lock
       {kfTimes.map((t) => (
         <span key={t} className="ed-kf" style={{ left: t * pps }} />
       ))}
-      {trans && <span className="ed-trans" title={`Chuyển cảnh: ${trans}`}>⧓</span>}
+      {trans && (
+        <button
+          type="button"
+          className="ed-trans"
+          title={`Chuyển cảnh: ${trans}. Bấm để sửa độ dài hoặc xoá.`}
+          aria-label={`Chuyển cảnh ${trans}`}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            select(item.id);
+          }}
+        >
+          ⧓
+        </button>
+      )}
     </div>
   );
 }

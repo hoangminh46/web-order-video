@@ -1,12 +1,17 @@
 // Media and effects to add: click "+" to add at the playhead, or drag onto a track.
-import React, { useEffect, useMemo, useState } from 'react';
-import { TEXT_ANIMS, TEXT_LOOPS, TRANSITIONS } from '../../src/registry.ts';
-import { addMedia, addText, describeItem, type LibKind, patchSelected, showError, textStyles } from './actions.ts';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { resolveLoop, resolveTextAnim, resolveTransition, TEXT_ANIMS, TEXT_LOOPS, TRANSITIONS } from '../../src/registry.ts';
+import { type Demo, EffectPreview } from './EffectPreview.tsx';
+import { addMedia, addText, type LibKind, patchSelected, showError } from './actions.ts';
 import { api, baseName, fmt } from './api.ts';
-import { arollIndex, endOf, findItem, MIN_DUR, updateItem } from './ops.ts';
+import { arollIndex, type EItem, endOf, findItem, MIN_DUR, updateItem } from './ops.ts';
 import { effectName } from './Inspector.tsx';
+import { emOf, familyOf, loadFonts } from '../../src/fonts.ts';
+import { TEXT_PRESETS } from './textPresets.ts';
 import { edit, get, type LibItem, set, useStore } from './store.ts';
 import { DRAG_TYPE } from './Timeline.tsx';
+import { Scrub } from './Preview.tsx';
+import { Icon } from './icons.tsx';
 
 type Tab = LibKind | 'text' | 'effects' | 'transitions' | 'kho';
 const TABS: [Tab, string][] = [['video', 'Video'], ['image', 'Ảnh'], ['text', 'Chữ'], ['effects', 'Hiệu ứng chữ'], ['transitions', 'Chuyển cảnh'], ['sfx', 'SFX'], ['music', 'Nhạc'], ['kho', 'Kho']];
@@ -19,17 +24,18 @@ const load = (orderId: number, kind: LibKind, fresh = false) => {
 
 export function Library() {
   const [tab, setTab] = useState<Tab>('video');
-  const [peek, setPeek] = useState<{ kind: LibKind; item: LibItem } | null>(null);
   return (
     <div className="ed-library">
       <div className="ed-tabs" role="tablist">
         {TABS.map(([k, l]) => (
-          <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-on' : ''} onClick={() => setTab(k)}>{l}</button>
+          <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-on' : ''} onClick={() => setTab(k)}>
+            <Icon name={k} size={20} />
+            <span>{l}</span>
+          </button>
         ))}
       </div>
-      {peek && <Peek {...peek} onClose={() => setPeek(null)} />}
       <div className="ed-lib-body">
-        {(tab === 'video' || tab === 'image' || tab === 'sfx' || tab === 'music') && <MediaList key={tab} kind={tab} onPeek={setPeek} />}
+        {(tab === 'video' || tab === 'image' || tab === 'sfx' || tab === 'music') && <MediaList key={tab} kind={tab} />}
         {tab === 'text' && <TextList />}
         {tab === 'effects' && <EffectList />}
         {tab === 'transitions' && <TransitionList />}
@@ -39,18 +45,18 @@ export function Library() {
   );
 }
 
-function Peek({ kind, item, onClose }: { kind: LibKind; item: LibItem; onClose: () => void }) {
-  return (
-    <div className="ed-peek">
-      {kind === 'video' && <video src={item.url} controls autoPlay muted playsInline />}
-      {kind === 'image' && <img src={item.url} alt={item.name} />}
-      {(kind === 'sfx' || kind === 'music') && <audio src={item.url} controls autoPlay />}
-      <button type="button" className="ed-link" onClick={onClose} aria-label="Đóng xem thử">×</button>
-    </div>
-  );
-}
+// Clicking a file shows it in the player; clicking it again or anywhere else goes back to the video.
+const peekAt = (kind: 'video' | 'image', item: LibItem) => {
+  set({ peek: get().peek?.item.path === item.path ? null : { kind, item } });
+};
 
-const dragProps = (kind: LibKind | 'text', item: unknown) => ({
+/** 00:13, as CapCut labels media. */
+const clock = (t: number) => {
+  const s = Math.round(t);
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+
+const dragProps = (kind: LibKind | 'text' | 'transition', item: unknown) => ({
   draggable: true,
   onDragStart: (e: React.DragEvent) => {
     e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind, item }));
@@ -58,12 +64,14 @@ const dragProps = (kind: LibKind | 'text', item: unknown) => ({
   },
 });
 
-function MediaList({ kind, onPeek }: { kind: LibKind; onPeek: (p: { kind: LibKind; item: LibItem }) => void }) {
+function MediaList({ kind }: { kind: LibKind }) {
   const orderId = useStore((s) => s.orderId);
   const selected = useStore((s) => s.selected);
   const plan = useStore((s) => s.plan);
+  const peeked = useStore((s) => s.peek?.item.path);
   const [items, setItems] = useState<LibItem[] | null>(null);
   const [q, setQ] = useState('');
+  const [listening, setListening] = useState<string | null>(null);
   useEffect(() => {
     load(orderId, kind).then((r) => setItems(r.items)).catch((err) => {
       cache.delete(kind);
@@ -91,13 +99,27 @@ function MediaList({ kind, onPeek }: { kind: LibKind; onPeek: (p: { kind: LibKin
       {groups.map((g) => (
         <div key={g} className="ed-group">
           <h4>{g}</h4>
-          {shown.filter((it) => it.group === g).map((it) => (
-            <div key={it.path} className="ed-lib-item" {...dragProps(kind, it)} title="Kéo vào timeline, hoặc bấm + để thêm tại đầu phát">
-              <button type="button" className="ed-lib-name" onClick={() => onPeek({ kind, item: it })}>{it.name}</button>
-              <span className="ed-hint">{it.dur ? `${it.dur.toFixed(1)}s` : ''}</span>
-              {canReplace && <button type="button" onClick={() => replace(it)} title="Thay file của clip đang chọn">Thay</button>}
-              <button type="button" onClick={() => addMedia(kind, it, get().time)} aria-label={`Thêm ${it.name}`}>+</button>
+          {kind === 'video' || kind === 'image' ? (
+            <div className="ed-grid">
+              {shown.filter((it) => it.group === g).map((it) => (
+                <div key={it.path} className={`ed-card${peeked === it.path ? ' is-on' : ''}`} data-peek {...dragProps(kind, it)} title={`${it.name}
+Kéo vào timeline, hoặc bấm + để thêm tại đầu phát`}>
+                  <button type="button" className="ed-thumb" onClick={() => peekAt(kind, it)} aria-pressed={peeked === it.path} aria-label={`Xem ${it.name} trên trình phát`}>
+                    {kind === 'video'
+                      ? <video src={`${it.url}#t=0.5`} preload="metadata" muted playsInline />
+                      : <img src={it.url} alt="" loading="lazy" />}
+                    {it.dur ? <span className="ed-dur">{clock(it.dur)}</span> : null}
+                  </button>
+                  <button type="button" className="ed-card-add" onClick={() => addMedia(kind, it, get().time)} aria-label={`Thêm ${it.name}`}><Icon name="plus" size={14} /></button>
+                  {canReplace && <button type="button" className="ed-card-replace" onClick={() => replace(it)} title="Thay file của clip đang chọn">Thay</button>}
+                  <div className="ed-card-name">{it.name}</div>
+                </div>
+              ))}
             </div>
+          ) : shown.filter((it) => it.group === g).map((it) => (
+            <AudioItem key={it.path} kind={kind} it={it} active={listening === it.path} onActivate={() => setListening(it.path)}>
+              {canReplace && <button type="button" onClick={() => replace(it)} title="Thay file của clip đang chọn">Thay</button>}
+            </AudioItem>
           ))}
         </div>
       ))}
@@ -105,58 +127,162 @@ function MediaList({ kind, onPeek }: { kind: LibKind; onPeek: (p: { kind: LibKin
   );
 }
 
+/** A sound in the list: play it right here, with its own seek line, without touching the player. */
+function AudioItem({ kind, it, active, onActivate, children }: { kind: LibKind; it: LibItem; active: boolean; onActivate: () => void; children?: React.ReactNode }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [st, setSt] = useState({ t: 0, dur: it.dur ?? 0, paused: true });
+  const sync = () => {
+    const el = audio.current!;
+    setSt({ t: el.currentTime, dur: Number.isFinite(el.duration) ? el.duration : st.dur, paused: el.paused });
+  };
+  const toggle = () => {
+    const el = audio.current;
+    if (!active || !el) return onActivate();
+    if (el.paused) el.play();
+    else el.pause();
+  };
+  const on = active && !st.paused;
+  return (
+    <div className={`ed-audio-item${active ? ' is-on' : ''}`}>
+      {/* Only the row drags, so seeking on the line below does not start a drag. */}
+      <div className="ed-lib-item" {...dragProps(kind, it)} title="Kéo vào timeline, hoặc bấm + để thêm tại đầu phát">
+        <button type="button" className="ed-icon ed-audio-play" onClick={toggle} aria-label={on ? `Dừng ${it.name}` : `Nghe ${it.name}`}>
+          <Icon name={on ? 'pause' : 'play'} size={14} />
+        </button>
+        <button type="button" className="ed-lib-name" onClick={toggle}>{it.name}</button>
+        <span className="ed-hint">{active ? `${clock(st.t)} / ${clock(st.dur)}` : it.dur ? clock(it.dur) : ''}</span>
+        {children}
+        <button type="button" onClick={() => addMedia(kind, it, get().time)} aria-label={`Thêm ${it.name}`}>+</button>
+      </div>
+      {active && (
+        <div className="ed-audio-bar">
+          <audio ref={audio} src={it.url} autoPlay onTimeUpdate={sync} onPlay={sync} onPause={sync} onLoadedMetadata={sync} onEnded={sync} />
+          <Scrub t={st.t} dur={st.dur} label={`Tua ${it.name}`} onSeek={(x) => {
+            if (audio.current) audio.current.currentTime = x;
+          }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TextList() {
   const plan = useStore((s) => s.plan);
-  const styles = useMemo(() => textStyles(plan), [plan]);
+  const media = useStore((s) => s.media);
+  const fonts = useStore((s) => s.fonts);
+  const [cw, ch] = plan.canvas;
+  // Each preset as a text item, its font found among the shared fonts by file name.
+  const presets = useMemo(() => TEXT_PRESETS.map((pr) => {
+    const f = fonts.find((x) => x.name.toLowerCase() === pr.font.toLowerCase());
+    const item = { text: 'Chữ mới', x: cw / 2, y: Math.round((pr.y ?? 0.5) * ch), align: 'center', in: 'Mini Zoom', ...pr.style, ...(f && { font: f.path }) } as EItem;
+    return { name: pr.name, item, url: f?.url };
+  }), [fonts, cw, ch]);
+  const [, setLoaded] = useState(0);
+  // The tiles draw in the presets' own fonts once they have loaded.
+  useEffect(() => {
+    loadFonts(presets.map((p) => p.url).filter((u): u is string => Boolean(u))).then(() => setLoaded((n) => n + 1));
+  }, [presets]);
+  // The player needs the preset fonts' URLs as soon as one is added (by click or by drag).
+  useEffect(() => {
+    const add = Object.fromEntries(presets.filter((p) => p.url && !media[p.item.font!]).map((p) => [p.item.font!, p.url!]));
+    if (Object.keys(add).length) set({ media: { ...get().media, ...add } });
+  }, [presets, media]);
   return (
     <>
-      <div className="ed-lib-item" {...dragProps('text', null)}>
-        <button type="button" className="ed-lib-name" onClick={() => addText(null)}>Chữ mới</button>
-        <button type="button" onClick={() => addText(null)} aria-label="Thêm chữ mới">+</button>
+      <h4>Kho mẫu chữ</h4>
+      <div className="ed-grid ed-text-grid">
+        <TextTile style={null} label="Chữ trắng mặc định" />
+        {presets.map((p) => <TextTile key={p.name} style={p.item} label={p.name} font={p.url} />)}
       </div>
-      <h4>Mẫu chữ đang có trong video</h4>
-      <p className="ed-hint">Thêm chữ cùng font, màu, viền và animation với chữ đã có.</p>
-      {styles.map((st) => {
-        const color = st.runs?.[0]?.color ?? st.color ?? '#fff';
-        return (
-          <div key={st.id} className="ed-lib-item ed-style" {...dragProps('text', st)}>
-            <button type="button" className="ed-lib-name" onClick={() => addText(st)} title={`Cỡ ${st.size ?? st.runs?.[0]?.size}`}>
-              <span className="ed-swatch" style={{ color, WebkitTextStroke: st.stroke ? `1px ${st.stroke.color}` : undefined, background: st.bg ? '#000' : undefined, fontStyle: st.italic ? 'italic' : undefined }}>
-                {describeItem(st).slice(0, 24)}
-              </span>
-            </button>
-            <button type="button" onClick={() => addText(st)} aria-label="Thêm chữ theo mẫu này">+</button>
-          </div>
-        );
-      })}
     </>
   );
 }
 
+/**
+ * A CapCut-style tile: "ART" drawn in the preset's look, the same height in every font (sized the way the
+ * renderer sizes text) and shrunk to fit the tile; click or drag it onto a track to add it.
+ */
+function TextTile({ style: st, label, font }: { style: EItem | null; label: string; font?: string }) {
+  const color = st?.color ?? '#fff';
+  const box = st?.bg ? (st.bg === true ? {} : st.bg) : null;
+  const hex = (box?.color ?? '#000000').replace('#', '');
+  const bg = box ? `rgba(${[0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) || 0).join(',')},${box.alpha ?? 0.4})` : undefined;
+  const shadow = st ? st.shadow : 0.9;
+  const size = 30 * (font ? emOf(font) : 1);
+  const stroke = st?.stroke ? Math.min(0.12, st.stroke.width ?? 0.07) * size * 2 : 0;
+  const fit = useRef<HTMLSpanElement>(null);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const el = fit.current!;
+    setScale(Math.min(1, (el.parentElement!.clientWidth - 20) / (el.offsetWidth || 1)));
+  });
+  const css: React.CSSProperties = {
+    color,
+    fontFamily: font ? `"${familyOf(font)}", sans-serif` : undefined,
+    fontSize: size,
+    WebkitTextStroke: stroke ? `${stroke}px ${st!.stroke!.color ?? '#000'}` : undefined,
+    paintOrder: 'stroke fill',
+    background: bg,
+    padding: bg ? '0.12em 0.35em' : undefined,
+    borderRadius: (box?.radius ?? 0.15) >= 1 ? 999 : `${(box?.radius ?? 0.15) * 0.8}em`,
+    filter: shadow ? 'drop-shadow(1.5px 2px 1.5px rgba(0,0,0,.75))' : undefined,
+    transform: `scale(${scale})${st?.italic ? ' skewX(-10deg)' : ''}`,
+  };
+  return (
+    <div className="ed-card ed-text-tile" {...dragProps('text', st)} title={`${label} · bấm để thêm tại đầu phát, hoặc kéo vào track chữ`}>
+      <button type="button" className="ed-thumb" onClick={() => addText(st)} aria-label={`Thêm chữ: ${label}`}>
+        <span ref={fit} className="ed-text-sample" style={css}>ART</span>
+      </button>
+      <span className="ed-card-add" aria-hidden="true"><Icon name="plus" size={14} /></span>
+    </div>
+  );
+}
+
+/** One effect tile: a still sample that plays the effect while hovered; click applies it. */
+function EffectTile({ label, demo, on, disabled, onPick, drag }: {
+  label: string; demo: Demo; on: boolean; disabled?: boolean; onPick: () => void; drag?: React.HTMLAttributes<HTMLDivElement>;
+}) {
+  const [hover, setHover] = useState(false);
+  return (
+    <div className={`ed-card ed-fx-tile${on ? ' is-on' : ''}${disabled ? ' is-off' : ''}`} {...drag} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      <button type="button" className="ed-thumb" onClick={onPick} aria-pressed={on} aria-label={label} onFocus={() => setHover(true)} onBlur={() => setHover(false)}>
+        {hover ? <EffectPreview demo={demo} /> : demo.kind === 'transition' ? <span className="ed-fx-still ed-fx-ab"><i>A</i><i>B</i></span> : <span className="ed-fx-still">ART</span>}
+        {on && <span className="ed-fx-check" aria-hidden="true">✓</span>}
+      </button>
+      <div className="ed-card-name">{label}</div>
+    </div>
+  );
+}
+
+type FxTab = 'in' | 'out' | 'loop';
+
 function EffectList() {
   const plan = useStore((s) => s.plan);
   const selected = useStore((s) => s.selected);
+  const [tab, setTab] = useState<FxTab>('in');
   const sel = selected ? findItem(plan, selected) : null;
-  const ok = sel && (sel.track.type === 'text' || sel.track.type === 'image');
-  const apply = (field: 'in' | 'out' | 'loop', name: string) => (ok ? patchSelected({ [field]: name }) : showError(new Error('Chọn một chữ hoặc ảnh trên timeline trước.')));
+  const target = sel && (sel.track.type === 'text' || (sel.track.type === 'image' && tab !== 'loop')) ? sel.item : null;
+  const table = tab === 'loop' ? TEXT_LOOPS : TEXT_ANIMS;
+  const resolve = tab === 'loop' ? resolveLoop : resolveTextAnim;
+  const current = target ? resolve(target[tab]) : null;
+  const pick = (k: string) => {
+    if (!target) return showError(new Error(tab === 'loop' ? 'Chọn một chữ trên timeline trước.' : 'Chọn một chữ hoặc ảnh trên timeline trước.'));
+    // Clicking the effect already on the item takes it off, as in CapCut.
+    patchSelected(current === k ? { [tab]: undefined, ...(tab !== 'loop' && { [`${tab}Dur`]: undefined }) } : { [tab]: effectName(k, table[k]) });
+  };
   return (
     <>
-      {!ok && <p className="ed-hint">Chọn một chữ hoặc ảnh trên timeline rồi bấm hiệu ứng để gắn.</p>}
-      <h4>Vào / ra</h4>
-      {Object.entries(TEXT_ANIMS).map(([k, v]) => (
-        <div key={k} className="ed-lib-item">
-          <span className="ed-lib-name">{v.label}</span>
-          <button type="button" onClick={() => apply('in', effectName(k, v))}>Vào</button>
-          <button type="button" onClick={() => apply('out', effectName(k, v))}>Ra</button>
-        </div>
-      ))}
-      <h4>Lặp suốt clip</h4>
-      {Object.entries(TEXT_LOOPS).map(([k, v]) => (
-        <div key={k} className="ed-lib-item">
-          <span className="ed-lib-name">{v.label}</span>
-          <button type="button" onClick={() => sel?.track.type === 'text' ? patchSelected({ loop: effectName(k, v) }) : showError(new Error('Chọn một chữ trên timeline trước.'))}>Gắn</button>
-        </div>
-      ))}
+      <div className="ed-subtabs" role="tablist">
+        {([['in', 'Vào'], ['out', 'Ra'], ['loop', 'Lặp']] as [FxTab, string][]).map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-on' : ''} onClick={() => setTab(k)}>{l}</button>
+        ))}
+      </div>
+      {!target && <p className="ed-hint">{tab === 'loop' ? 'Chọn một chữ' : 'Chọn một chữ hoặc ảnh'} trên timeline để gắn hiệu ứng. Rê chuột vào ô để xem thử.</p>}
+      <div className="ed-grid ed-fx-grid">
+        {Object.entries(table).map(([k, v]) => (
+          <EffectTile key={k} label={v.label} demo={{ kind: tab, name: k }} on={current === k} disabled={!target} onPick={() => pick(k)} />
+        ))}
+      </div>
     </>
   );
 }
@@ -172,24 +298,32 @@ function TransitionList() {
     ? sel.item.id
     : a >= 0 ? [...plan.tracks[a].items].sort((x, y) => Math.abs(endOf(x) - time) - Math.abs(endOf(y) - time))[0]?.id : undefined;
   const target = targetId ? findItem(plan, targetId) : null;
+  const current = target ? resolveTransition(typeof target.item.transition === 'string' ? target.item.transition : target.item.transition?.name) : null;
+  const pick = (k: string) => {
+    if (!target) return;
+    const v = TRANSITIONS[k];
+    edit((p) => updateItem(p, target.item.id, { transition: current === k ? undefined : { name: effectName(k, v), dur: v.dur } }));
+  };
   return (
     <>
       <p className="ed-hint">
-        {target ? `Gắn vào điểm cắt ở cuối clip "${baseName(target.item.file)}" (${fmt(endOf(target.item))}).` : 'Chọn một clip video trên timeline.'}
+        {target
+          ? `Bấm để gắn vào điểm cắt cuối clip "${baseName(target.item.file)}" (${fmt(endOf(target.item))}), hoặc kéo thả lên chỗ nối hai clip trên timeline.`
+          : 'Chọn một clip video trên timeline, hoặc kéo thả lên chỗ nối hai clip.'}
       </p>
-      {target?.item.transition && (
-        <div className="ed-lib-item">
-          <span className="ed-lib-name">Bỏ chuyển cảnh</span>
-          <button type="button" onClick={() => edit((p) => updateItem(p, target.item.id, { transition: undefined }))}>Bỏ</button>
-        </div>
-      )}
-      {Object.entries(TRANSITIONS).map(([k, v]) => (
-        <div key={k} className="ed-lib-item">
-          <span className="ed-lib-name">{v.label}</span>
-          <span className="ed-hint">{v.dur.toFixed(2)}s</span>
-          <button type="button" disabled={!target} onClick={() => target && edit((p) => updateItem(p, target.item.id, { transition: { name: effectName(k, v), dur: v.dur } }))}>Gắn</button>
-        </div>
-      ))}
+      <div className="ed-grid ed-fx-grid">
+        {Object.entries(TRANSITIONS).map(([k, v]) => (
+          <EffectTile
+            key={k}
+            label={v.label}
+            demo={{ kind: 'transition', name: k, dur: v.dur }}
+            on={current === k}
+            disabled={!target}
+            onPick={() => pick(k)}
+            drag={dragProps('transition', { name: effectName(k, v), dur: v.dur })}
+          />
+        ))}
+      </div>
     </>
   );
 }

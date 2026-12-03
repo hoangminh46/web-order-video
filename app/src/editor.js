@@ -138,7 +138,7 @@ export function createEditor({ config, skillDirOf, libraryRoot }) {
         num(it.at, 'at', { min: 0, max: 36000 });
         num(it.dur, 'dur', { min: 1 / 60, max: 36000 });
         if (it.at === undefined || it.dur === undefined) throw new Error('Item thiếu thời gian.');
-        for (const k of ['from', 'x', 'y', 'size', 'width', 'scale', 'opacity', 'volume', 'fadeIn', 'fadeOut', 'tracking', 'punch']) num(it[k], k);
+        for (const k of ['from', 'x', 'y', 'size', 'width', 'scale', 'opacity', 'volume', 'fadeIn', 'fadeOut', 'inDur', 'outDur', 'tracking', 'punch']) num(it[k], k);
         num(it.speed, 'speed', { min: 0.05, max: 20 });
         if (t.type !== 'text' && typeof it.file !== 'string') throw new Error('Clip thiếu file.');
         if (it.text !== undefined && typeof it.text !== 'string') throw new Error('Chữ không hợp lệ.');

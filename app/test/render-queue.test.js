@@ -37,12 +37,12 @@ function setup() {
   fs.mkdirSync(path.dirname(plan), { recursive: true });
   const setPlan = (mode) => fs.writeFileSync(plan, JSON.stringify({ mode }));
   const queue = createRenderQueue(db, { dataDir }, { script });
-  const final = path.join(dataDir, 'orders', String(id), 'output', 'final.mp4');
+  const final = path.join(dataDir, 'orders', String(id), 'output', 'demo.mp4');
   const done = () => { queue.stop(); db.close(); fs.rmSync(dataDir, { recursive: true, force: true }); };
   return { db, id, queue, setPlan, final, done };
 }
 
-test('render queue: renders final.mp4, marks it stale when the plan changes', async () => {
+test('render queue: overwrites demo.mp4, marks it stale when the plan changes', async () => {
   const { id, queue, setPlan, final, done } = setup();
   try {
     assert.equal(queue.enqueue(id), null, 'no plan yet');

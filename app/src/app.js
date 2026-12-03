@@ -850,7 +850,7 @@ export function createApp(config) {
 
   api.get('/orders/:id/output', (req, res) => sendOutput(requireOrder(req.params.id), req, res));
 
-  // The finished MP4 (output/final.mp4), rendered from capcut/plan.json on request.
+  // The finished MP4, rendered from capcut/plan.json on request over output/demo.mp4.
   api.get('/orders/:id/render', (req, res) => res.json(renders.status(requireOrder(req.params.id).id)));
   api.post('/orders/:id/render', (req, res) => {
     const order = requireOrder(req.params.id);

@@ -452,7 +452,7 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
             "## 6. Lệnh xuất CapCut & Render Demo chuẩn (`plan.json`)",
             f"- Viết `{plan_json}` theo đúng font, màu sắc, vị trí trong `style.md` của skill này.",
             f"- Dựng CapCut: `node \"{capcut_tool}\" build \"{plan_json}\"`",
-            f"- Render video demo nhẹ (Remotion, <=1280px) kèm ảnh kiểm duyệt `work/demo_qa_*.jpg`: `node \"{render_mjs}\" \"{plan_json}\" \"{demo_mp4}\" --draft`",
+            f"- Render video demo (Remotion, 1080x1920 30fps như bản xuất) kèm ảnh kiểm duyệt `work/demo_qa_*.jpg`: `node \"{render_mjs}\" \"{plan_json}\" \"{demo_mp4}\" --draft`",
         ]
 
     open(os.path.join(work_dir, "prep_summary.md"), "w", encoding="utf-8").write("\n".join(lines) + "\n")

@@ -128,12 +128,12 @@ export const overlayAnim = (item: Item, lt: number, tpl: TplMeta): AnimState => 
   const dur = Math.max(0.05, item.dur);
   if (item.in) {
     const id = resolveTextAnim(item.in);
-    const inDur = Math.min(animLength(item.in, id ?? '', tpl, TEXT_ANIMS), dur * 0.5);
+    const inDur = Math.min(item.inDur ?? animLength(item.in, id ?? '', tpl, TEXT_ANIMS), dur * 0.5);
     if (lt < inDur) enter(id, lt / Math.max(1e-4, inDur), lt, s);
   }
   if (item.out) {
     const id = resolveTextAnim(item.out);
-    const outDur = Math.min(animLength(item.out, id ?? '', tpl, TEXT_ANIMS), dur * 0.3);
+    const outDur = Math.min(item.outDur ?? animLength(item.out, id ?? '', tpl, TEXT_ANIMS), dur * 0.3);
     const rem = dur - lt;
     if (rem < outDur) {
       // Exits play their entrance backwards.

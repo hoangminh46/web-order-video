@@ -1,6 +1,6 @@
 // Properties of the selected item, by kind. Typing in a field is one undo step per field.
 import React from 'react';
-import { type EffectInfo, TEXT_ANIMS, TEXT_LOOPS, TRANSITIONS } from '../../src/registry.ts';
+import { type EffectInfo, resolveTextAnim, TEXT_ANIMS, TEXT_LOOPS, TRANSITIONS } from '../../src/registry.ts';
 import type { Keyframes, Points } from '../../src/types.ts';
 import { patchSelected, removeSelected, duplicateSelected, splitAtPlayhead } from './actions.ts';
 import { baseName, fmt } from './api.ts';
@@ -82,6 +82,9 @@ export function Inspector() {
   const selected = useStore((s) => s.selected);
   const fonts = useStore((s) => s.fonts);
   const time = useStore((s) => s.time);
+  const tpl = useStore((s) => s.tpl);
+  // An animation's own length, shown until the item sets its own.
+  const animDur = (name: string) => r3(tpl.anim[name] ?? TEXT_ANIMS[resolveTextAnim(name) ?? '']?.dur ?? 0.5);
   const hit = selected ? findItem(plan, selected) : null;
   if (!hit) {
     return (
@@ -145,8 +148,16 @@ export function Inspector() {
 
       {(track.type === 'text' || track.type === 'image') && (
         <Section title="Animation">
-          <Pick label="Vào" value={item.in ?? ''} options={effectOptions(TEXT_ANIMS)} onChange={(v) => p({ in: v || undefined })} />
-          <Pick label="Ra" value={item.out ?? ''} options={effectOptions(TEXT_ANIMS)} onChange={(v) => p({ out: v || undefined })} />
+          <Pick label="Vào" value={item.in ?? ''} options={effectOptions(TEXT_ANIMS)} onChange={(v) => p({ in: v || undefined, inDur: undefined })} />
+          {item.in && (
+            <Num label="Dài hiệu ứng vào" unit="s" step={0.05} min={0.1} max={Math.max(0.1, r3(item.dur * 0.5))} value={item.inDur ?? animDur(item.in)}
+              onChange={(v) => p({ inDur: r3(v) }, 'indur')} />
+          )}
+          <Pick label="Ra" value={item.out ?? ''} options={effectOptions(TEXT_ANIMS)} onChange={(v) => p({ out: v || undefined, outDur: undefined })} />
+          {item.out && (
+            <Num label="Dài hiệu ứng ra" unit="s" step={0.05} min={0.1} max={Math.max(0.1, r3(item.dur * 0.3))} value={item.outDur ?? animDur(item.out)}
+              onChange={(v) => p({ outDur: r3(v) }, 'outdur')} />
+          )}
           {track.type === 'text' && <Pick label="Lặp" value={item.loop ?? ''} options={effectOptions(TEXT_LOOPS)} onChange={(v) => p({ loop: v || undefined })} />}
           {item.loop === 'karaoke' && <Color label="Màu tô" value={item.karaokeColor} onChange={(v) => p({ karaokeColor: v }, 'kc')} />}
         </Section>
@@ -161,6 +172,7 @@ export function Inspector() {
             <Num label="Dài chuyển cảnh" unit="s" step={0.05} min={0.1} max={2} value={item.transition.dur}
               onChange={(v) => p({ transition: { ...(item.transition as { name: string }), dur: r3(v) } }, 'tdur')} />
           )}
+          {item.transition && <button type="button" className="danger" onClick={() => p({ transition: undefined })}>Xoá chuyển cảnh</button>}
           <Check label="Làm mịn da" value={Boolean(item.beauty)} onChange={(v) => p({ beauty: v || undefined })} title="Làm mịn và sáng da nhẹ (hiện trong bản MP4 xuất ra)" />
           <Check label="Chỉnh màu theo style" value={Boolean('grade' in item ? item.grade : plan.grade)} onChange={(v) => p({ grade: v })} />
           <Check label="Dừng hình" value={Boolean(item.freeze)} onChange={(v) => p({ freeze: v || undefined })} title="Giữ khung hình đầu tiên suốt clip" />

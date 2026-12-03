@@ -1076,7 +1076,7 @@ button.sheet-search-clear:active { transform: translateY(-50%); }
 .toast-stack {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  top: 20px;
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -1106,7 +1106,7 @@ button.toast-close { width: 28px; min-height: 28px; padding: 0; border-radius: 8
 button.toast-close .icon { width: 14px; height: 14px; }
 
 @keyframes toast-in {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(-10px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
@@ -1353,7 +1353,7 @@ button.sheet-del:hover {
 .banner-failed { border-left-color: var(--red-text); }
 .elapsed { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
 
-.order-toolbar { margin-bottom: 14px; }
+.order-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-bottom: 14px; }
 .order-toolbar:empty { display: none; }
 .order-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; margin-bottom: 18px; }
 .order-left, .order-right { display: grid; gap: 18px; min-width: 0; }
@@ -2153,8 +2153,6 @@ button.tl-icon-button { width: 32px; min-height: 32px; padding: 0; }
 /* Earlier versions of an order */
 .versions .version-row { gap: 8px; }
 .versions .version-row .file-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.export-head { justify-content: space-between; }
-.preview-stage { height: 75vh; max-width: 100%; margin: 0 auto; background: #000; border-radius: var(--r-sm); overflow: hidden; }
 .version-video { width: 100%; max-height: 70vh; background: #000; border-radius: var(--r-sm); }
 
 /* Notes the server adds to the chat */

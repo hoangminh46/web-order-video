@@ -7,7 +7,6 @@ import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectNa
 import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder, wantsCapcut } from './claude.js';
 import { loadSkills } from './skills.js';
 import { editSummary } from './editor.js';
-import { FINAL_NAME } from './render-queue.js';
 import { outputFingerprint, saveVersion } from './versions.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -279,11 +278,10 @@ export function createWorker(db, config, { renders } = {}) {
     const versionLabel = { first: 'Trước khi làm lại từ đầu', build: 'Trước khi dựng theo kịch bản', revision: `Trước lượt sửa: ${revision}` }[kind];
     let videoBefore = null;
     if (versionLabel) {
-      // A finished MP4 made from the plan this run is about to change stops being the order's video.
+      // An export of the plan this run is about to change would overwrite the agent's new demo.
       renders?.cancel(order.id);
       try {
         saveVersion(dir, versionLabel);
-        fs.rmSync(path.join(outputDir, FINAL_NAME), { force: true });
         videoBefore = outputFingerprint(dir);
       } catch (err) {
         console.error(`Không lưu được bản trước của order ${order.id}:`, err);

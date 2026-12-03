@@ -130,20 +130,6 @@ export function addMedia(kind: LibKind, lib: LibItem, at: number, ti = -1): stri
   return id;
 }
 
-/** Text styles already in the plan, so new text looks like the rest of the video. */
-export function textStyles(plan: Plan): EItem[] {
-  const seen = new Map<string, EItem>();
-  for (const t of plan.tracks) {
-    if (t.type !== 'text') continue;
-    for (const it of t.items) {
-      const { at: _a, dur: _d, id: _i, text: _t, runs, x: _x, y: _y, keyframes: _k, ...style } = it;
-      const key = JSON.stringify({ ...style, run: runs?.[0] && { ...runs[0], text: '' } });
-      if (!seen.has(key)) seen.set(key, { ...it, text: it.text ?? runs?.map((r) => r.text).join('') ?? '' });
-    }
-  }
-  return [...seen.values()].slice(0, 12);
-}
-
 export function addText(style: Partial<EItem> | null, ti = -1, at = get().time) {
   const s = get();
   const [cw, ch] = s.plan.canvas;

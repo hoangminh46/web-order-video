@@ -17,6 +17,10 @@ export type State = {
   fonts: LibItem[];
   locked: boolean;
   selected: string | null;
+  /** A library file shown in the player in place of the video, as CapCut does when a source is clicked. */
+  peek?: { kind: 'video' | 'image'; item: LibItem } | null;
+  /** Where that file is playing, for the player bar. */
+  src?: { t: number; dur: number; playing: boolean } | null;
   time: number;
   playing: boolean;
   pps: number;

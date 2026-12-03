@@ -138,7 +138,7 @@ test('native styles start from all raw clips in order and keep their work inside
     assert.ok(prompt.includes('`Order 9 - Shop`'), 'the report names the project as CapCut shows it');
     assert.ok(prompt.includes(path.join('C:/data/orders/9', 'work')));
     assert.ok(!prompt.includes('plan.json'));
-    assert.ok(prompt.includes('1280 px'), 'the demo stays light');
+    assert.ok(prompt.includes('1080x1920'), 'the demo matches the export');
   } finally {
     fs.rmSync(tempSkills, { recursive: true, force: true });
   }

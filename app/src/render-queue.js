@@ -1,5 +1,5 @@
 // Finished-MP4 renders, one row per request in `renders`, run by renderer/render.mjs in a child process.
-// The result is output/final.mp4 of the order, so versions and downloads treat it like any other output.
+// The result replaces output/demo.mp4, so the order always has one video: the newest one.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDER_SCRIPT = path.join(APP_ROOT, 'renderer', 'render.mjs');
-export const FINAL_NAME = 'final.mp4';
+export const FINAL_NAME = 'demo.mp4';
+const LEGACY_FINAL = 'final.mp4';
 const ACTIVE = ['queued', 'running'];
 
 const orderDir = (config, id) => path.join(config.dataDir, 'orders', String(id));
@@ -57,6 +58,7 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
     fs.mkdirSync(output, { recursive: true });
     const target = path.join(output, FINAL_NAME);
     const tmp = path.join(dir, 'work', `final-${job.id}.mp4`);
+    const startedAt = new Date();
     fs.mkdirSync(path.dirname(tmp), { recursive: true });
     db.prepare(`UPDATE renders SET status = 'running', started_at = datetime('now'), progress = 0 WHERE id = ?`).run(job.id);
 
@@ -81,6 +83,9 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
         finish(job.id, 'cancelled');
       } else if (code === 0 && fs.existsSync(tmp)) {
         fs.renameSync(tmp, target);
+        // Dated to the render's start, so a plan saved while it ran still counts as newer (stale).
+        fs.utimesSync(target, startedAt, startedAt);
+        fs.rmSync(path.join(output, LEGACY_FINAL), { force: true });
         db.prepare(`UPDATE renders SET progress = 100 WHERE id = ?`).run(job.id);
         finish(job.id, 'done');
       } else {
@@ -126,17 +131,17 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
         }
       }
     },
-    /** What the order page shows: the newest render and whether output/final.mp4 still matches the plan. */
+    /** What the order page shows: the newest render and whether output/demo.mp4 is older than the plan. */
     status(orderId) {
       const plan = planPathOf(config, orderId);
       const job = latest.get(orderId) ?? null;
       const final = path.join(orderDir(config, orderId), 'output', FINAL_NAME);
       const hasFinal = fs.existsSync(final);
-      const lastDone = db.prepare(`SELECT plan_hash FROM renders WHERE order_id = ? AND status = 'done' ORDER BY id DESC LIMIT 1`).get(orderId);
       return {
         available: fs.existsSync(plan),
         job: job && { id: job.id, status: job.status, progress: job.progress, error: job.error, active: ACTIVE.includes(job.status) },
-        final: hasFinal ? { path: FINAL_NAME, size: fs.statSync(final).size, stale: lastDone?.plan_hash !== planHash(plan) } : null,
+        // By date, since the agent also writes demo.mp4 after its plan; plan_hash stays in the table for history only.
+        final: hasFinal ? { path: FINAL_NAME, size: fs.statSync(final).size, stale: fs.existsSync(plan) && fs.statSync(plan).mtimeMs > fs.statSync(final).mtimeMs } : null,
       };
     },
     stop() {
