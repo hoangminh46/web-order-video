@@ -2,7 +2,7 @@
 
 > **Phạm vi:** Đây là phiên bản "sạch" phát triển từ project V11.15. Skill **giữ** của bản gốc: nhịp cắt, bố cục, color grade, beauty và bối cảnh showroom. Font, màu, kiểu chữ, animation, transition, keyframe và SFX được lấy từ `bltk-style2` (phong cách BANLETAIKHO). Skill **cố ý bỏ** những thứ đặc trưng của bản gốc: chữ script vàng gold có glow, hiệu ứng chữ nghệ thuật, hơn 10 font và lớp phủ overlay. `references/draft_analysis.json` chỉ để tham khảo nhịp và grade; không lấy font, màu hay hiệu ứng chữ từ đó.
 
-> **Kiến trúc thực thi:** `work/plan.py` (dùng `scripts/v11lib.py`) → xuất `capcut/plan.json` (tọa độ `px` trên canvas `1080x1920`, gốc `(0, 0)` trên-trái) → `capcut.mjs build` + `render_plan_demo.py`.
+> **Kiến trúc thực thi:** `work/plan.py` (dùng `scripts/v11lib.py`) → xuất `capcut/plan.json` (tọa độ `px` trên canvas `1080x1920`, gốc `(0, 0)` trên-trái) → `capcut.mjs build` + `renderer/render.mjs` (Remotion).
 > Trường `"template"` trỏ tới `assets/tpl.json` của skill (do `v11lib.finish()` tự điền).
 
 ---

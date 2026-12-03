@@ -2,7 +2,8 @@
 // Run by Claude during an order. Writes only to the order's staging folder; the server installs it into CapCut later.
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildDraft, planWarnings, seedPlan, stageDraft, templateCapabilities, validatePlan } from '../src/capcut.js';
+import { buildDraft, buildStage, planWarnings, seedPlan, stageDraft, templateCapabilities } from '../src/capcut.js';
+import { TEXT_ANIMS, TEXT_LOOPS, TRANSITIONS } from '../renderer/src/registry.ts';
 
 function helpText(tplPath = null) {
   const caps = templateCapabilities(tplPath);
@@ -43,24 +44,26 @@ keyframes: { "x": [[giây trong đoạn, giá trị px], ...], "y": [...], "scal
 
 Animation có sẵn cho chữ (${caps.animations.length}):
 ${caps.animations.join(', ')}
-${caps.transitions.length ? `\nTransition có sẵn (${caps.transitions.length}):\n${caps.transitions.join(', ')}\n` : ''}`;
+${caps.transitions.length ? `\nTransition có sẵn (${caps.transitions.length}):\n${caps.transitions.join(', ')}\n` : ''}
+Hiệu ứng riêng của hệ thống (dùng được trong plan; khi xuất CapCut tự đổi sang hiệu ứng CapCut gần nhất):
+  in/out: ${Object.keys(TEXT_ANIMS).join(', ')}
+  loop: ${Object.keys(TEXT_LOOPS).join(', ')}
+  transition: ${Object.keys(TRANSITIONS).join(', ')}
+`;
 }
 
 const [command, ...args] = process.argv.slice(2);
 
 if (command === 'build') {
-  const planFile = path.resolve(args[0] ?? '');
-  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
-  const errors = validatePlan(plan);
+  const { errors, plan, draft, dropped } = buildStage(path.resolve(args[0] ?? ''));
   if (errors.length) {
     console.error(`Plan có ${errors.length} lỗi:\n${errors.map((e) => `- ${e}`).join('\n')}`);
     process.exit(1);
   }
-  const draft = buildDraft(plan);
-  stageDraft(path.dirname(planFile), draft);
   const counts = plan.tracks.map((t) => `${t.name || t.type}: ${t.items.length}`).join(', ');
   console.log(`Đã dựng project: ${(draft.duration / 1e6).toFixed(2)}s, ${plan.tracks.length} track (${counts}).`);
   for (const warning of planWarnings(plan)) console.log(`Cảnh báo: ${warning}`);
+  if (dropped.length) console.log(`Cảnh báo: CapCut không có hiệu ứng gần với ${dropped.join(', ')}, project CapCut sẽ không có các hiệu ứng này (video xuất trên web vẫn có).`);
 } else if (command === 'seed') {
   const canvasAt = args.indexOf('--canvas');
   const canvas = canvasAt === -1 ? null : args[canvasAt + 1].split('x').map(Number);

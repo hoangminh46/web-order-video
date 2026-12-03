@@ -4,8 +4,10 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder, wantsCapcut } from './claude.js';
 import { loadSkills } from './skills.js';
+import { editSummary } from './editor.js';
+import { FINAL_NAME } from './render-queue.js';
 import { outputFingerprint, saveVersion } from './versions.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -127,7 +129,33 @@ function describeEvent(event) {
   return null;
 }
 
-export function createWorker(db, config) {
+const readJson = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+// What changed by hand since the agent's last run, for its next revision prompt.
+function handEdits(dir) {
+  const summary = editSummary(readJson(path.join(dir, 'work', 'plan.agent.json')), readJson(path.join(dir, 'capcut', 'plan.json')));
+  return summary || '(không tóm tắt được: tự so `work/plan.agent.json` với `capcut/plan.json`)';
+}
+
+// The plan as the agent left it; the editor's saves are compared against this copy.
+function keepAgentPlan(dir) {
+  const plan = path.join(dir, 'capcut', 'plan.json');
+  if (!fs.existsSync(plan)) return;
+  try {
+    fs.mkdirSync(path.join(dir, 'work'), { recursive: true });
+    fs.copyFileSync(plan, path.join(dir, 'work', 'plan.agent.json'));
+  } catch (err) {
+    console.error(`Không lưu được bản plan của agent (${dir}):`, err);
+  }
+}
+
+export function createWorker(db, config, { renders } = {}) {
   const running = new Map();
   let stopped = false;
 
@@ -194,9 +222,12 @@ export function createWorker(db, config) {
   }
 
   // Returns true when the order went back in the queue to produce the project it still owes.
+  const capcutWanted = (order) => wantsCapcut(order, resolveSkillForOrder(order, { skillsDir: config.skillsDir }).skill);
+
   function settleCapcut(orderId) {
     if (!config.capcutDrafts) return false;
     const order = getOrder.get(orderId);
+    if (!capcutWanted(order)) return false;
     const staged = stagedDraftFile(stageOf(orderId));
     const hash = fs.existsSync(staged) ? sha256File(staged) : null;
     // Preprocess seeds a raw draft before the agent starts; an unchanged hash means the real edit was never built.
@@ -248,8 +279,11 @@ export function createWorker(db, config) {
     const versionLabel = { first: 'Trước khi làm lại từ đầu', build: 'Trước khi dựng theo kịch bản', revision: `Trước lượt sửa: ${revision}` }[kind];
     let videoBefore = null;
     if (versionLabel) {
+      // A finished MP4 made from the plan this run is about to change stops being the order's video.
+      renders?.cancel(order.id);
       try {
         saveVersion(dir, versionLabel);
+        fs.rmSync(path.join(outputDir, FINAL_NAME), { force: true });
         videoBefore = outputFingerprint(dir);
       } catch (err) {
         console.error(`Không lưu được bản trước của order ${order.id}:`, err);
@@ -317,7 +351,11 @@ export function createWorker(db, config) {
           }
         }
         if (kind === 'build' && status === 'done') setStoryboard.run('built', order.id);
-        if (status === 'done') settleCapcut(order.id);
+        if (status === 'done') {
+          settleCapcut(order.id);
+          keepAgentPlan(dir);
+          db.prepare('UPDATE orders SET plan_edited_at = NULL WHERE id = ?').run(order.id);
+        }
       }
       log.end();
       running.delete(order.id);
@@ -369,7 +407,8 @@ export function createWorker(db, config) {
       });
       state.child = child;
 
-      const promptOptions = { skillsDir: config.skillsDir, pythonBin: config.pythonBin, runner };
+      const planEdits = kind === 'revision' && order.plan_edited_at ? handEdits(dir) : null;
+      const promptOptions = { skillsDir: config.skillsDir, pythonBin: config.pythonBin, runner, planEdits };
       const promptText = kind === 'first' ? buildPrompt(order, files, outputDir, promptOptions)
         : kind === 'revision' ? buildRevisionPrompt(order, files, outputDir, revision, promptOptions)
           : buildStoryboardPrompt(order, files, outputDir, revision, promptOptions);
@@ -604,6 +643,7 @@ export function createWorker(db, config) {
     refreshCapcut(id) {
       if (!config.capcutDrafts) return;
       const order = getOrder.get(id);
+      if (!capcutWanted(order)) return;
       const staged = stagedDraftFile(stageOf(id));
       if (!fs.existsSync(staged)) return;
       const hash = sha256File(staged);

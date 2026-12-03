@@ -47,10 +47,12 @@ step "[6/6] Thư viện của app (Node + Python, Whisper)"
 cd "$APP"
 SKIP_PYTHON_SETUP=1 npm install --no-fund --no-audit || fail "npm install thất bại (kiểm tra mạng rồi chạy lại)."
 node scripts/setup-python.mjs || fail "Cài thư viện Python thất bại (kiểm tra mạng rồi chạy lại)."
+# Video renderer (Remotion) and the headless Chromium it draws frames with.
+(cd "$APP/renderer" && npm ci --no-fund --no-audit && npx remotion browser ensure) || fail "Cài bộ render video thất bại (kiểm tra mạng rồi chạy lại)."
 
 if [ ! -d "$HOME/Movies/CapCut/User Data/Projects/com.lveditor.draft" ] && \
    [ ! -d "$HOME/Library/Containers/com.lemon.lvoverseas/Data/Movies/CapCut/User Data/Projects/com.lveditor.draft" ]; then
-  echo "LƯU Ý: Chưa thấy CapCut. Cài CapCut cho Mac và mở nó 1 lần, rồi tắt/bật lại server để bật tính năng xuất project CapCut."
+  echo "Không thấy CapCut (không bắt buộc): web vẫn làm, sửa và xuất MP4 đầy đủ. Muốn xuất thêm project CapCut thì cài CapCut cho Mac, mở nó 1 lần rồi tắt/bật lại server."
 fi
 
 "$ROOT/Bat-server.command" || true

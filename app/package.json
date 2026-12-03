@@ -11,7 +11,7 @@
     "start": "node src/server.js",
     "setup:python": "node scripts/setup-python.mjs",
     "postinstall": "node scripts/setup-python.mjs --soft",
-    "test": "node --test test/app.test.js test/client.test.js test/capcut.test.js test/skills.test.js test/whisper.test.js"
+    "test": "node --test test/app.test.js test/client.test.js test/capcut.test.js test/skills.test.js test/whisper.test.js test/render-queue.test.js test/editor.test.js"
   },
   "dependencies": {
     "express": "^5.3.0",

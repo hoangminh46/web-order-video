@@ -6,13 +6,18 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import multer from 'multer';
 import { createAuth } from './auth.js';
+import { buildStage } from './capcut.js';
 import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
-import { adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
+import { adminStylesMap, deleteSkill, getSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
+import { createEditor, planFiles, sha } from './editor.js';
+import { createPreview, pageBundle } from './preview.js';
+import { createRenderQueue, planPathOf } from './render-queue.js';
 import { createWorker, orderDir } from './worker.js';
 import { LibraryError, libraryFile, libraryRoot, listLibrary } from './library.js';
-import { listVersions, restoreVersion, versionFile } from './versions.js';
+import { listVersions, restoreVersion, saveVersion, versionFile } from './versions.js';
+import { readTpl } from '../renderer/plan-props.mjs';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(APP_ROOT, 'public');
@@ -183,7 +188,9 @@ export function createApp(config) {
   const defaultRunner = normalizeRunner(effectiveConfig.runner, 'claude');
   const db = openDb(effectiveConfig.dataDir);
   const auth = createAuth(db, effectiveConfig.password);
-  const worker = createWorker(db, effectiveConfig);
+  const renders = createRenderQueue(db, effectiveConfig);
+  const preview = createPreview();
+  const worker = createWorker(db, effectiveConfig, { renders });
   const learner = createSkillLearner(effectiveConfig);
   const app = express();
 
@@ -194,13 +201,20 @@ export function createApp(config) {
   app.use((req, res, next) => {
     res.set({
       // data: images are the checkbox tick and the select arrow drawn inline in style.css.
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      // The preview Player (Remotion) adds a <style> element and unlocks audio with a silent data: clip.
+      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' data:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
     });
     next();
   });
   app.use(express.static(PUBLIC_DIR));
+  // Page scripts built from renderer/web on first request (React, Remotion Player and the editor).
+  app.get('/:name.:ext', async (req, res, next) => {
+    const { name, ext } = req.params;
+    if (!['player', 'editor'].includes(name) || !['js', 'css'].includes(ext)) return next();
+    res.type(ext).set('Cache-Control', 'no-cache').send((await pageBundle(name))[ext]);
+  });
 
   const api = express.Router();
 
@@ -228,7 +242,7 @@ export function createApp(config) {
   api.post('/logout', (req, res) => auth.logout(req, res));
   api.get('/styles', (req, res) => res.json(adminStylesMap(effectiveConfig.skillsDir)));
   api.get('/style-hints', (req, res) => res.json(styleHintsMap(effectiveConfig.skillsDir)));
-  api.get('/runners', (req, res) => res.json({ runners: RUNNERS, default: defaultRunner }));
+  api.get('/runners', (req, res) => res.json({ runners: RUNNERS, default: defaultRunner, capcut: Boolean(effectiveConfig.capcutDrafts) }));
   api.get('/contact', (req, res) => res.json({ zalo: effectiveConfig.zaloUrl ?? null }));
 
   // Skills & CapCut Learning
@@ -490,7 +504,7 @@ export function createApp(config) {
   api.post('/orders', (req, res) => {
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, client_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
       oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
@@ -498,6 +512,7 @@ export function createApp(config) {
       text(req.body?.brief, 'yêu cầu'),
       text(req.body?.glossary, 'glossary', { max: GLOSSARY_MAX }),
       req.body?.storyboard_review ? 1 : 0,
+      req.body?.capcut_export ? 1 : 0,
       req.user.id,
     );
     fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
@@ -515,6 +530,7 @@ export function createApp(config) {
       marks: marksOf.all(order.id),
       storyboard: readStoryboard(dir),
       versions: listVersions(dir),
+      render: renders.status(order.id),
     });
   });
 
@@ -531,6 +547,7 @@ export function createApp(config) {
     const order = requireOrder(req.params.id);
     if (!['done', 'failed', 'cancelled'].includes(order.status)) throw new HttpError(409, 'Chỉ quay về bản cũ khi order không chạy.');
     const n = Number(req.params.n);
+    renders.cancel(order.id);
     if (!/^\d+$/.test(req.params.n) || !restoreVersion(orderDir(config, order.id), n)) throw new HttpError(404, 'Không tìm thấy bản này.');
     db.prepare('UPDATE orders SET restored_from = ? WHERE id = ?').run(n, order.id);
     db.prepare(`INSERT INTO order_messages (order_id, role, text) VALUES (?, 'system', ?)`).run(order.id, `${req.user.name} đã quay về bản ${n}. Video demo và project CapCut giờ là bản đó; bản đang có trước đó vẫn nằm trong danh sách các bản.`);
@@ -572,13 +589,14 @@ export function createApp(config) {
     const body = req.body ?? {};
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
-    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ? WHERE id = ?').run(
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
       nextStyle,
       parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
       text(body.brief ?? order.brief, 'yêu cầu'),
       text(body.glossary ?? order.glossary, 'glossary', { max: GLOSSARY_MAX }),
       body.storyboard_review === undefined ? order.storyboard_review : (body.storyboard_review ? 1 : 0),
+      body.capcut_export === undefined ? order.capcut_export : (body.capcut_export ? 1 : 0),
       order.id,
     );
     res.json(presentOrder(getOrder.get(order.id)));
@@ -781,10 +799,36 @@ export function createApp(config) {
     res.json(presentOrder(getOrder.get(order.id)));
   });
 
+  // Builds the CapCut project from plan.json on the server (no agent run), then installs it as after any edit.
+  const exportCapcut = (order) => {
+    const { errors } = buildStage(planPathOf(config, order.id));
+    if (!errors.length) worker.refreshCapcut(order.id);
+    return errors;
+  };
+
+  // Turns the CapCut export on for an order made without it.
+  api.post('/orders/:id/capcut/export', (req, res) => {
+    const order = requireOrder(req.params.id);
+    if (!effectiveConfig.capcutDrafts) throw new HttpError(409, 'Máy chủ chưa cài CapCut.');
+    if (['queued', 'running'].includes(order.status)) throw new HttpError(409, 'Agent đang làm order này. Chờ xong rồi xuất.');
+    if (!fs.existsSync(planPathOf(config, order.id))) throw new HttpError(409, 'Order chưa có bản dựng để xuất.');
+    db.prepare('UPDATE orders SET capcut_export = 1 WHERE id = ?').run(order.id);
+    let errors;
+    try {
+      errors = exportCapcut(getOrder.get(order.id));
+    } catch (err) {
+      errors = [err.message];
+    }
+    if (errors.length) db.prepare('UPDATE orders SET capcut_export = ? WHERE id = ?').run(order.capcut_export, order.id);
+    if (errors.length) throw new HttpError(400, `Chưa xuất được project CapCut: ${errors.slice(0, 5).join('; ')}`);
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
   // Removes only the app's own copy under the data folder, never the source paths on the machine.
   api.delete('/orders/:id', (req, res) => {
     const order = requireOrder(req.params.id);
     if (order.status === 'running') throw new HttpError(409, 'Hãy huỷ order trước khi xoá.');
+    renders.cancel(order.id);
     db.prepare('DELETE FROM orders WHERE id = ?').run(order.id);
     fs.rmSync(orderDir(config, order.id), { recursive: true, force: true });
     res.json({ ok: true });
@@ -806,6 +850,148 @@ export function createApp(config) {
 
   api.get('/orders/:id/output', (req, res) => sendOutput(requireOrder(req.params.id), req, res));
 
+  // The finished MP4 (output/final.mp4), rendered from capcut/plan.json on request.
+  api.get('/orders/:id/render', (req, res) => res.json(renders.status(requireOrder(req.params.id).id)));
+  api.post('/orders/:id/render', (req, res) => {
+    const order = requireOrder(req.params.id);
+    if (['queued', 'running'].includes(order.status)) throw new HttpError(409, 'Order đang chạy, xuất MP4 sau khi xong.');
+    if (!renders.enqueue(order.id)) throw new HttpError(409, 'Order chưa có plan để xuất MP4.');
+    res.json(renders.status(order.id));
+  });
+  api.get('/orders/:id/preview', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const plan = planPathOf(config, order.id);
+    if (!fs.existsSync(plan)) throw new HttpError(404, 'Order chưa có plan để xem trước.');
+    res.json(await preview.props(order.id, plan));
+  });
+  api.get('/orders/:id/media/:key', (req, res) => {
+    const file = preview.file(requireOrder(req.params.id).id, req.params.key);
+    if (!file || !fs.existsSync(file)) throw new HttpError(404, 'Không tìm thấy file.');
+    res.sendFile(file, { dotfiles: 'allow' });
+  });
+  // Web editor: the plan with URLs for its media, the media library, and saving the plan back.
+  const editor = createEditor({
+    config: effectiveConfig,
+    skillDirOf: (order) => (order.style && order.style !== 'auto' ? getSkill(effectiveConfig.skillsDir, order.style)?.dir ?? null : null),
+    libraryRoot: library,
+  });
+  const editSessions = new Map(); // order id -> the editor session whose first save already kept a version
+  const withUrls = (orderId, items) => items.flatMap((it) => {
+    try {
+      return [{ ...it, url: preview.urlFor(orderId, it.path) }];
+    } catch {
+      return [];
+    }
+  });
+
+  api.get('/orders/:id/editor', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const planPath = planPathOf(config, order.id);
+    if (!fs.existsSync(planPath)) throw new HttpError(404, 'Order chưa có plan để chỉnh sửa.');
+    const raw = fs.readFileSync(planPath);
+    const plan = JSON.parse(raw);
+    const media = {};
+    const missing = [];
+    for (const file of new Set(planFiles(plan))) {
+      try {
+        media[file] = preview.urlFor(order.id, file);
+      } catch {
+        missing.push(file);
+      }
+    }
+    const timed = Object.keys(media).filter((f) => !/\.(png|jpe?g|webp|ttf|otf)$/i.test(f));
+    const info = Object.fromEntries(await editor.probeAll(timed));
+    res.json({
+      id: order.id,
+      title: order.title,
+      plan,
+      hash: sha(raw),
+      media,
+      missing,
+      info,
+      tpl: readTpl(plan),
+      fonts: withUrls(order.id, await editor.library(order, 'font')),
+      locked: ['queued', 'running'].includes(order.status),
+      render: renders.status(order.id),
+    });
+  });
+
+  api.get('/orders/:id/editor/library', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const kind = oneOf(req.query.kind, ['video', 'image', 'sfx', 'music'], 'Loại');
+    res.json({ items: withUrls(order.id, await editor.library(order, kind)), kho: Boolean(library()) });
+  });
+
+  // A source-library file copied into the order (work/editor_media), so the plan never points into the library.
+  api.post('/orders/:id/editor/import', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const root = library();
+    if (!root) throw new HttpError(400, 'Máy chủ chưa cấu hình kho source.');
+    const file = libraryFile(root, String(req.body?.path ?? ''));
+    const dir = path.join(orderDir(config, order.id), 'work', 'editor_media');
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, safeFileName(file.name));
+    if (!fs.existsSync(target) || fs.statSync(target).size !== file.size) {
+      try {
+        await fs.promises.copyFile(file.real, `${target}.part`);
+        fs.renameSync(`${target}.part`, target);
+      } catch (err) {
+        fs.rmSync(`${target}.part`, { force: true });
+        throw new HttpError(502, `Không lấy được "${file.name}" từ kho (${err.code ?? err.message}).`);
+      }
+    }
+    const [item] = withUrls(order.id, [{ group: 'Lấy từ kho', name: path.basename(target), path: target, ...(await editor.probeAll([target])).get(target) }]);
+    res.status(201).json(item);
+  });
+
+  api.put('/orders/:id/editor', (req, res) => {
+    const order = requireOrder(req.params.id);
+    if (['queued', 'running'].includes(order.status)) throw new HttpError(409, 'Agent đang làm order này. Chờ xong rồi lưu.');
+    const planPath = planPathOf(config, order.id);
+    if (!fs.existsSync(planPath)) throw new HttpError(404, 'Order chưa có plan.');
+    const raw = fs.readFileSync(planPath);
+    if (sha(raw) !== req.body?.base) throw new HttpError(409, 'Plan vừa được thay đổi ở nơi khác (agent sửa hoặc quay về bản cũ). Tải lại trang để xem bản mới.');
+    let next;
+    try {
+      next = editor.validate(order, JSON.parse(raw), req.body?.plan);
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+    const dir = orderDir(config, order.id);
+    // What the agent last made, so its next revision can be told what people changed by hand.
+    const agentCopy = path.join(dir, 'work', 'plan.agent.json');
+    if (!fs.existsSync(agentCopy)) {
+      fs.mkdirSync(path.dirname(agentCopy), { recursive: true });
+      fs.writeFileSync(agentCopy, raw);
+    }
+    const session = String(req.body?.session ?? '').slice(0, 64);
+    if (editSessions.get(order.id) !== session) {
+      saveVersion(dir, 'Trước khi sửa trên trình chỉnh sửa');
+      editSessions.set(order.id, session);
+    }
+    const text = JSON.stringify(next, null, 1);
+    fs.writeFileSync(`${planPath}.part`, text);
+    fs.renameSync(`${planPath}.part`, planPath);
+    db.prepare(`UPDATE orders SET plan_edited_at = datetime('now') WHERE id = ?`).run(order.id);
+    // The CapCut project follows hand edits too; a plan CapCut cannot take is reported, never blocks the save.
+    let capcut = null;
+    if (order.capcut_export && effectiveConfig.capcutDrafts) {
+      try {
+        const errors = exportCapcut(order);
+        if (errors.length) capcut = `Đã lưu, nhưng project CapCut chưa cập nhật: ${errors[0]}`;
+      } catch (err) {
+        capcut = `Đã lưu, nhưng project CapCut chưa cập nhật: ${err.message}`;
+      }
+    }
+    res.json({ hash: sha(fs.readFileSync(planPath)), render: renders.status(order.id), capcut });
+  });
+
+  api.post('/orders/:id/render/cancel', (req, res) => {
+    const order = requireOrder(req.params.id);
+    renders.cancel(order.id);
+    res.json(renders.status(order.id));
+  });
+
   app.use('/api', api);
 
   app.use((err, req, res, next) => {
@@ -821,12 +1007,14 @@ export function createApp(config) {
   });
 
   worker.tick();
+  renders.tick();
 
   return {
     app,
     close() {
       learner.stop();
       worker.stop();
+      renders.stop();
       db.close();
     },
   };

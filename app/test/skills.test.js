@@ -335,7 +335,7 @@ test('buildPrompt uses prep_summary.md fast-path and worker runs skill preproces
   // Verify a skill WITHOUT its own preprocess.py falls back to shared preprocess/run.py cleanly.
   const learnedDetail = (await call('/api/skills/shop-phone')).data;
   assert.ok(learnedDetail.skillMd.includes('prep_summary.md'));
-  assert.ok(learnedDetail.skillMd.includes('render_plan_demo.py'));
+  assert.ok(learnedDetail.skillMd.includes('render.mjs --draft'));
 
   const { data: orderShared } = await call('/api/orders', {
     method: 'POST',

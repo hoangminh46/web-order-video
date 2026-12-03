@@ -3,6 +3,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveLoop, resolveTextAnim, resolveTransition, TEXT_ANIMS, TEXT_LOOPS, TRANSITIONS } from '../renderer/src/registry.ts';
 
 const TEMPLATE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'capcut-template.json');
 const GAP_FILLER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'shared', 'black.png').replaceAll('\\', '/');
@@ -14,7 +15,7 @@ const PHOTO_DURATION = 10_800_000_000;
 const DEFAULT_TEXT_SIZE = 80;
 const OVERLAP_TOLERANCE = 1000;
 const TEXT_RENDER_BASE = 14000;
-// Calibrated against CapCut Windows vs Pillow render_plan_demo.py: 1 CapCut size unit renders ~6.8 px at scale 1 on 1080px width.
+// Calibrated against CapCut Windows vs the old Pillow demo renderer: 1 CapCut size unit renders ~6.8 px at scale 1 on 1080px width.
 const PX_PER_SIZE = 6.8;
 // Average glyph width as a share of font size: only good enough to catch a line that plainly runs off the frame.
 const AVERAGE_GLYPH_WIDTH = 0.55;
@@ -657,6 +658,64 @@ export function stageDraft(stageRoot, draft) {
 }
 
 export const stagedDraftFile = (stageRoot) => path.join(stageRoot, STAGE_PROJECT, 'draft_content.json');
+
+// An effect CapCut does not have becomes the nearest one it does: the registry's `capcut` name, else any alias.
+// null: a system effect with nothing close in this template, so CapCut gets none. A name the registry
+// does not know either is kept, so validatePlan still reports the typo.
+const toCapcutName = (name, resolve, table, known) => {
+  if (known.includes(name)) return name;
+  const info = table[resolve(name)];
+  if (!info) return name;
+  // A skill's tpl.json may name the CapCut effect in another language: try the names of the entry it falls back to.
+  const nearest = table[resolve(info.capcut)];
+  return [info.capcut, ...info.aliases, ...(nearest?.aliases ?? [])].find((n) => known.includes(n)) ?? null;
+};
+
+/**
+ * The plan as CapCut should get it: hidden and empty tracks left out, system effects swapped for CapCut ones.
+ * `dropped` lists effects with no CapCut counterpart, left out of the project.
+ */
+export function forCapcut(plan) {
+  let caps;
+  try {
+    caps = templateCapabilities(typeof plan?.template === 'string' && fs.existsSync(plan.template) ? plan.template : null);
+  } catch {
+    caps = templateCapabilities(null); // validatePlan reports the bad template
+  }
+  const dropped = new Set();
+  const swap = (name, ...rest) => {
+    const mapped = toCapcutName(name, ...rest);
+    if (mapped === null) dropped.add(name);
+    return mapped ?? undefined;
+  };
+  const tracks = (plan?.tracks ?? []).filter((t) => !t.hidden && t.items?.length).map(({ hidden, ...track }) => ({
+    ...track,
+    items: track.items.map((item) => {
+      if (track.type === 'text') {
+        const out = { ...item };
+        for (const key of ['in', 'out']) if (item[key]) out[key] = swap(item[key], resolveTextAnim, TEXT_ANIMS, caps.animations);
+        if (item.loop) out.loop = swap(item.loop, resolveLoop, TEXT_LOOPS, caps.animations);
+        return out;
+      }
+      if (track.type !== 'video' || !item.transition) return item;
+      const name = typeof item.transition === 'string' ? item.transition : item.transition.name;
+      const mapped = swap(name, resolveTransition, TRANSITIONS, caps.transitions);
+      if (!mapped) return { ...item, transition: undefined };
+      return { ...item, transition: typeof item.transition === 'string' ? mapped : { ...item.transition, name: mapped } };
+    }),
+  }));
+  return { plan: { ...plan, tracks }, dropped: [...dropped] };
+}
+
+/** Checks plan.json and builds the CapCut project beside it. Returns the errors, or the built draft. */
+export function buildStage(planFile) {
+  const { plan, dropped } = forCapcut(JSON.parse(fs.readFileSync(planFile, 'utf8')));
+  const errors = validatePlan(plan);
+  if (errors.length) return { errors, plan, dropped };
+  const draft = buildDraft(plan);
+  stageDraft(path.dirname(planFile), draft);
+  return { errors, plan, draft, dropped };
+}
 
 export function capcutRunning() {
   if (process.platform === 'darwin') {

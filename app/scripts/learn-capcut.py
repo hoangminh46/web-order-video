@@ -1166,7 +1166,7 @@ Trước khi dựng timeline, đọc kỹ `references/style.md` và `references/
 3. **Xuất project CapCut & Video demo:**
    - Chạy `node <capcut.mjs> build "<order_dir>/capcut/plan.json"` và sửa hết lỗi (nếu có) đến khi dựng xong `capcut/project/`.
    - Không tự ghi thẳng vào thư mục CapCut của máy, và giữ mọi asset tham chiếu trong thư mục `work/` hoặc `assets/` của skill.
-   - Render video demo nhẹ (tối đa 1280px, H.264) bằng lệnh `render_plan_demo.py` được liệt kê trong `prep_summary.md` vào thư mục `output/` của order.
+   - Render video demo nhẹ (Remotion, tối đa 1280px) bằng lệnh `render.mjs --draft` được liệt kê trong `prep_summary.md` vào thư mục `output/` của order.
 """
     with open(os.path.join(out_dir, "SKILL.md"), "w", encoding="utf-8") as f:
         f.write(skill_md)

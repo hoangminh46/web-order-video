@@ -64,10 +64,18 @@ try {
   Remove-Item Env:SKIP_PYTHON_SETUP
   & node scripts/setup-python.mjs
   if ($LASTEXITCODE -ne 0) { throw 'Cai thu vien Python that bai (kiem tra mang roi chay lai).' }
+  # Video renderer (Remotion) and the headless Chromium it draws frames with.
+  Push-Location renderer
+  try {
+    & npm ci --no-fund --no-audit
+    if ($LASTEXITCODE -ne 0) { throw 'Cai bo render video that bai (kiem tra mang roi chay lai).' }
+    & npx remotion browser ensure
+    if ($LASTEXITCODE -ne 0) { throw 'Tai Chromium cho bo render that bai (kiem tra mang roi chay lai).' }
+  } finally { Pop-Location }
 } finally { Pop-Location }
 
 if (-not (Test-Path "$env:LOCALAPPDATA\CapCut\User Data\Projects\com.lveditor.draft")) {
-  Write-Warning 'Chua thay CapCut. Cai CapCut PC (https://www.capcut.com) va mo no 1 lan, roi tat/bat lai server de bat tinh nang xuat project CapCut.'
+  Write-Host 'Khong thay CapCut (khong bat buoc): web van lam, sua va xuat MP4 day du. Muon xuat them project CapCut thi cai CapCut PC (https://www.capcut.com), mo no 1 lan roi tat/bat lai server.'
 }
 
 try {

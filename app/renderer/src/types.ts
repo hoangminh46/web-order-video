@@ -1,0 +1,64 @@
+// Shape of capcut/plan.json (see `node scripts/capcut.mjs help`), after render.mjs turned file paths into URLs.
+export type Points = [number, number][];
+export type Keyframes = Partial<Record<'x' | 'y' | 'scale' | 'opacity', Points>>;
+export type Grade = Record<string, number>;
+export type TransitionSpec = string | { name: string; dur?: number };
+
+export type Item = {
+  at: number;
+  dur: number;
+  file?: string;
+  from?: number;
+  speed?: number;
+  x?: number;
+  y?: number;
+  scale?: number;
+  width?: number;
+  opacity?: number;
+  keyframes?: Keyframes;
+  transition?: TransitionSpec;
+  grade?: boolean | Grade;
+  beauty?: boolean;
+  /** Video: hold the first frame for the whole item (freeze frame). */
+  freeze?: boolean;
+  /** Video: snap zoom (e.g. 1.12) in the first frames of the item. */
+  punch?: number;
+  /** Text: highlight colour for the karaoke loop. */
+  karaokeColor?: string;
+  volume?: number;
+  fadeIn?: number;
+  fadeOut?: number;
+  in?: string;
+  out?: string;
+  loop?: string;
+  // text
+  text?: string;
+  runs?: { text: string; color?: string; size?: number; font?: string }[];
+  size?: number;
+  color?: string;
+  font?: string;
+  align?: 'left' | 'center' | 'right';
+  tracking?: number;
+  italic?: boolean;
+  stroke?: { color?: string; width?: number };
+  bg?: boolean | { color?: string; alpha?: number; radius?: number };
+  shadow?: false | number | { alpha?: number; color?: string };
+};
+
+export type Track = { type: 'video' | 'image' | 'text' | 'audio'; name?: string; items: Item[]; hidden?: boolean };
+
+// Durations in seconds and grade values read from the skill's tpl.json.
+export type TplMeta = { anim: Record<string, number>; trans: Record<string, number>; grade: Grade };
+
+export type RenderProps = {
+  canvas: [number, number];
+  fps: number;
+  durationInFrames: number;
+  font?: string;
+  grade?: boolean | Grade;
+  tracks: Track[];
+  tpl: TplMeta;
+  audio: string | null;
+  /** Editor preview: audio clips played one by one instead of the mastered mix. */
+  audioTracks?: Track[];
+};

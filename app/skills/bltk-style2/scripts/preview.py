@@ -54,7 +54,7 @@ def hex_rgba(h, a=255):
 
 
 def capcut_font(fp, size):
-    """PIL font at the em CapCut renders: ascent+descent = 0.922 * size for every font (app/scripts/calib_text.py)."""
+    """PIL font at the em CapCut renders: ascent+descent = 0.922 * size for every font (measured against CapCut exports)."""
     a, d = ImageFont.truetype(fp, 100).getmetrics()
     return ImageFont.truetype(fp, max(8.0, size * 0.922 * 100 / (a + d)))
 

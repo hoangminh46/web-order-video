@@ -1,0 +1,147 @@
+// Finished-MP4 renders, one row per request in `renders`, run by renderer/render.mjs in a child process.
+// The result is output/final.mp4 of the order, so versions and downloads treat it like any other output.
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const RENDER_SCRIPT = path.join(APP_ROOT, 'renderer', 'render.mjs');
+export const FINAL_NAME = 'final.mp4';
+const ACTIVE = ['queued', 'running'];
+
+const orderDir = (config, id) => path.join(config.dataDir, 'orders', String(id));
+export const planPathOf = (config, id) => path.join(orderDir(config, id), 'capcut', 'plan.json');
+export const planHash = (file) => (fs.existsSync(file) ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null);
+
+function killTree(child) {
+  if (process.platform === 'win32') {
+    const res = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+    if (res.status !== 0) child.kill();
+  } else {
+    child.kill('SIGTERM');
+  }
+}
+
+export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS renders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'queued',
+      progress INTEGER NOT NULL DEFAULT 0,
+      plan_hash TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      started_at TEXT,
+      finished_at TEXT
+    );
+  `);
+  // A render cut off by a restart simply runs again.
+  db.exec(`UPDATE renders SET status = 'queued', progress = 0, started_at = NULL WHERE status = 'running'`);
+
+  const latest = db.prepare('SELECT * FROM renders WHERE order_id = ? ORDER BY id DESC LIMIT 1');
+  const running = new Map();
+  let stopped = false;
+  const limit = () => Math.max(1, Number(config.maxConcurrentRenders) || 1);
+
+  const finish = (id, status, error = null) => db.prepare(
+    `UPDATE renders SET status = ?, error = ?, finished_at = datetime('now') WHERE id = ? AND status IN ('queued', 'running')`,
+  ).run(status, error, id);
+
+  function start(job) {
+    const dir = orderDir(config, job.order_id);
+    const plan = planPathOf(config, job.order_id);
+    const output = path.join(dir, 'output');
+    fs.mkdirSync(output, { recursive: true });
+    const target = path.join(output, FINAL_NAME);
+    const tmp = path.join(dir, 'work', `final-${job.id}.mp4`);
+    fs.mkdirSync(path.dirname(tmp), { recursive: true });
+    db.prepare(`UPDATE renders SET status = 'running', started_at = datetime('now'), progress = 0 WHERE id = ?`).run(job.id);
+
+    // RENDER_CONCURRENCY in the environment reaches render.mjs as is.
+    const child = spawn(process.execPath, [script, plan, tmp], { cwd: path.dirname(script), windowsHide: true });
+    const state = { child, cancelled: false, log: '' };
+    running.set(job.id, state);
+    const onData = (chunk) => {
+      state.log = (state.log + chunk).slice(-4000);
+      const pct = [...String(chunk).matchAll(/render (\d+)%/g)].pop();
+      if (pct) db.prepare('UPDATE renders SET progress = ? WHERE id = ?').run(Math.min(99, Number(pct[1])), job.id);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    // render.mjs writes <out>.part.mp4 and renames it when complete.
+    const cleanup = () => { fs.rmSync(tmp, { force: true }); fs.rmSync(`${tmp}.part.mp4`, { force: true }); };
+    child.on('close', (code) => {
+      running.delete(job.id);
+      if (stopped) return cleanup();
+      if (state.cancelled) {
+        cleanup();
+        finish(job.id, 'cancelled');
+      } else if (code === 0 && fs.existsSync(tmp)) {
+        fs.renameSync(tmp, target);
+        db.prepare(`UPDATE renders SET progress = 100 WHERE id = ?`).run(job.id);
+        finish(job.id, 'done');
+      } else {
+        cleanup();
+        const reason = state.log.split('\n').filter((l) => /lỗi|error|Không thấy/i.test(l)).pop() || state.log.trim().split('\n').pop() || `mã thoát ${code}`;
+        finish(job.id, 'failed', reason.slice(0, 500));
+      }
+      tick();
+    });
+  }
+
+  function tick() {
+    while (!stopped && running.size < limit()) {
+      const next = db.prepare(`SELECT * FROM renders WHERE status = 'queued' ORDER BY id LIMIT 1`).get();
+      if (!next) return;
+      if (!fs.existsSync(planPathOf(config, next.order_id))) {
+        finish(next.id, 'failed', 'Order chưa có plan.json.');
+        continue;
+      }
+      start(next);
+    }
+  }
+
+  return {
+    tick,
+    /** Queues a render of the order's current plan; an earlier one still waiting or running is replaced. */
+    enqueue(orderId) {
+      const plan = planPathOf(config, orderId);
+      if (!fs.existsSync(plan)) return null;
+      this.cancel(orderId);
+      const { lastInsertRowid } = db.prepare('INSERT INTO renders (order_id, plan_hash) VALUES (?, ?)').run(orderId, planHash(plan));
+      tick();
+      return db.prepare('SELECT * FROM renders WHERE id = ?').get(lastInsertRowid);
+    },
+    cancel(orderId) {
+      for (const job of db.prepare(`SELECT * FROM renders WHERE order_id = ? AND status IN ('queued', 'running')`).all(orderId)) {
+        const state = running.get(job.id);
+        if (state) {
+          state.cancelled = true;
+          killTree(state.child);
+        } else {
+          finish(job.id, 'cancelled');
+        }
+      }
+    },
+    /** What the order page shows: the newest render and whether output/final.mp4 still matches the plan. */
+    status(orderId) {
+      const plan = planPathOf(config, orderId);
+      const job = latest.get(orderId) ?? null;
+      const final = path.join(orderDir(config, orderId), 'output', FINAL_NAME);
+      const hasFinal = fs.existsSync(final);
+      const lastDone = db.prepare(`SELECT plan_hash FROM renders WHERE order_id = ? AND status = 'done' ORDER BY id DESC LIMIT 1`).get(orderId);
+      return {
+        available: fs.existsSync(plan),
+        job: job && { id: job.id, status: job.status, progress: job.progress, error: job.error, active: ACTIVE.includes(job.status) },
+        final: hasFinal ? { path: FINAL_NAME, size: fs.statSync(final).size, stale: lastDone?.plan_hash !== planHash(plan) } : null,
+      };
+    },
+    stop() {
+      stopped = true;
+      for (const state of running.values()) killTree(state.child);
+    },
+  };
+}

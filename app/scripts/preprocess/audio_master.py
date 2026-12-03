@@ -116,7 +116,7 @@ def mix_plan(plan, total, mix_wav):
     idx = 1
 
     for tr in plan.get("tracks", []):
-        if tr.get("type") not in ("video", "audio"):
+        if tr.get("type") not in ("video", "audio") or tr.get("hidden"):  # hidden: muted in the web editor
             continue
         for it in tr.get("items", []):
             vol = float(it.get("volume") if "volume" in it else (1.0 if tr["type"] == "video" else 0.6))

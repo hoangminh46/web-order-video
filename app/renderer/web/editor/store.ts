@@ -1,0 +1,91 @@
+// Editor state in one small store (React reads it through useStore), with undo and redo of the plan.
+import { useSyncExternalStore } from 'react';
+import type { Plan } from './ops.ts';
+
+export type Info = Record<string, { dur?: number | null; w?: number | null; h?: number | null } | null>;
+export type LibItem = { group: string; name: string; path: string; url: string; dur?: number | null; w?: number | null; h?: number | null };
+
+export type State = {
+  orderId: number;
+  title: string;
+  plan: Plan;
+  /** plan.json content hash the next save replaces. */
+  base: string;
+  media: Record<string, string>;
+  info: Info;
+  tpl: { anim: Record<string, number>; trans: Record<string, number>; grade: Record<string, number> };
+  fonts: LibItem[];
+  locked: boolean;
+  selected: string | null;
+  time: number;
+  playing: boolean;
+  pps: number;
+  snap: boolean;
+  dirty: boolean;
+  saving: boolean;
+  message: { kind: 'error' | 'ok'; text: string } | null;
+  past: Plan[];
+  future: Plan[];
+};
+
+let state: State;
+const listeners = new Set<() => void>();
+
+export const get = () => state;
+export function set(patch: Partial<State>) {
+  state = { ...state, ...patch };
+  for (const l of listeners) l();
+}
+export const init = (s: State) => {
+  state = s;
+};
+export function useStore<T>(pick: (s: State) => T): T {
+  return useSyncExternalStore((l) => {
+    listeners.add(l);
+    return () => listeners.delete(l);
+  }, () => pick(state));
+}
+
+let lastKey = '';
+let lastAt = 0;
+
+/**
+ * Changes the plan as one undo step. Edits sharing `key` within 2 seconds (typing in a field) merge into one step.
+ */
+export function edit(fn: (p: Plan) => Plan, key = '') {
+  const next = fn(state.plan);
+  if (next === state.plan) return;
+  const now = Date.now();
+  const merge = key && key === lastKey && now - lastAt < 2000;
+  lastKey = key;
+  lastAt = now;
+  set({ plan: next, past: merge ? state.past : [...state.past.slice(-99), state.plan], future: [], dirty: true });
+}
+
+/** A drag: the plan at its start, live updates computed from it, one undo step at the end. */
+export function gesture() {
+  const start = state.plan;
+  lastKey = '';
+  return {
+    start,
+    update(fn: (p: Plan) => Plan) {
+      const plan = fn(start);
+      set({ plan, dirty: state.dirty || plan !== start });
+    },
+    end() {
+      if (state.plan !== start) set({ past: [...state.past.slice(-99), start], future: [] });
+    },
+  };
+}
+
+export function undo() {
+  const prev = state.past.at(-1);
+  if (!prev) return;
+  set({ plan: prev, past: state.past.slice(0, -1), future: [state.plan, ...state.future], dirty: true });
+}
+
+export function redo() {
+  const next = state.future[0];
+  if (!next) return;
+  set({ plan: next, past: [...state.past, state.plan], future: state.future.slice(1), dirty: true });
+}

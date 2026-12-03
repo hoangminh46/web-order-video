@@ -127,6 +127,9 @@ const RENDER_RULE = '- Nếu render bằng HyperFrames, luôn thêm `--workers 1
 // The demo is only for reviewing the edit; the finished export comes from CapCut, and a full-quality render cost six minutes and 212 MB.
 const DEMO_RULE = '- Video demo chỉ để xem trước nên phải nhẹ: một file duy nhất, cạnh dài tối đa 1280 px, H.264 preset veryfast CRF 28, trừ khi prompt yêu cầu khác. Chỉ render lại khi lần trước có lỗi thật. Nếu skill có sẵn chế độ nháp thì dùng chế độ đó.';
 
+/** A CapCut project is made only when the order asks for one, or when the skill writes nothing but a CapCut project. */
+export const wantsCapcut = (order, skill) => Boolean(order?.capcut_export) || skill?.capcutMode === 'native';
+
 // The tool only writes inside the order, so a CapCut left open cannot overwrite the edit; the server installs it once CapCut closes.
 function capcutRule(order, outputDir, skill, enabledSkills = []) {
   const dir = path.join(path.dirname(outputDir), 'capcut');
@@ -144,6 +147,13 @@ function capcutRule(order, outputDir, skill, enabledSkills = []) {
   const steps = isNative
     ? `Với skill này: ${native}`
     : `Chạy \`${tool} help\` để xem định dạng, viết \`${path.join(dir, 'plan.json')}\` từ đúng các quyết định edit đã dùng cho video demo, rồi chạy \`${tool} build "${path.join(dir, 'plan.json')}"\` và sửa đến khi hết lỗi.${tplHint}${autoNativeHint}`;
+  if (!wantsCapcut(order, skill)) {
+    return `- BẮT BUỘC: toàn bộ bản edit nằm trong \`${path.join(dir, 'plan.json')}\`, mỗi đoạn cắt A-roll, B-roll, dòng chữ, đồ hoạ (PNG nền trong, chuyển động bằng keyframe), SFX và nhạc là một item riêng. Web dùng đúng file này để xem trước, cho người dùng chỉnh sửa và xuất MP4, nên không đưa video đã ghép sẵn cả bản edit vào đó.
+- ${steps} Lệnh build ở đây chỉ để kiểm tra plan; order này không xuất project CapCut nên không nhắc tới CapCut trong báo cáo.
+- File trong plan phải nằm trong thư mục order hoặc là file nguồn, và không được xoá sau đó.
+${DEMO_RULE}
+- Hiệu ứng không dựng lại được bằng các lớp của plan (3D, hạt, chữ viết tay...): xuất đúng hiệu ứng đó thành một clip ngắn trên track riêng, và liệt kê trong báo cáo.`;
+  }
   return `- BẮT BUỘC với mọi style: ngoài video demo, phải xuất project CapCut trong đó từng element là một lớp riêng sửa được. Mỗi đoạn cắt A-roll, mỗi B-roll, mỗi dòng chữ (chữ gốc của CapCut, không đốt vào hình), mỗi đồ hoạ (một PNG nền trong riêng, chuyển động bằng keyframe), mỗi SFX và nhạc đều phải là một item riêng. Không đưa video đã ghép sẵn cả bản edit vào project.
 - ${steps}
 - Chữ trong project phải dùng đúng font đã dùng trong video demo: khai báo đúng file .ttf hoặc .otf đó. Nếu demo dùng font web như woff2 thì đổi sang .ttf cùng họ chữ, chép font vào thư mục capcut của order, và nêu trong báo cáo nếu không có đúng font.
@@ -203,7 +213,7 @@ function multimodalAuditRule(order, outputDir, options = {}, { includeInputAudio
   if (includeDemoAudit) {
     const demoMp4 = path.join(outputDir, 'demo.mp4');
     // The 360x640 frames of a CRF 28 demo cannot show surface dirt or source blur; the B-roll index checks those on the grids.
-    lines.push(`- TỰ KIỂM DUYỆT THÀNH PHẨM (Multimodal): Sau khi render xong video demo (thường là \`${demoMp4}\`), BẮT BUỘC đọc hết các ảnh \`demo_qa_*.jpg\` mà render_plan_demo.py in đường dẫn ra (khung chụp từ chính video demo lúc mỗi chữ vào = TEXT và mỗi nhịp cắt = CUT, có ghi giây) để kiểm tra chữ có đè mặt/thân/tóc người nói, cụm nhiều pill/chữ có cân đối khi hiện đủ, chữ trắng có chìm trên nền sản phẩm sáng không, khung có bị đen hay lệch Safe-Zone không; đọc dòng \`Âm thanh:\` và các \`[WARN]\` khi render. Ảnh QA nhỏ và demo nén mạnh nên KHÔNG dùng chúng để chấm độ nét hay độ sạch bề mặt sản phẩm (việc đó đã làm ở bước lập chỉ mục B-roll). Nếu công cụ của bạn đọc được video thì xem và nghe thêm file video demo (nếu dưới 50 MB) để kiểm tra 3 giây đầu có lặp/vấp không, chữ có tắt đúng lúc dứt câu (không trễ sang ý sau) không, nhạc nền/SFX có át thoại không. Nếu phát hiện lỗi, tự sửa \`plan.json\` (hoặc kịch bản dựng), build lại CapCut và render lại video demo; tối đa ${MAX_AUDIT_ROUNDS} vòng sửa như vậy. Hết ${MAX_AUDIT_ROUNDS} vòng mà còn lỗi thì dừng, giữ bản tốt nhất và liệt kê lỗi còn lại trong báo cáo.`);
+    lines.push(`- TỰ KIỂM DUYỆT THÀNH PHẨM (Multimodal): Sau khi render xong video demo (thường là \`${demoMp4}\`), BẮT BUỘC đọc hết các ảnh \`demo_qa_*.jpg\` mà lệnh render demo (\`render.mjs --draft\`) in đường dẫn ra (khung chụp từ chính video demo lúc mỗi chữ vào = TEXT và mỗi nhịp cắt = CUT, có ghi giây) để kiểm tra chữ có đè mặt/thân/tóc người nói, cụm nhiều pill/chữ có cân đối khi hiện đủ, chữ trắng có chìm trên nền sản phẩm sáng không, khung có bị đen hay lệch Safe-Zone không; đọc dòng \`Âm thanh:\` và các \`[WARN]\` khi render. Ảnh QA nhỏ và demo nén mạnh nên KHÔNG dùng chúng để chấm độ nét hay độ sạch bề mặt sản phẩm (việc đó đã làm ở bước lập chỉ mục B-roll). Nếu công cụ của bạn đọc được video thì xem và nghe thêm file video demo (nếu dưới 50 MB) để kiểm tra 3 giây đầu có lặp/vấp không, chữ có tắt đúng lúc dứt câu (không trễ sang ý sau) không, nhạc nền/SFX có át thoại không. Nếu phát hiện lỗi, tự sửa \`plan.json\` (hoặc kịch bản dựng), build lại CapCut và render lại video demo; tối đa ${MAX_AUDIT_ROUNDS} vòng sửa như vậy. Hết ${MAX_AUDIT_ROUNDS} vòng mà còn lỗi thì dừng, giữ bản tốt nhất và liệt kê lỗi còn lại trong báo cáo.`);
   }
   if (!lines.length) return '';
   const checks = [
@@ -295,14 +305,23 @@ export function buildRevisionPrompt(order, files, outputDir, request, options = 
 
 `
     : '';
-  const revision = `${restored}Người dùng đã xem bản demo và yêu cầu sửa:
+  const edited = options.planEdits
+    ? `Lưu ý: người dùng đã tự sửa video trên trình chỉnh sửa web sau lượt trước của bạn, nên \`capcut/plan.json\` hiện tại là bản đúng (bản bạn để lại lần trước nằm ở \`work/plan.agent.json\`). Những chỗ đã sửa:
+${options.planEdits}
+Ở lượt này KHÔNG chạy lại \`plan.py\` hay bất kỳ bước nào sinh lại \`plan.json\` từ đầu, vì sẽ xoá các chỗ người dùng đã sửa. Sửa trực tiếp \`capcut/plan.json\` hiện tại và giữ nguyên các chỗ người dùng đã sửa, trừ khi yêu cầu bên dưới bảo đổi. Sau đó vẫn chạy kiểm tra như thường (\`preview.py\` trên plan.json nếu skill có, \`capcut.mjs build\`, \`render.mjs --draft\` và đọc ảnh kiểm duyệt).
+
+`
+    : '';
+  const revision = `${restored}${edited}Người dùng đã xem bản demo và yêu cầu sửa:
 ${request}
 
 Quy tắc cho lần sửa này:
 - Sửa trực tiếp trên sản phẩm đã làm ở lượt trước. Không tạo project mới, không tạo bản sao.
-- Project CapCut phải khớp với bản sửa: cập nhật plan.json rồi build lại, hoặc nếu dùng skill tự ghi project thì sửa bằng cách của skill trên project \`${STAGE_NAME}\`.
+${wantsCapcut(order, skill)
+    ? `- Project CapCut phải khớp với bản sửa: cập nhật plan.json rồi build lại, hoặc nếu dùng skill tự ghi project thì sửa bằng cách của skill trên project \`${STAGE_NAME}\`.`
+    : '- Bản sửa phải nằm trong `capcut/plan.json`: cập nhật plan.json rồi build lại để kiểm tra.'}
 ${capcutRule(order, outputDir, skill, enabledSkills)}
-- Nếu render lại, ghi đè đúng file sản phẩm cũ trong ${outputDir}, không tạo thêm file tên khác như -v2. Nếu skill có \`preview.py\`, chạy lại cả \`preview.py\` lẫn \`render_plan_demo.py\` rồi đọc hết ảnh kiểm duyệt mới (\`preview_*.jpg\` và \`demo_qa_*.jpg\`) trước khi kết thúc.
+- Nếu render lại, ghi đè đúng file sản phẩm cũ trong ${outputDir}, không tạo thêm file tên khác như -v2. Nếu skill có \`preview.py\`, chạy lại cả \`preview.py\` lẫn \`render.mjs --draft\` rồi đọc hết ảnh kiểm duyệt mới (\`preview_*.jpg\` và \`demo_qa_*.jpg\`) trước khi kết thúc.
 - Không dừng lại chờ trả lời trong lúc chạy. Nếu còn phân vân, hãy tự chọn phương án hợp lý rồi nêu câu hỏi ở mục **Câu hỏi:** của báo cáo; người dùng sẽ trả lời ở tin nhắn sau.
 - Vẫn không sửa hay xoá file video nguồn và B-roll.
 ${RENDER_RULE}
@@ -329,7 +348,7 @@ export function buildStoryboardPrompt(order, files, outputDir, request, options 
     ? `${request}
 
 Quy tắc cho lượt này:
-- Giờ dựng video theo đúng \`storyboard.json\` đã duyệt, theo quy trình của skill (viết \`plan.py\`, xuất CapCut, render demo). Đọc lại file này: cảnh người duyệt đổi đã được ghi sẵn vào \`shots\`, còn \`alts\` chỉ là cảnh dự phòng, không dựng. Không viết lại kịch bản; chỗ nào buộc phải lệch thì nêu lý do trong báo cáo.
+- Giờ dựng video theo đúng \`storyboard.json\` đã duyệt, theo quy trình của skill (viết \`plan.py\`, xuất plan.json${wantsCapcut(order, skill) ? ' và project CapCut' : ''}, render demo). Đọc lại file này: cảnh người duyệt đổi đã được ghi sẵn vào \`shots\`, còn \`alts\` chỉ là cảnh dự phòng, không dựng. Không viết lại kịch bản; chỗ nào buộc phải lệch thì nêu lý do trong báo cáo.
 - Ghi video demo vào thư mục: ${outputDir}
 ${capcutRule(order, outputDir, skill, enabledSkills)}
 ${RENDER_RULE}

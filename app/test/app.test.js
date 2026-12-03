@@ -745,7 +745,7 @@ test('storyboard.py rejects a line that differs from the transcript and a shot f
   fs.rmSync(work, { recursive: true, force: true });
 });
 
-test('render_plan_demo.py picks QA frames at text entries and cuts and writes contact sheets', () => {
+test('qa_frames.py picks QA frames at text entries and cuts and writes contact sheets', () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-qa-'));
   const mp4 = path.join(work, 'demo.mp4');
   const ff = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=270x480:rate=30:duration=3', '-pix_fmt', 'yuv420p', mp4]);
@@ -756,7 +756,7 @@ test('render_plan_demo.py picks QA frames at text entries and cuts and writes co
     { type: 'audio', items: [{ at: 0, dur: 3 }] },
   ] };
   const code = `import json, sys; sys.path.insert(0, ${JSON.stringify(path.join(APP_ROOT, 'scripts', 'preprocess'))})
-import render_plan_demo as r
+import qa_frames as r
 times = r.qa_times(json.loads(sys.argv[1]), 3.0)
 stagger = r.qa_times({"tracks": [{"type": "text", "items": [{"at": 0.0, "dur": 1.6}, {"at": 0.45, "dur": 1.15}, {"at": 0.9, "dur": 0.7}]}]}, 2.0)
 print(json.dumps({"times": times, "stagger": stagger, "sheets": r.qa_sheets(sys.argv[2], times * 3)}))`;

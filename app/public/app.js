@@ -1158,6 +1158,8 @@ function orderForm(order, onDone) {
     placeholder: 'Ví dụ: BANLETAIKHO, bồn cầu VF-1862, Eco-X, 3.990.000đ, 123 Nguyễn Trãi',
   }, order?.glossary ?? '');
   const review = h('input', { type: 'checkbox', name: 'storyboard_review', checked: Boolean(order?.storyboard_review) });
+  // Off by default: the video is edited and exported on the web; CapCut is only an extra copy to edit there.
+  const capcutExport = h('input', { type: 'checkbox', name: 'capcut_export', checked: Boolean(order?.capcut_export), disabled: !state.capcut });
   const aRoll = rollInput('A-roll', 'cảnh người nói', 'video');
   const bRoll = rollInput('B-roll', 'cảnh chèn', 'film');
   const voice = rollInput('Giọng đọc', 'file ghi âm, tuỳ chọn', 'mic');
@@ -1226,6 +1228,7 @@ function orderForm(order, onDone) {
         ...(runnerSelect ? { runner: runnerSelect.value } : {}),
         brief: prompt.value,
         ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
+        capcut_export: capcutExport.checked,
       };
       try {
         const saved = await api(order ? `/orders/${order.id}` : '/orders', { method: order ? 'PATCH' : 'POST', body });
@@ -1263,6 +1266,11 @@ function orderForm(order, onDone) {
   review ? h('div', { class: 'check-field' },
     h('label', { class: 'check-label' }, review, h('span', {}, 'Duyệt kịch bản trước khi dựng')),
     helpTip(`${runnerName()} sẽ lên kịch bản trước để bạn xem và duyệt, rồi mới dựng video.`)) : null,
+  h('div', { class: 'check-field' },
+    h('label', { class: 'check-label' }, capcutExport, h('span', {}, 'Xuất thêm project CapCut')),
+    helpTip(state.capcut
+      ? 'Ngoài video trên web, làm thêm một project CapCut để sửa tiếp trong CapCut. Hiệu ứng nào CapCut không có sẽ được đổi sang hiệu ứng gần nhất.'
+      : 'Máy chủ chưa cài CapCut nên không xuất được project CapCut. Video vẫn được làm, sửa và xuất MP4 trên web như thường.')),
   error,
   progressLabel,
   progress,
@@ -1551,6 +1559,78 @@ function renderDemo(order) {
       }, 'Xem') : null,
       h('a', { class: 'button small', href: urlOf(file) }, 'Tải về')))) : null,
   ];
+}
+
+// The finished MP4 (output/final.mp4) is rendered from the plan on request, without CapCut.
+function renderExport(order) {
+  const r = order.render;
+  if (!r?.available) return null;
+  const job = r.job;
+  const busy = ACTIVE.includes(order.status);
+  const start = act(r.final ? 'Xuất lại MP4' : 'Xuất MP4', async () => {
+    await api(`/orders/${order.id}/render`, { method: 'POST' });
+    await reloadOrder();
+  }, 'primary small');
+  start.disabled = busy || Boolean(job?.active);
+  const finalUrl = `${API_BASE}/orders/${order.id}/output?path=${encodeURIComponent(r.final?.path ?? '')}`;
+  return h('section', { class: 'card stack export-card' },
+    h('div', { class: 'row export-head' },
+      h('strong', {}, 'Video thành phẩm'),
+      h('div', { class: 'row end' },
+        h('button', { type: 'button', class: 'ghost small', onclick: () => openPreview(order) }, 'Xem trước'),
+        busy ? null : h('a', { class: 'button small', href: `/editor.html#${order.id}`, title: 'Sửa chữ, cắt ghép, hiệu ứng, âm thanh ngay trên web' }, 'Chỉnh sửa'),
+        start)),
+    !busy && state.capcut && !order.capcut_export ? h('div', { class: 'row' },
+      act('Xuất thêm project CapCut', async () => {
+        await api(`/orders/${order.id}/capcut/export`, { method: 'POST' });
+        await reloadOrder();
+      }, 'ghost small'),
+      h('span', { class: 'muted small' }, 'Để sửa tiếp trong CapCut. Các lần sửa sau cũng cập nhật vào project đó.')) : null,
+    job?.active ? h('div', { class: 'progress-row' },
+      h('span', { class: 'muted small nowrap' }, job.status === 'queued' ? 'Đang chờ xuất' : 'Đang xuất MP4'),
+      h('progress', { max: 100, value: job.progress }),
+      h('span', { class: 'progress-value' }, `${job.progress}%`),
+      act('Huỷ', async () => {
+        await api(`/orders/${order.id}/render/cancel`, { method: 'POST' });
+        await reloadOrder();
+      }, 'ghost small')) : null,
+    job?.status === 'failed' ? h('p', { class: 'error' }, `Xuất MP4 lỗi: ${job.error ?? ''}`) : null,
+    r.final ? h('div', { class: 'file-row' },
+      h('span', { class: 'file-name' }, `${r.final.path} · ${formatSize(r.final.size)}`),
+      h('a', { class: 'button small', href: finalUrl }, 'Tải MP4')) : null,
+    r.final?.stale && !job?.active ? h('p', { class: 'muted small' }, 'Plan đã đổi sau lần xuất này: bấm "Xuất lại MP4" để có bản mới.') : null,
+    busy ? h('p', { class: 'muted small' }, 'Xuất MP4 được khi order chạy xong.') : null);
+}
+
+let playerScript = null;
+const loadPlayer = () => (playerScript ??= new Promise((resolve, reject) => {
+  const s = h('script', { src: '/player.js' });
+  s.onload = () => resolve(window.PlanPlayer);
+  s.onerror = () => { playerScript = null; reject(new Error('Không tải được trình xem trước.')); };
+  document.head.append(s);
+}));
+
+// Plays the plan itself with the same drawing code as the MP4 export, so edits show without rendering.
+async function openPreview(order) {
+  const stage = h('div', { class: 'preview-stage' }, h('p', { class: 'muted small' }, 'Đang chuẩn bị bản xem trước…'));
+  let unmount = null;
+  dialog.replaceChildren(h('div', { class: 'stack version-view' },
+    h('div', { class: 'storyboard-head' },
+      h('h2', {}, 'Xem trước'),
+      h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: () => dialog.close() }, icon('close'))),
+    h('p', { class: 'muted small' }, 'Dựng trực tiếp từ plan. Làm nét và làm mịn da chỉ hiện sau lần xuất MP4 đầu tiên.'),
+    stage));
+  dialog.addEventListener('close', () => { unmount?.(); dialog.replaceChildren(); }, { once: true });
+  dialog.showModal();
+  try {
+    const [player, props] = await Promise.all([loadPlayer(), api(`/orders/${order.id}/preview`)]);
+    if (!dialog.open) return;
+    stage.replaceChildren();
+    stage.style.aspectRatio = `${props.canvas[0]} / ${props.canvas[1]}`;
+    unmount = player.mount(stage, props);
+  } catch (err) {
+    stage.replaceChildren(h('p', { class: 'error' }, err.message));
+  }
 }
 
 const formatWhen = (iso) => new Date(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
@@ -2530,6 +2610,7 @@ async function showOrder(id) {
     banner: slot(''),
     capcut: slot(''),
     demo: slot('demo'),
+    export: slot(''),
     thread: slot('thread'),
     chatStatus: slot('chat-status'),
     composer: slot(''),
@@ -2544,7 +2625,7 @@ async function showOrder(id) {
     current.error,
     h('div', { class: 'order-grid' },
       h('div', { class: 'order-left' },
-        h('div', { class: 'demo-wrap' }, current.timeline.stage, current.demo)),
+        h('div', { class: 'demo-wrap' }, current.timeline.stage, current.demo, current.export)),
       h('div', { class: 'order-right' },
         h('section', { class: 'card chat' },
           h('div', { class: 'chat-head' },
@@ -2576,6 +2657,7 @@ function updateOrder(order) {
   patch(page.capcut, `${order.capcut_status}|${order.capcut_name}`, () => renderCapcut(order));
   // The player lives in the timeline, so rebuilding this list never interrupts it.
   patch(page.demo, JSON.stringify([order.outputs.map((file) => [file.path, file.size, file.isVideo]), order.status]), () => renderDemo(order));
+  patch(page.export, JSON.stringify([order.render, order.status, order.capcut_export]), () => renderExport(order));
 
   const threadKey = JSON.stringify([order.status, order.progress_label, order.brief, order.result_text, order.messages]);
   if (page.thread.dataset.key !== threadKey) {
@@ -3189,7 +3271,7 @@ async function poll() {
   try {
     let fetchedOrders = null;
     if (current?.kind === 'order') {
-      if (ACTIVE.includes(current.order.status)) {
+      if (ACTIVE.includes(current.order.status) || current.order.render?.job?.active) {
         const order = await api(`/orders/${current.id}`);
         if (page === current) updateOrder(order);
       }
@@ -3253,6 +3335,7 @@ async function start() {
   state.library = Boolean(library.configured);
   state.runners = runnersInfo.runners ?? {};
   state.defaultRunner = runnersInfo.default ?? 'claude';
+  state.capcut = Boolean(runnersInfo.capcut);
   syncGlobalOrders(initialOrders);
   const hash = location.hash || '#/orders';
   if (hash === '#/orders' || !hash.match(/^#\/(theme|sessions|skills|orders\/\d+)/)) {

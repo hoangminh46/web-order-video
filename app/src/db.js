@@ -121,9 +121,15 @@ export function openDb(dataDir) {
   addColumn('orders', 'glossary', "TEXT NOT NULL DEFAULT ''");
   // storyboard_status: NULL (no review), 'waiting' (not yet approved), 'approved' (build next), 'built'.
   addColumn('orders', 'storyboard_review', 'INTEGER NOT NULL DEFAULT 0');
+  // Set when someone saves capcut/plan.json from the web editor; cleared when the agent finishes a run on it.
+  addColumn('orders', 'plan_edited_at', 'TEXT');
   addColumn('orders', 'storyboard_status', 'TEXT');
   // Set when the owner puts an earlier version back, so the next revision knows the files changed under it.
   addColumn('orders', 'restored_from', 'INTEGER');
+  // Off by default: the video is made and exported on the web. Orders from before the option keep their CapCut project.
+  const hadCapcutExport = db.prepare('PRAGMA table_info(orders)').all().some((column) => column.name === 'capcut_export');
+  addColumn('orders', 'capcut_export', 'INTEGER NOT NULL DEFAULT 0');
+  if (!hadCapcutExport) db.exec('UPDATE orders SET capcut_export = 1 WHERE capcut_status IS NOT NULL');
   db.exec("UPDATE orders SET progress = 100 WHERE status = 'done' AND progress < 100");
   addColumn('sessions', 'client_id', 'INTEGER');
   return db;

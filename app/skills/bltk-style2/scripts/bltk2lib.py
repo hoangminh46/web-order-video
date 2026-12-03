@@ -338,7 +338,7 @@ def text_w(text, font="M", size=80, italic=True):
 _LH = {}
 
 
-CAPCUT_LINE = 0.922  # CapCut renders every font with ascent+descent = 0.922 * size (app/scripts/calib_text.py)
+CAPCUT_LINE = 0.922  # CapCut renders every font with ascent+descent = 0.922 * size (measured against CapCut exports)
 
 
 def _metric_lh(font):

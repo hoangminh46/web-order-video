@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { buildDraft, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
+import { buildDraft, forCapcut, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
 import { buildArgs, buildPrompt } from '../src/claude.js';
 import { adminStylesMap } from '../src/skills.js';
 
@@ -270,8 +270,8 @@ async function waitUntil(id, check) {
   assert.fail(`order ${id} never reached the expected state`);
 }
 
-async function startOrder(title, brief) {
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title, brief } });
+async function startOrder(title, brief, capcutExport = true) {
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title, brief, capcut_export: capcutExport } });
   await uploadSource(order.id);
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   return order;
@@ -313,7 +313,7 @@ test('a run that skips the project is asked once more, then reported as missing'
 });
 
 test('an untouched pre-seeded draft does not count as a built CapCut project', async () => {
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Seed thôi', brief: 'MODE_OK' } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Seed thôi', brief: 'MODE_OK', capcut_export: true } });
   await uploadSource(order.id);
   const stage = stageOf(order.id);
   const { buildDraft, stageDraft } = await import('../src/capcut.js');
@@ -363,6 +363,80 @@ test('an unchanged project does not ask to overwrite again', async () => {
   const done = await waitUntil(order.id, (o) => o.status === 'done' && o.messages.length === 2);
   assert.equal(done.capcut_status, 'installed');
   assert.equal(fs.statSync(stagedDraftFile(stageOf(order.id))).size, before2);
+});
+
+test('without the CapCut option nothing is asked of the agent or installed, and the project can be exported later', async () => {
+  const order = await startOrder('Chỉ web', 'MODE_CAPCUT', false);
+  const done = await waitUntil(order.id, (o) => o.status === 'done');
+  assert.equal(done.capcut_export, 0);
+  assert.equal(done.capcut_status, null);
+  assert.equal(done.messages.length, 0, 'no retry asking for a CapCut project');
+  const prompt = fs.readFileSync(path.join(dir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
+  assert.doesNotMatch(prompt, /BẮT BUỘC với mọi style/);
+  assert.match(prompt, /không xuất project CapCut/);
+
+  // Turned on afterwards: the server builds the project from plan.json itself, leaving hidden tracks out.
+  const font = path.join(dir, 'demo.ttf');
+  fs.writeFileSync(font, 'font');
+  fs.writeFileSync(path.join(stageOf(order.id), 'plan.json'), JSON.stringify({
+    canvas: [1080, 1920],
+    font,
+    tracks: [
+      { type: 'text', name: 'Chữ', items: [{ text: 'xin chào', at: 0, dur: 1, in: 'letter-drop' }] },
+      { type: 'text', name: 'Ẩn', hidden: true, items: [{ at: 0, dur: 1 }] },
+    ],
+  }));
+  const exported = await call(`/api/orders/${order.id}/capcut/export`, { method: 'POST' });
+  assert.equal(exported.status, 200, JSON.stringify(exported.data));
+  assert.equal(exported.data.capcut_export, 1);
+  assert.equal(exported.data.capcut_status, 'installed');
+  const draft = JSON.parse(fs.readFileSync(path.join(drafts, `Order ${order.id} - Chỉ web`, 'draft_content.json'), 'utf8'));
+  assert.equal(draft.tracks.filter((t) => t.type === 'text').length, 1);
+
+  // A plan CapCut cannot take leaves the option as it was.
+  const other = await startOrder('Plan lỗi', 'MODE_OK', false);
+  await waitUntil(other.id, (o) => o.status === 'done');
+  fs.writeFileSync(path.join(stageOf(other.id), 'plan.json'), JSON.stringify({ canvas: [1080, 1920], tracks: [{ type: 'text', items: [{ text: 'x', at: 0, dur: 1 }] }] }));
+  const failed = await call(`/api/orders/${other.id}/capcut/export`, { method: 'POST' });
+  assert.equal(failed.status, 400);
+  assert.match(failed.data.error, /font/);
+  assert.equal((await call(`/api/orders/${other.id}`)).data.capcut_export, 0);
+});
+
+test('effects CapCut lacks become the nearest CapCut one, or are left out when there is none', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-map-'));
+  try {
+    const tplPath = path.join(tmp, 'tpl.json');
+    fs.writeFileSync(tplPath, JSON.stringify({ anim: {}, trans: { 'Delay Zoom': { id: 'T', name: 'Delay Zoom', duration: 400000 } } }));
+    const { plan, dropped } = forCapcut({
+      canvas: [1080, 1920],
+      template: tplPath,
+      tracks: [
+        { type: 'video', name: 'A-roll', items: [
+          { file: anyFile, at: 0, dur: 2, transition: { name: 'iris', dur: 0.5 } },
+          { file: anyFile, at: 2, dur: 2, transition: 'whip' },
+          { file: anyFile, at: 4, dur: 2, transition: 'Delay Zoom' },
+        ] },
+        { type: 'text', name: 'Chữ', items: [{ text: 'a', at: 0, dur: 1, in: 'letter-drop', out: 'blur-slide', loop: 'karaoke' }, { text: 'b', at: 1, dur: 1, in: 'Thu nhỏ 2', out: 'gõ sai' }] },
+        { type: 'audio', name: 'Ẩn', hidden: true, items: [{ file: anyFile, at: 0, dur: 1 }] },
+        { type: 'image', name: 'Trống', items: [] },
+      ],
+    });
+    assert.deepEqual(plan.tracks.map((t) => t.name), ['A-roll', 'Chữ']);
+    const [a, b, c] = plan.tracks[0].items;
+    assert.deepEqual(a.transition, { name: 'Delay Zoom', dur: 0.5 });
+    assert.equal(b.transition, undefined, 'whip has nothing close in this template');
+    assert.equal(c.transition, 'Delay Zoom');
+    const [t1, t2] = plan.tracks[1].items;
+    assert.equal(t1.in, 'Rơi hiện ra');
+    assert.equal(t1.out, 'Mờ hiện ra', 'blur-slide falls back to Fade In, named in Vietnamese here');
+    assert.equal(t1.loop, 'Phóng to chữ');
+    assert.equal(t2.in, 'Thu nhỏ 2');
+    assert.equal(t2.out, 'gõ sai', 'an unknown name is kept so validatePlan reports it');
+    assert.deepEqual(dropped, ['whip']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test('text background sets check_flag bit 16, writes style shadows, clears missing cache paths, skips covered beauty, and sets 30fps', () => {

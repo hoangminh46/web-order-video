@@ -1,0 +1,305 @@
+// Properties of the selected item, by kind. Typing in a field is one undo step per field.
+import React from 'react';
+import { type EffectInfo, TEXT_ANIMS, TEXT_LOOPS, TRANSITIONS } from '../../src/registry.ts';
+import type { Keyframes, Points } from '../../src/types.ts';
+import { patchSelected, removeSelected, duplicateSelected, splitAtPlayhead } from './actions.ts';
+import { baseName, fmt } from './api.ts';
+import { arollIndex, endOf, type EItem, findItem, moveItem, r3, trimItem, voiceIndexes } from './ops.ts';
+import { seek } from './Preview.tsx';
+import { edit, get, set, useStore } from './store.ts';
+
+/** A registry effect is stored under its CapCut name when that is one of its names, else its own id. */
+export const effectName = (key: string, info: EffectInfo) => (info.aliases.includes(info.capcut) ? info.capcut : key);
+
+function Num({ label, value, onChange, step = 1, min, max, unit, disabled }: {
+  label: string; value: number | undefined; onChange: (v: number) => void; step?: number; min?: number; max?: number; unit?: string; disabled?: boolean;
+}) {
+  return (
+    <label className="ed-field">
+      <span>{label}</span>
+      <input
+        type="number"
+        value={value === undefined ? '' : Number(value.toFixed(3))}
+        step={step}
+        min={min}
+        max={max}
+        disabled={disabled}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (e.target.value !== '' && Number.isFinite(v)) onChange(min !== undefined ? Math.max(min, max !== undefined ? Math.min(max, v) : v) : v);
+        }}
+      />
+      {unit && <em>{unit}</em>}
+    </label>
+  );
+}
+
+function Color({ label, value, onChange }: { label: string; value: string | undefined; onChange: (v: string) => void }) {
+  return (
+    <label className="ed-field">
+      <span>{label}</span>
+      <input type="color" value={(value ?? '#ffffff').slice(0, 7)} onChange={(e) => onChange(e.target.value.toUpperCase())} />
+      <code>{value ?? ''}</code>
+    </label>
+  );
+}
+
+function Check({ label, value, onChange, title }: { label: string; value: boolean; onChange: (v: boolean) => void; title?: string }) {
+  return (
+    <label className="ed-check" title={title}>
+      <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
+      {label}
+    </label>
+  );
+}
+
+function Pick({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (v: string) => void }) {
+  const known = options.some(([v]) => v === value);
+  return (
+    <label className="ed-field">
+      <span>{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {!known && <option value={value}>{baseName(value)}</option>}
+        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+    </label>
+  );
+}
+
+const effectOptions = (table: Record<string, EffectInfo>): [string, string][] => [['', 'Không có'], ...Object.entries(table).map(([k, v]) => [effectName(k, v), v.label] as [string, string])];
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="ed-sec">
+      <h3>{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+export function Inspector() {
+  const plan = useStore((s) => s.plan);
+  const selected = useStore((s) => s.selected);
+  const fonts = useStore((s) => s.fonts);
+  const time = useStore((s) => s.time);
+  const hit = selected ? findItem(plan, selected) : null;
+  if (!hit) {
+    return (
+      <div className="ed-inspector ed-empty-note">
+        <p>Bấm vào một clip trên timeline để sửa.</p>
+        <p className="ed-hint">Kéo thân clip để di chuyển, kéo hai đầu để cắt. Trên track chính (A-roll), kéo clip để đổi thứ tự; giọng, phụ đề và mọi thứ phía sau tự đi theo.</p>
+        <Keys />
+      </div>
+    );
+  }
+  const { item, track, ti } = hit;
+  const id = item.id;
+  const isA = ti === arollIndex(plan);
+  const isVoice = voiceIndexes(plan).includes(ti);
+  const p = (patch: Partial<EItem>, key = '') => patchSelected(patch, key ? `${id}:${key}` : '');
+  const [cw, ch] = plan.canvas;
+  const src = item.file ? get().info[item.file]?.dur ?? get().info[item.file.replace(/\//g, '\\')]?.dur ?? undefined : undefined;
+
+  return (
+    <div className="ed-inspector">
+      <div className="ed-ins-head">
+        <strong>{{ video: isA ? 'Clip chính (A-roll)' : 'Video', image: 'Ảnh', text: 'Chữ', audio: isVoice ? 'Giọng A-roll' : 'Âm thanh' }[track.type]}</strong>
+        <span className="ed-hint">{track.name}</span>
+      </div>
+      <div className="ed-row-buttons">
+        <button type="button" onClick={splitAtPlayhead} title="Tách tại đầu phát (S)">Tách</button>
+        {!isA && !isVoice && <button type="button" onClick={duplicateSelected} title="Nhân bản (Ctrl+D)">Nhân bản</button>}
+        {!isVoice && <button type="button" className="danger" onClick={removeSelected} title="Xoá (Delete)">Xoá</button>}
+      </div>
+      {isVoice && <p className="ed-hint">Giọng đi theo clip A-roll cùng vị trí. Cắt, xoá hay đổi tốc độ clip A-roll thì giọng tự đổi theo.</p>}
+
+      {!isVoice && (
+        <Section title="Thời gian">
+          <Num label="Bắt đầu" unit="s" step={0.05} min={0} value={item.at} disabled={isA}
+            onChange={(v) => edit((pl) => moveItem(pl, id, v), `${id}:at`)} />
+          <Num label="Độ dài" unit="s" step={0.05} min={0.05} value={item.dur}
+            onChange={(v) => edit((pl) => trimItem(pl, id, item.at, item.at + v, src), `${id}:dur`)} />
+          {item.file && track.type !== 'image' && (
+            <Num label="Từ giây nguồn" unit="s" step={0.05} min={0} max={src ? Math.max(0, src - item.dur * (item.speed ?? 1)) : undefined} value={item.from ?? 0}
+              onChange={(v) => p({ from: r3(v) }, 'from')} />
+          )}
+          {item.file && track.type !== 'image' && (
+            <Num label="Tốc độ" unit="x" step={0.1} min={0.1} max={10} value={item.speed ?? 1} onChange={(v) => p({ speed: r3(v) }, 'speed')} />
+          )}
+          <p className="ed-hint">{fmt(item.at)} – {fmt(endOf(item))}{src ? ` · nguồn dài ${src.toFixed(1)}s` : ''}</p>
+        </Section>
+      )}
+
+      {track.type === 'text' && <TextFields item={item} p={p} fonts={fonts} />}
+
+      {(track.type === 'text' || track.type === 'image') && (
+        <Section title="Vị trí">
+          <Num label="Ngang (x)" step={1} value={item.x ?? cw / 2} onChange={(v) => p({ x: Math.round(v) }, 'x')} />
+          <Num label="Dọc (y)" step={1} value={item.y ?? ch / 2} onChange={(v) => p({ y: Math.round(v) }, 'y')} />
+          {track.type === 'image' && <Num label="Rộng" unit="px" step={1} min={4} value={item.width} onChange={(v) => p({ width: Math.round(v) }, 'w')} />}
+          {track.type === 'image' && <Num label="Phóng to" unit="x" step={0.05} min={0.05} value={item.scale ?? 1} onChange={(v) => p({ scale: r3(v) }, 'scale')} />}
+          <Num label="Độ đậm" step={0.05} min={0} max={1} value={item.opacity ?? 1} onChange={(v) => p({ opacity: r3(v) }, 'op')} />
+          <p className="ed-hint">Hoặc kéo chấm tròn trên khung xem trước.</p>
+        </Section>
+      )}
+
+      {(track.type === 'text' || track.type === 'image') && (
+        <Section title="Animation">
+          <Pick label="Vào" value={item.in ?? ''} options={effectOptions(TEXT_ANIMS)} onChange={(v) => p({ in: v || undefined })} />
+          <Pick label="Ra" value={item.out ?? ''} options={effectOptions(TEXT_ANIMS)} onChange={(v) => p({ out: v || undefined })} />
+          {track.type === 'text' && <Pick label="Lặp" value={item.loop ?? ''} options={effectOptions(TEXT_LOOPS)} onChange={(v) => p({ loop: v || undefined })} />}
+          {item.loop === 'karaoke' && <Color label="Màu tô" value={item.karaokeColor} onChange={(v) => p({ karaokeColor: v }, 'kc')} />}
+        </Section>
+      )}
+
+      {track.type === 'video' && (
+        <Section title="Hình">
+          <Pick label="Chuyển cảnh ở cuối" value={(typeof item.transition === 'string' ? item.transition : item.transition?.name) ?? ''}
+            options={effectOptions(TRANSITIONS)}
+            onChange={(v) => p({ transition: v ? { name: v, dur: TRANSITIONS[Object.keys(TRANSITIONS).find((k) => effectName(k, TRANSITIONS[k]) === v) ?? '']?.dur ?? 0.5 } : undefined })} />
+          {item.transition && typeof item.transition === 'object' && (
+            <Num label="Dài chuyển cảnh" unit="s" step={0.05} min={0.1} max={2} value={item.transition.dur}
+              onChange={(v) => p({ transition: { ...(item.transition as { name: string }), dur: r3(v) } }, 'tdur')} />
+          )}
+          <Check label="Làm mịn da" value={Boolean(item.beauty)} onChange={(v) => p({ beauty: v || undefined })} title="Làm mịn và sáng da nhẹ (hiện trong bản MP4 xuất ra)" />
+          <Check label="Chỉnh màu theo style" value={Boolean('grade' in item ? item.grade : plan.grade)} onChange={(v) => p({ grade: v })} />
+          <Check label="Dừng hình" value={Boolean(item.freeze)} onChange={(v) => p({ freeze: v || undefined })} title="Giữ khung hình đầu tiên suốt clip" />
+          <Num label="Zoom giật đầu clip" unit="x" step={0.02} min={1} max={1.5} value={item.punch ?? 1} onChange={(v) => p({ punch: v > 1.001 ? r3(v) : undefined }, 'punch')} />
+          <Num label="Âm lượng gốc" unit="%" step={5} min={0} max={200} value={Math.round((item.volume ?? 0) * 100)} onChange={(v) => p({ volume: r3(v / 100) }, 'vol')} />
+          <p className="ed-hint">File: {baseName(item.file)}. Muốn thay cảnh: chọn clip này rồi bấm "Thay" ở thư viện Video.</p>
+        </Section>
+      )}
+
+      {track.type === 'audio' && !isVoice && (
+        <Section title="Âm thanh">
+          <Num label="Âm lượng" unit="%" step={5} min={0} max={200} value={Math.round((item.volume ?? 0.6) * 100)} onChange={(v) => p({ volume: r3(v / 100) }, 'vol')} />
+          <Num label="Hiện dần" unit="s" step={0.1} min={0} max={item.dur} value={item.fadeIn ?? 0} onChange={(v) => p({ fadeIn: v > 0 ? r3(v) : undefined }, 'fi')} />
+          <Num label="Tắt dần" unit="s" step={0.1} min={0} max={item.dur} value={item.fadeOut ?? 0} onChange={(v) => p({ fadeOut: v > 0 ? r3(v) : undefined }, 'fo')} />
+          <p className="ed-hint">File: {baseName(item.file)}. Khi xuất MP4, âm thanh được chuẩn hoá về -14 LUFS nên bản xem trước có thể to nhỏ hơn một chút.</p>
+        </Section>
+      )}
+
+      {track.type !== 'audio' && <KeyframeFields item={item} time={time} />}
+    </div>
+  );
+}
+
+function TextFields({ item, p, fonts }: { item: EItem; p: (patch: Partial<EItem>, key?: string) => void; fonts: { path: string; name: string; url: string }[] }) {
+  const fontOptions: [string, string][] = fonts.map((f) => [f.path, f.name.replace(/\.(ttf|otf)$/i, '')]);
+  // Plans written by the agent use / and the server lists \ on Windows: the same font either way.
+  const same = (a: string, b: string) => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase();
+  const current = item.font ?? item.runs?.[0]?.font ?? '';
+  const shown = fonts.find((f) => same(f.path, current))?.path ?? current;
+  const setFont = (path: string) => {
+    const f = fonts.find((x) => x.path === path);
+    if (f) set({ media: { ...get().media, [f.path]: f.url } });
+    return path;
+  };
+  const stroke = item.stroke;
+  const bg = typeof item.bg === 'object' ? item.bg : item.bg ? {} : null;
+  return (
+    <Section title="Chữ">
+      {item.runs ? (
+        <div className="ed-runs">
+          {item.runs.map((r, i) => (
+            <div key={i} className="ed-run">
+              <input value={r.text} onChange={(e) => p({ runs: item.runs!.map((x, k) => (k === i ? { ...x, text: e.target.value } : x)) }, `run${i}`)} />
+              <input type="color" value={(r.color ?? item.color ?? '#ffffff').slice(0, 7)} onChange={(e) => p({ runs: item.runs!.map((x, k) => (k === i ? { ...x, color: e.target.value.toUpperCase() } : x)) }, `runc${i}`)} />
+            </div>
+          ))}
+          <p className="ed-hint">Mỗi dòng là một cụm chữ có màu riêng (ví dụ cụm được tô nổi bật).</p>
+        </div>
+      ) : (
+        <textarea className="ed-text" rows={3} value={item.text ?? ''} onChange={(e) => p({ text: e.target.value }, 'text')} />
+      )}
+      <Pick label="Font" value={shown} options={[['', 'Font mặc định'], ...fontOptions]}
+        onChange={(v) => p(item.runs ? { font: setFont(v) || undefined, runs: item.runs.map((r) => ({ ...r, font: v || undefined })) } : { font: setFont(v) || undefined })} />
+      <Num label="Cỡ chữ" step={1} min={4} max={600} value={item.size ?? item.runs?.[0]?.size}
+        onChange={(v) => p(item.runs ? { size: v, runs: item.runs.map((r) => ({ ...r, size: v })) } : { size: v }, 'size')} />
+      {!item.runs && <Color label="Màu" value={item.color} onChange={(v) => p({ color: v }, 'color')} />}
+      <Pick label="Căn" value={item.align ?? 'center'} options={[['left', 'Trái'], ['center', 'Giữa'], ['right', 'Phải']]} onChange={(v) => p({ align: v as EItem['align'] })} />
+      <Num label="Giãn chữ" step={0.01} value={item.tracking ?? 0} onChange={(v) => p({ tracking: r3(v) }, 'tr')} />
+      <Check label="Nghiêng" value={Boolean(item.italic)} onChange={(v) => p({ italic: v })} />
+      <Check label="Viền" value={Boolean(stroke)} onChange={(v) => p({ stroke: v ? { color: '#FFFFFF', width: 0.04 } : undefined })} />
+      {stroke && <Color label="Màu viền" value={stroke.color} onChange={(v) => p({ stroke: { ...stroke, color: v } }, 'sc')} />}
+      {stroke && <Num label="Độ dày viền" step={0.01} min={0} max={0.3} value={stroke.width ?? 0.04} onChange={(v) => p({ stroke: { ...stroke, width: r3(v) } }, 'sw')} />}
+      <Check label="Nền (hộp)" value={Boolean(bg)} onChange={(v) => p({ bg: v ? { color: '#000000', alpha: 0.5, radius: 0.2 } : undefined })} />
+      {bg && <Color label="Màu nền" value={bg.color} onChange={(v) => p({ bg: { ...bg, color: v } }, 'bc')} />}
+      {bg && <Num label="Độ đậm nền" step={0.05} min={0} max={1} value={bg.alpha ?? 1} onChange={(v) => p({ bg: { ...bg, alpha: r3(v) } }, 'ba')} />}
+      {bg && <Num label="Bo góc" step={0.05} min={0} max={1} value={bg.radius ?? 0} onChange={(v) => p({ bg: { ...bg, radius: r3(v) } }, 'br')} />}
+      <Check label="Bóng đổ" value={Boolean(item.shadow)} onChange={(v) => p({ shadow: v ? 0.9 : false })} />
+    </Section>
+  );
+}
+
+const KF_PROPS: [keyof Keyframes, string, number][] = [['scale', 'Phóng to', 0.01], ['x', 'Ngang (x)', 1], ['y', 'Dọc (y)', 1], ['opacity', 'Độ đậm', 0.05]];
+
+// Points of each animated property, in seconds from the clip's start.
+function KeyframeFields({ item, time }: { item: EItem; time: number }) {
+  const plan = useStore((s) => s.plan);
+  const [cw, ch] = plan.canvas;
+  const kf = item.keyframes ?? {};
+  const local = r3(Math.min(item.dur, Math.max(0, time - item.at)));
+  const setKf = (next: Keyframes, key = '') => {
+    const clean = Object.fromEntries(Object.entries(next).filter(([, pts]) => pts && pts.length)) as Keyframes;
+    patchSelected({ keyframes: Object.keys(clean).length ? clean : undefined }, key);
+  };
+  const base = (prop: keyof Keyframes) => ({ scale: item.scale ?? 1, x: item.x ?? cw / 2, y: item.y ?? ch / 2, opacity: item.opacity ?? 1 })[prop];
+  const add = (prop: keyof Keyframes) => {
+    const pts: Points = [...(kf[prop] ?? [])].filter(([t]) => Math.abs(t - local) > 1e-3);
+    pts.push([local, pts.length ? interp(pts, local) : base(prop)]);
+    pts.sort((a, b) => a[0] - b[0]);
+    setKf({ ...kf, [prop]: pts });
+  };
+  return (
+    <Section title="Keyframe">
+      <p className="ed-hint">Thời điểm tính từ đầu clip. Đầu phát đang ở {local.toFixed(2)}s của clip.</p>
+      {KF_PROPS.map(([prop, label, step]) => (
+        <div key={prop} className="ed-kf-block">
+          <div className="ed-kf-head">
+            <span>{label}</span>
+            <button type="button" onClick={() => add(prop)} title="Thêm điểm tại đầu phát">+ điểm</button>
+          </div>
+          {(kf[prop] ?? []).map(([t, v], i) => (
+            <div key={i} className="ed-kf-row">
+              <button type="button" className="ed-link" onClick={() => seek(item.at + t)} title="Tới điểm này">◆</button>
+              <input type="number" step={0.05} min={0} max={item.dur} value={t} aria-label="Giây"
+                onChange={(e) => setKf({ ...kf, [prop]: kf[prop]!.map((q, k) => (k === i ? [r3(Number(e.target.value)), q[1]] : q)).sort((a, b) => a[0] - b[0]) }, `${item.id}:kft${prop}${i}`)} />
+              <input type="number" step={step} value={v} aria-label="Giá trị"
+                onChange={(e) => setKf({ ...kf, [prop]: kf[prop]!.map((q, k) => (k === i ? [q[0], Number(e.target.value)] : q)) }, `${item.id}:kfv${prop}${i}`)} />
+              <button type="button" className="ed-link danger" aria-label="Xoá điểm" onClick={() => setKf({ ...kf, [prop]: kf[prop]!.filter((_, k) => k !== i) })}>×</button>
+            </div>
+          ))}
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+function interp(pts: Points, t: number) {
+  if (t <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    if (t <= pts[i][0]) {
+      const [t0, v0] = pts[i - 1];
+      const [t1, v1] = pts[i];
+      return r3(v0 + ((v1 - v0) * (t - t0)) / (t1 - t0 || 1));
+    }
+  }
+  return pts[pts.length - 1][1];
+}
+
+function Keys() {
+  return (
+    <dl className="ed-keys">
+      <dt>Space</dt><dd>Phát / dừng</dd>
+      <dt>S</dt><dd>Tách tại đầu phát</dd>
+      <dt>Delete</dt><dd>Xoá clip đang chọn</dd>
+      <dt>Ctrl+D</dt><dd>Nhân bản</dd>
+      <dt>Ctrl+Z / Ctrl+Y</dt><dd>Hoàn tác / làm lại</dd>
+      <dt>Ctrl+S</dt><dd>Lưu</dd>
+      <dt>← →</dt><dd>Lùi / tiến 1 khung (Shift: 1 giây)</dd>
+      <dt>Ctrl+cuộn</dt><dd>Phóng to / thu nhỏ timeline</dd>
+      <dt>Alt khi kéo</dt><dd>Tắt hít vào điểm cắt</dd>
+    </dl>
+  );
+}

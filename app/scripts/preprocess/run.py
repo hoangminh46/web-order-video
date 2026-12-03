@@ -442,7 +442,7 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
         skill_assets = list_dir_files(os.path.join(skill_dir, "assets")) if skill_dir else []
         plan_json = os.path.join(order_dir, "capcut", "plan.json")
         demo_mp4 = os.path.join(order_dir, "output", "demo.mp4")
-        render_plan = os.path.join(HERE, "render_plan_demo.py")
+        render_mjs = os.path.normpath(os.path.join(HERE, "..", "..", "renderer", "render.mjs"))
         lines += [
             "## 5. Tài nguyên của chính skill đang dùng (ƯU TIÊN TUYỆT ĐỐI theo `style.md`)",
             f"- Tài nguyên trong `{os.path.join(skill_dir, 'assets') if skill_dir else '(auto)'}`: {', '.join(skill_assets) or '(xem mô tả trong SKILL.md / draft_analysis.json)'}",
@@ -452,7 +452,7 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
             "## 6. Lệnh xuất CapCut & Render Demo chuẩn (`plan.json`)",
             f"- Viết `{plan_json}` theo đúng font, màu sắc, vị trí trong `style.md` của skill này.",
             f"- Dựng CapCut: `node \"{capcut_tool}\" build \"{plan_json}\"`",
-            f"- Render video demo nhẹ (<=1280px, H.264): `python \"{render_plan}\" \"{plan_json}\" \"{demo_mp4}\"`",
+            f"- Render video demo nhẹ (Remotion, <=1280px) kèm ảnh kiểm duyệt `work/demo_qa_*.jpg`: `node \"{render_mjs}\" \"{plan_json}\" \"{demo_mp4}\" --draft`",
         ]
 
     open(os.path.join(work_dir, "prep_summary.md"), "w", encoding="utf-8").write("\n".join(lines) + "\n")

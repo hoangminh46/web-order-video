@@ -5,7 +5,7 @@ description: Edit video ngắn bán hàng / showroom / vật liệu xây dựng 
 
 # bltk-style1
 
-Skill biên tập video showroom theo **bản sạch đỏ–trắng** phát triển từ project `V11.15`, chạy ở chế độ **`capcutMode: "plan"`** (`capcut.mjs build` + `render_plan_demo.py`).
+Skill biên tập video showroom theo **bản sạch đỏ–trắng** phát triển từ project `V11.15`, chạy ở chế độ **`capcutMode: "plan"`** (`capcut.mjs build` + `render.mjs --draft`).
 
 > **Đây không phải bản sao 1:1 của V11.15.** Bản gốc dùng chữ script vàng gold có glow, nhiều font và không có phụ đề. Skill này cố ý thay bằng hệ chữ đỏ–trắng tối giản, dùng chung font/màu/kiểu chữ với `bltk-style2`. `references/draft_analysis.json` và `reference_sheet.jpg` chỉ dùng để tham khảo nhịp cắt, grade, beauty và bố cục showroom; **không lấy font, màu gold hay hiệu ứng chữ từ đó**.
 
@@ -107,9 +107,9 @@ Nếu `work/plan.py` chưa có (tức chưa tiền xử lý), chép `scripts/pla
    ```powershell
    node "<đường_dẫn_capcut.mjs>" build "<order_dir>/capcut/plan.json"
    ```
-3. Render video demo (`<= 1280px`, H.264):
+3. Render video demo bằng Remotion (bản nháp `<= 1280px`, cùng bộ vẽ với nút "Xuất MP4" trên web):
    ```powershell
-   $env:PYTHONUTF8=1; python "<đường_dẫn_render_plan_demo.py>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4"
+   node "<đường_dẫn_render.mjs>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4" --draft
    ```
-4. **Tự kiểm duyệt thành phẩm:** Đọc hết các ảnh `work/demo_qa_*.jpg` mà `render_plan_demo.py` in ra (khung chụp từ chính `demo.mp4` lúc mỗi chữ vào = `TEXT` và mỗi nhịp cắt = `CUT`, có ghi giây): chữ không đè mặt/thân/tóc người dẫn, cụm nhiều pill cân đối khi hiện đủ, chữ trắng không chìm trên nền sản phẩm trắng, B-roll sạch không bám bụi/vết bẩn, không tràn mép hay lệch Safe-Zone, khung không đen/nhòe. Đọc dòng `Âm thanh:` và các `[WARN]`. Đọc được video thì xem và nghe thêm `output/demo.mp4`. Kiểm tra: mở đầu sạch không vấp, chữ vào và tắt đúng nhịp nói, tương phản rõ, zoom mượt, SFX tự nhiên và không át thoại. Nếu chưa đạt (kể cả ở lượt sửa theo feedback), sửa `work/plan.py` rồi chạy lại cả `preview.py` → `capcut.mjs build` → `render_plan_demo.py`.
+4. **Tự kiểm duyệt thành phẩm:** Đọc hết các ảnh `work/demo_qa_*.jpg` mà `render.mjs --draft` in ra (khung chụp từ chính `demo.mp4` lúc mỗi chữ vào = `TEXT` và mỗi nhịp cắt = `CUT`, có ghi giây): chữ không đè mặt/thân/tóc người dẫn, cụm nhiều pill cân đối khi hiện đủ, chữ trắng không chìm trên nền sản phẩm trắng, B-roll sạch không bám bụi/vết bẩn, không tràn mép hay lệch Safe-Zone, khung không đen/nhòe. Đọc dòng `Âm thanh:` và các `[WARN]`. Đọc được video thì xem và nghe thêm `output/demo.mp4`. Kiểm tra: mở đầu sạch không vấp, chữ vào và tắt đúng nhịp nói, tương phản rõ, zoom mượt, SFX tự nhiên và không át thoại. Nếu chưa đạt (kể cả ở lượt sửa theo feedback), sửa `work/plan.py` rồi chạy lại cả `preview.py` → `capcut.mjs build` → `render.mjs --draft`.
 - **Âm thanh tự chuẩn hoá trong `finish()`** (`scripts/preprocess/audio_master.py`): giọng A-roll được lọc ồn, làm đều và đưa về -14.5 LUFS trên track "Giọng A-roll" (tiếng gốc của video bị tắt), nhạc nền về -26.5 LUFS, SFX tự hạ khi trùng lời hoặc làm mix vượt -1 dBFS. `vol` của `music()` bị thay bằng mức chuẩn, và `vol` của SFX chỉ giảm chứ không tăng được. Đừng chỉnh volume để bù giọng to/nhỏ. Đọc các dòng `[AUDIO]` khi `finish()` chạy và dòng `Âm thanh:` khi render demo; có `[WARN]` thì báo lại trong câu trả lời.
