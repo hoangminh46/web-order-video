@@ -489,6 +489,8 @@ export const PALETTES: Palette[] = [
   { id: 'modern-blue', name: 'Xanh Hiện đại', pill: '#0077B6', pillText: '#FFFFFF', title: '#00B4F0', highlight: '#7CE8FF' },
   { id: 'neon-pink', name: 'Tím Neon', pill: '#8E24AA', pillText: '#FFFFFF', title: '#E040FB', highlight: '#FF9BE0' },
   { id: 'lux-gold', name: 'Gold Sang', pill: '#C9A227', pillText: '#1C1917', title: '#C9A227', highlight: '#FFE08A' },
+  { id: 'sale-orange', name: 'Cam Khuyến Mãi', pill: '#FF6A00', pillText: '#FFFFFF', title: '#FF8A1F', highlight: '#FFD1A3' },
+  { id: 'teal-clean', name: 'Xanh Ngọc', pill: '#00A896', pillText: '#FFFFFF', title: '#1DE9C6', highlight: '#B2FFF2' },
 ];
 
 // Black/white/near-black stay put: caption boxes, plain white text, "Pill đen" and "Pill trắng". Every palette's pill is a hue, so it never lands here.

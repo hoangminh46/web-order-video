@@ -62,7 +62,9 @@ export type AnimState = {
   digitRoll?: number;
 };
 
-const animLength = (name: string, id: string, tpl: TplMeta, table: typeof TEXT_ANIMS) => tpl.anim[name] ?? table[id]?.dur ?? 0.5;
+const LETTER_ANIMS = new Set(['letter-drop', 'typewriter', 'split-rise', 'drift-in']);
+
+const animLength =(name: string, id: string, tpl: TplMeta, table: typeof TEXT_ANIMS) => tpl.anim[name] ?? table[id]?.dur ?? 0.5;
 
 const enter = (id: string | null, p: number, lt: number, s: AnimState, item: Item): void => {
   const e = easeOutCubic(p);
@@ -86,8 +88,9 @@ const enter = (id: string | null, p: number, lt: number, s: AnimState, item: Ite
       const f = Math.floor(lt * 30);
       const k = 1 - p;
       s.dx += (f % 2 ? 10 : -10) * k;
-      s.alpha *= f % 3 ? 1 : 0.6;
-      s.filter = `drop-shadow(${-6 * k}px 0 rgba(255,0,70,0.85)) drop-shadow(${6 * k}px 0 rgba(0,235,255,0.85))`;
+      // Flicker and colour fringes fade with k, so the text settles instead of snapping clean when the filter drops.
+      s.alpha *= f % 3 ? 1 : 1 - 0.4 * k;
+      s.filter = `drop-shadow(${-6 * k}px 0 rgba(255,0,70,${(0.85 * k).toFixed(3)})) drop-shadow(${6 * k}px 0 rgba(0,235,255,${(0.85 * k).toFixed(3)}))`;
       break;
     }
     case 'blur-slide':
@@ -134,7 +137,8 @@ const enter = (id: string | null, p: number, lt: number, s: AnimState, item: Ite
         return {
           transform: `translate(${(Math.cos(ang) * dist).toFixed(1)}px, ${(Math.sin(ang) * dist).toFixed(1)}px)`,
           filter: q < 0.99 ? `blur(${(8 * (1 - q)).toFixed(1)}px)` : undefined,
-          opacity: 0.2 + 0.8 * q,
+          // From 0: starting at 0.2 made every letter pop up on the first frame.
+          opacity: q,
         };
       };
       break;
@@ -267,6 +271,11 @@ export const overlayAnim = (item: Item, lt: number, tpl: TplMeta): AnimState => 
     const period = tpl.anim[item.loop] ?? (id ? TEXT_LOOPS[id].dur : 1) ?? 1;
     loop(id, lt, Math.max(0.2, period), s, item);
   }
+  // Letter-by-letter animations lay the text out one inline-block per letter (no kerning; digits tabular).
+  // Keep that layout for the item's whole life, or the line shifts sideways the frame the animation ends.
+  const ids = [item.in, item.out].map((n) => resolveTextAnim(n));
+  if (!s.chars && ids.some((id) => id && LETTER_ANIMS.has(id))) s.chars = () => ({});
+  if (s.digitRoll === undefined && ids.includes('digit-roll')) s.digitRoll = 1;
   return s;
 };
 

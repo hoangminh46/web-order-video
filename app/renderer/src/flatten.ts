@@ -75,11 +75,21 @@ export const flattenVideo = (tracks: Item[][], transDur: Record<string, number> 
   return segs;
 };
 
-/** Progress 0→1 through the cut's window, or null outside it. */
-export const cutProgress = (cut: Cut | undefined, t: number): number | null => {
+/**
+ * Progress 0→1 through the cut's window, or null outside it. With fps the window is snapped to frames the way
+ * frameSpan rounds the Sequences, so every layer of one cut gets p = 0 on the same frame (no frame where the
+ * incoming clip is drawn unstyled) and the frame at p = 1 is drawn plainly (the clips are identity there).
+ */
+export const cutProgress = (cut: Cut | undefined, t: number, fps?: number): number | null => {
   if (!cut) return null;
-  const p = (t - (cut.at - cut.dur / 2)) / cut.dur;
-  return p >= 0 && p <= 1 ? p : null;
+  if (!fps) {
+    const p = (t - (cut.at - cut.dur / 2)) / cut.dur;
+    return p >= 0 && p <= 1 ? p : null;
+  }
+  const a = Math.round((cut.at - cut.dur / 2) * fps);
+  const b = Math.max(a + 1, Math.round((cut.at + cut.dur / 2) * fps));
+  const p = (t * fps - a) / (b - a);
+  return p > -1e-6 && p < 1 - 1e-6 ? Math.max(0, p) : null;
 };
 
 /**

@@ -11,7 +11,7 @@ import { edit, get, type LibItem, set } from './store.ts';
 export const SESSION = Math.random().toString(36).slice(2);
 
 export function select(id: string | null) {
-  set({ selected: id, multi: [] });
+  set({ selected: id, multi: [], selTrans: null });
 }
 
 /** Every selected id, the last clicked one included. */
@@ -23,7 +23,7 @@ export const selection = (): string[] => {
 /** Sets the whole selection; `primary` (else the last id) is the one the properties panel shows. */
 export function selectMany(ids: string[], primary?: string) {
   const uniq = [...new Set(ids)];
-  set({ selected: primary && uniq.includes(primary) ? primary : uniq.at(-1) ?? null, multi: uniq.length > 1 ? uniq : [] });
+  set({ selected: primary && uniq.includes(primary) ? primary : uniq.at(-1) ?? null, multi: uniq.length > 1 ? uniq : [], selTrans: null });
 }
 
 /** Ctrl + click: adds the item, or takes it out when it is already in. */
@@ -79,6 +79,11 @@ export function removeSelected() {
     if (!ids.length) return showError('Các item đã chọn đều nằm trên track khoá hoặc track giọng.');
     edit((p) => ids.reduce(deleteItem, p));
     return select(null);
+  }
+  const tid = get().selTrans;
+  if (tid && tid === get().selected && unlocked(tid)) {
+    edit((p) => updateItem(p, tid, { transition: undefined }));
+    return set({ selTrans: null });
   }
   const id = get().selected;
   if (!unlocked(id)) return;

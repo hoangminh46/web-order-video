@@ -192,21 +192,21 @@ export function Editor() {
             <><Icon name="check" size={14} />Đã lưu</>
           ) : null}
         </span>
+        <div className="ed-msg-slot" aria-live="polite">
+          {draft && !message && (
+            <div className="ed-msg ok" role="status">
+              <span>Có bản nháp chưa lưu lúc {new Date(draft.savedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}.</span>
+              <button type="button" onClick={() => { restoreDraft(draft); setDraft(null); }}>Khôi phục</button>
+              <button type="button" onClick={() => { clearDraft(orderId); setDraft(null); }}>Bỏ qua</button>
+            </div>
+          )}
+          {message && <div className={`ed-msg ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}><span>{message.text}</span></div>}
+        </div>
         <div className="ed-top-actions">
           <button type="button" className="primary" onClick={save} disabled={locked || saving || !dirty} title="Lưu (Ctrl+S)">Lưu</button>
           <button type="button" onClick={exportMp4} disabled={locked || saving} title="Lưu rồi xuất video MP4 thành phẩm">Xuất MP4</button>
         </div>
       </header>
-      <div className="ed-msg-slot" aria-live="polite">
-        {draft && (
-          <div className="ed-msg ok" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span>Có bản nháp chưa lưu lúc {new Date(draft.savedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}.</span>
-            <button type="button" onClick={() => { restoreDraft(draft); setDraft(null); }}>Khôi phục</button>
-            <button type="button" onClick={() => { clearDraft(orderId); setDraft(null); }}>Bỏ qua</button>
-          </div>
-        )}
-        {message && <div className={`ed-msg ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
-      </div>
       <main className="ed-main" ref={mainRef}>
         <Library />
         <Splitter v="--lib" area="sa" label="Kéo để đổi độ rộng thư viện" />

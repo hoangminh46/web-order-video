@@ -97,8 +97,10 @@ const SegmentLayer: React.FC<{ seg: Segment; canvas: [number, number]; filterId:
   const speed = item.speed ?? 1;
   // shortcut: a clip with no footage before its in-point starts its overlap early instead of freezing; fine for the short overlaps used.
   const trimBefore = Math.max(0, Math.round(((item.from ?? 0) + (seg.start - item.at) * speed) * fps));
-  const pIn = cutProgress(seg.cutIn, t);
-  const pOut = cutProgress(seg.cutOut, t);
+  // Global time of this frame (the Sequence starts on the rounded frame), so both clips of a cut and its overlay agree on p.
+  const tg = (Math.round(seg.start * fps) + frame) / fps;
+  const pIn = cutProgress(seg.cutIn, tg, fps);
+  const pOut = cutProgress(seg.cutOut, tg, fps);
   const style = {
     ...(pIn !== null && seg.cutIn ? layerStyle(seg.cutIn, 'in', pIn, frame) : {}),
     ...(pOut !== null && seg.cutOut ? layerStyle(seg.cutOut, 'out', pOut, frame) : {}),
@@ -228,7 +230,7 @@ const SegmentLayer: React.FC<{ seg: Segment; canvas: [number, number]; filterId:
 const CutLayer: React.FC<{ cut: Cut }> = ({ cut }) => {
   const { fps } = useVideoConfig();
   const frame = useCurrentFrame();
-  const p = Math.min(1, frame / Math.max(1, cut.dur * fps));
+  const p = cutProgress(cut, (Math.round((cut.at - cut.dur / 2) * fps) + frame) / fps, fps) ?? 1;
   return (
     <>
       <TransitionDefs cut={cut} p={p} />
@@ -304,7 +306,8 @@ export const PlanVideo: React.FC<RenderProps> = (all) => {
       return (
         <AbsoluteFill key={ti} style={{ isolation: 'isolate' }}>
           {segments.map((s, i) => (
-            <Sequence key={i} {...span(s.start, s.end)} layout="none">
+            // Premount (preview only): the next clip's <video> loads and seeks a second early instead of on the transition's first frame.
+            <Sequence key={i} {...span(s.start, s.end)} premountFor={fps}>
               <SegmentLayer seg={s} canvas={props.canvas} filterId={filterIdOf(s.item)} />
             </Sequence>
           ))}

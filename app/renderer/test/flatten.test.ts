@@ -113,3 +113,19 @@ test('back-to-back clips leave no frame uncovered, whatever the rounding', () =>
     assert.equal(x.from + x.durationInFrames, y.from, `${t0} ${t1} ${t2}`);
   }
 });
+
+test('with fps the cut window snaps to the frames its Sequences start on', () => {
+  // Cut at 1.01s, 0.8s long: the window starts at 0.61s = frame 18.3 → frame 18, ends at 1.41s = 42.3 → 42.
+  const [s, n] = flattenVideo([[clip(0, 1.01, { transition: 'Snapshot' }), clip(1.01, 3)]]);
+  const fps = 30;
+  const first = Math.round(n.start * fps);
+  assert.equal(first, Math.round(s.cutOut!.at * fps - s.cutOut!.dur * fps / 2));
+  // Both clips get p = 0 on the incoming clip's first frame: no frame where it is drawn unstyled on top.
+  assert.equal(cutProgress(n.cutIn, first / fps, fps), 0);
+  assert.equal(cutProgress(s.cutOut, first / fps, fps), 0);
+  assert.equal(cutProgress(n.cutIn, (first - 1) / fps, fps), null);
+  // The frame where the outgoing clip is gone is drawn plainly.
+  const last = Math.round(s.end * fps);
+  assert.equal(cutProgress(n.cutIn, last / fps, fps), null);
+  assert.ok(cutProgress(n.cutIn, (last - 1) / fps, fps)! > 0.9);
+});

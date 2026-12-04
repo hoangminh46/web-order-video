@@ -855,7 +855,9 @@ export function createApp(config) {
   api.post('/orders/:id/render', (req, res) => {
     const order = requireOrder(req.params.id);
     if (['queued', 'running'].includes(order.status)) throw new HttpError(409, 'Order đang chạy, xuất MP4 sau khi xong.');
-    if (!renders.enqueue(order.id)) throw new HttpError(409, 'Order chưa có plan để xuất MP4.');
+    // The folder can only open on the machine running the server, so only for a browser on that same machine.
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip);
+    if (!renders.enqueue(order.id, { openFolder: local })) throw new HttpError(409, 'Order chưa có plan để xuất MP4.');
     res.json(renders.status(order.id));
   });
   api.get('/orders/:id/preview', async (req, res) => {

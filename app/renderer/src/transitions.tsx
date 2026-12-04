@@ -33,11 +33,13 @@ export const layerStyle = (cut: Cut, role: Role, p: number, frame: number): Laye
     case 'corner-tear': {
       // The new shot is torn open from the top-right corner along a ragged diagonal.
       if (out) return {};
-      const r = easeInOut(p) * 2.2;
+      // 2.08 = the far corner (2) plus the deepest jag, so the tear covers the frame exactly as p reaches 1.
+      const r = easeInOut(p) * 2.08;
       const pts: string[] = [];
       for (let i = 0; i <= 12; i++) {
         const u = i / 12;
-        const jag = (hash(i + 7) - 0.5) * 0.06;
+        // The ends stay on the frame edges: a jag there left a sliver of the old shot in the top corner that popped at the end.
+        const jag = i === 0 || i === 12 ? 0 : (hash(i + 7) - 0.5) * 0.06;
         // Points on the line x' + y' = r measured from the top-right corner, in frame fractions.
         const x = 1 - (r * (1 - u) + jag);
         const y = r * u + jag;
@@ -78,12 +80,14 @@ export const layerStyle = (cut: Cut, role: Role, p: number, frame: number): Laye
       // Turns away to the right on its vertical axis; the new shot turns in from the left.
       const e = easeInOut(p);
       return out
-        ? { transform: `perspective(1800px) rotateY(${-180 * e}deg)`, backfaceVisibility: 'hidden', zIndex: p < 0.5 ? 2 : 0 }
-        : { transform: `perspective(1800px) rotateY(${180 - 180 * e}deg)`, backfaceVisibility: 'hidden', zIndex: p >= 0.5 ? 2 : 0 };
+        ? { transform: `perspective(1800px) rotateY(${-180 * e}deg)`, backfaceVisibility: 'hidden', zIndex: p < 0.5 ? 2 : 0, opacity: p < 0.5 ? 1 : 0 }
+        : // Opacity as well: Chrome can ignore backface-visibility on a composited <video> child and show it mirrored.
+          { transform: `perspective(1800px) rotateY(${180 - 180 * e}deg)`, backfaceVisibility: 'hidden', zIndex: p >= 0.5 ? 2 : 0, opacity: p >= 0.5 ? 1 : 0 };
     }
     case 'iris': {
       if (out) return {};
-      return { clipPath: `circle(${(easeInOut(p) * 120).toFixed(2)}% at 50% 50%)` };
+      // 71% of the reference radius is the half-diagonal: larger, and the circle filled the frame halfway through and then stood still.
+      return { clipPath: `circle(${(easeInOut(p) * 71).toFixed(2)}% at 50% 50%)` };
     }
     case 'slice-glitch': {
       // The new shot arrives in horizontal bands that pop in out of order, each shoved sideways.
@@ -354,7 +358,8 @@ export const TransitionDefs: React.FC<{ cut: Cut; p: number }> = ({ cut, p }) =>
     );
   }
   if (cut.id === 'ink-bleed') {
-    const r = Math.max(0.001, easeInOut(p) * 0.95);
+    // Corner distance 0.71 + the noise displacement (~0.13): bigger and the ink stops spreading well before the end.
+    const r = Math.max(0.001, easeInOut(p) * 0.86);
     return (
       <svg width={0} height={0} style={{ position: 'absolute' }}>
         <filter id="inkbleed-f" x="-30%" y="-30%" width="160%" height="160%">

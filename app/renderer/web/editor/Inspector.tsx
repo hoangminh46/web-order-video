@@ -150,6 +150,7 @@ export function Inspector() {
   const time = useStore((s) => s.time);
   const tpl = useStore((s) => s.tpl);
   const multiIds = useStore((s) => s.multi);
+  const selTrans = useStore((s) => s.selTrans);
   // An animation's own length, shown until the item sets its own.
   const animDur = (name: string) => r3(tpl.anim[name] ?? TEXT_ANIMS[resolveTextAnim(name) ?? '']?.dur ?? 0.5);
   const hit = selected ? findItem(plan, selected) : null;
@@ -179,6 +180,26 @@ export function Inspector() {
   }
   const { item, track, ti } = hit;
   const id = item.id;
+  // A transition clicked on the timeline gets its own panel (CapCut style): type, duration, delete.
+  if (selTrans === id && item.transition && track.type === 'video') {
+    const setT = (t: EItem['transition'], key = '') => patchSelected({ transition: t }, key ? `${id}:${key}` : '');
+    const cur = typeof item.transition === 'string' ? item.transition : item.transition.name;
+    const dur = typeof item.transition === 'object' ? item.transition.dur : 0.5;
+    return (
+      <div className="ed-inspector">
+        <div className="ed-ins-head"><strong>Chuyển cảnh</strong><span className="ed-hint">{cur}</span></div>
+        <div className="ed-row-buttons">
+          <button type="button" className="danger" onClick={() => { setT(undefined); set({ selTrans: null }); }} title="Xoá chuyển cảnh">Xoá</button>
+          <button type="button" onClick={() => set({ selTrans: null })}>Về clip</button>
+        </div>
+        <Section title="Thời gian">
+          <Num label="Độ dài" unit="s" step={0.05} min={0.1} max={2} slider={[0.1, 2]} value={dur}
+            onChange={(d) => setT({ name: cur, dur: r3(d) }, 'tdur')} />
+        </Section>
+        <p className="ed-hint">Độ dài tối đa bị giới hạn bởi clip ngắn hơn trong hai clip ở hai bên điểm cắt. Chọn hiệu ứng khác ở tab Chuyển cảnh.</p>
+      </div>
+    );
+  }
   const isA = ti === arollIndex(plan);
   const isVoice = voiceIndexes(plan).includes(ti);
   const p = (patch: Partial<EItem> | ((it: EItem) => Partial<EItem>), key = '') => patchSelected(patch, key ? `${id}:${key}` : '');

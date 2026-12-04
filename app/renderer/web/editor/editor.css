@@ -47,8 +47,12 @@ input, select, textarea { background: #12141a; border: 1px solid var(--line); bo
 .ed-spin { display: inline-flex; animation: ed-spin 0.8s linear infinite; }
 @keyframes ed-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ed-spin { animation: none; } }
-.ed-top-actions { margin-left: auto; display: flex; gap: 6px; }
-.ed-msg { padding: 6px 14px; font-size: 12.5px; }
+.ed-top-actions { display: flex; gap: 6px; }
+/* Notices live in the header beside the buttons, so they never shift the layout. */
+.ed-msg-slot { margin-left: auto; min-width: 0; display: flex; justify-content: flex-end; }
+.ed-msg { padding: 4px 10px; font-size: 12.5px; border-radius: 6px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ed-msg > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-msg button { padding: 2px 8px; font-size: 12px; flex-shrink: 0; }
 .ed-msg.error { background: #4a1f24; color: #ffd6d6; }
 .ed-msg.ok { background: #173a33; color: #c9f5ec; }
 

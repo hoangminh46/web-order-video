@@ -389,7 +389,7 @@ function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; lock
         aria-label={`Chuyển cảnh ${trans}`}
         onPointerDown={(e) => {
           e.stopPropagation();
-          select(item.id);
+          select(item.id);set({ selTrans: item.id });
         }}
       >
         ⧓

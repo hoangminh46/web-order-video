@@ -1655,19 +1655,25 @@ function openStoryboard(order) {
       h('span', { class: 'small muted' }, 'Bấm để đổi sang cảnh dự phòng:'),
       h('div', { class: 'beat-alt-row' }, buttons));
   };
-  const beats = board.beats.map((beat, i) => h('li', { class: 'beat' },
+  const row = (label, ...content) => h('div', { class: 'beat-row' }, h('span', { class: 'beat-label' }, label), h('div', { class: 'beat-val' }, ...content));
+  const beats = board.beats.map((beat, i) => h('li', { class: 'beat', id: `beat-${i + 1}` },
     beat.thumb ? h('img', { src: thumbUrl(i + 1), alt: `Nhịp ${i + 1}`, loading: 'lazy' }) : h('div', { class: 'beat-thumb-empty' }),
     h('div', { class: 'beat-body' },
       h('div', { class: 'beat-head' },
-        h('strong', {}, `${i + 1}. ${BEAT_ROLES[beat.role] ?? beat.role ?? ''}`),
-        h('span', { class: 'muted small' }, ` ${Number(beat.s).toFixed(1)}s–${Number(beat.e).toFixed(1)}s`)),
+        h('span', { class: 'beat-num' }, String(i + 1)),
+        h('strong', {}, BEAT_ROLES[beat.role] ?? beat.role ?? ''),
+        h('span', { class: 'beat-time' }, `${Number(beat.s).toFixed(1)}s – ${Number(beat.e).toFixed(1)}s · ${(beat.e - beat.s).toFixed(1)}s`)),
       beat.line ? h('p', { class: 'beat-line' }, `“${beat.line}”`) : null,
-      beat.intent ? h('p', { class: 'muted small' }, beat.intent) : null,
-      beat.on_screen?.length ? h('p', { class: 'small' }, 'Chữ: ', beat.on_screen.join(' · ')) : null,
+      beat.intent ? h('p', { class: 'beat-intent' }, beat.intent) : null,
+      beat.on_screen?.length ? row('Chữ hiện', beat.on_screen.map((t) => h('span', { class: 'chip' }, t))) : null,
       (beat.shots ?? []).length
-        ? h('ul', { class: 'beat-shots small' }, beat.shots.map((shot) => h('li', {}, `B-roll #${shot.clip} (${shot.s}–${shot.e}s): ${shot.why ?? ''}`)))
-        : h('p', { class: 'small muted' }, 'Hình: người nói'),
+        ? row('Cảnh quay', h('ul', { class: 'beat-shots' }, beat.shots.map((shot) => h('li', {},
+          h('span', { class: 'chip chip-clip' }, `#${shot.clip}`),
+          h('span', { class: 'shot-time' }, `${shot.s}–${shot.e}s`),
+          shot.why ? h('span', { class: 'shot-why' }, shot.why) : null))))
+        : row('Cảnh quay', h('span', { class: 'muted' }, 'Người nói (A-roll)')),
       altPicker(beat, i))));
+  const total = Math.max(...board.beats.map((b) => Number(b.e) || 0), 0.1);
 
   const note = h('textarea', { rows: 2, 'aria-label': 'Góp ý kịch bản', placeholder: 'Góp ý để sửa kịch bản, hoặc ghi chú thêm khi duyệt…' });
   const error = errorBox();
@@ -1692,12 +1698,14 @@ function openStoryboard(order) {
     h('div', { class: 'storyboard-head' },
       h('h2', {}, `Kịch bản dựng (${board.beats.length} nhịp)`),
       h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: () => dialog.close() }, icon('close'))),
-    board.message ? h('p', {}, h('strong', {}, 'Thông điệp: '), board.message) : null,
-    board.audience ? h('p', { class: 'muted small' }, 'Người xem: ', board.audience) : null,
+    h('div', { class: 'sb-summary' },
+      board.message ? h('p', {}, h('strong', {}, 'Thông điệp: '), board.message) : null,
+      board.audience ? h('p', { class: 'muted small' }, h('strong', {}, 'Người xem: '), board.audience) : null,
+      h('p', { class: 'muted small' }, `Tổng ${total.toFixed(1)}s · ${board.beats.length} nhịp`)),
     (check.errors ?? []).length ? h('p', { class: 'error small' }, `Kiểm tra còn lỗi: ${check.errors.join(' · ')}`) : null,
     (check.warnings ?? []).length ? h('p', { class: 'muted small' }, `Lưu ý: ${check.warnings.join(' · ')}`) : null,
     h('ol', { class: 'beats' }, beats),
-    waiting ? h('div', { class: 'stack' },
+    waiting ? h('div', { class: 'stack sb-footer' },
       note,
       error,
       h('div', { class: 'row end' },

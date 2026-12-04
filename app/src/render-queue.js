@@ -16,6 +16,19 @@ const orderDir = (config, id) => path.join(config.dataDir, 'orders', String(id))
 export const planPathOf = (config, id) => path.join(orderDir(config, id), 'capcut', 'plan.json');
 export const planHash = (file) => (fs.existsSync(file) ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null);
 
+/** Opens the folder holding `file` in Explorer / Finder (file selected where supported). Never throws. */
+export function revealFile(file) {
+  if (process.env.NODE_TEST_CONTEXT) return; // never pop windows during `node --test`
+  try {
+    const [cmd, args] = process.platform === 'win32' ? ['explorer.exe', [`/select,${file}`]]
+      : process.platform === 'darwin' ? ['open', ['-R', file]]
+        : ['xdg-open', [path.dirname(file)]];
+    const p = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: false });
+    p.on('error', () => {});
+    p.unref();
+  } catch { /* the render itself succeeded; opening the folder is a convenience */ }
+}
+
 function killTree(child) {
   if (process.platform === 'win32') {
     const res = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
@@ -44,6 +57,7 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
 
   const latest = db.prepare('SELECT * FROM renders WHERE order_id = ? ORDER BY id DESC LIMIT 1');
   const running = new Map();
+  const openAfter = new Set(); // job ids whose folder opens when done (requests from the server machine itself)
   let stopped = false;
   const limit = () => Math.max(1, Number(config.maxConcurrentRenders) || 1);
 
@@ -88,6 +102,7 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
         fs.rmSync(path.join(output, LEGACY_FINAL), { force: true });
         db.prepare(`UPDATE renders SET progress = 100 WHERE id = ?`).run(job.id);
         finish(job.id, 'done');
+        if (openAfter.delete(job.id)) revealFile(target);
       } else {
         cleanup();
         const reason = state.log.split('\n').filter((l) => /lỗi|error|Không thấy/i.test(l)).pop() || state.log.trim().split('\n').pop() || `mã thoát ${code}`;
@@ -112,16 +127,18 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
   return {
     tick,
     /** Queues a render of the order's current plan; an earlier one still waiting or running is replaced. */
-    enqueue(orderId) {
+    enqueue(orderId, { openFolder = false } = {}) {
       const plan = planPathOf(config, orderId);
       if (!fs.existsSync(plan)) return null;
       this.cancel(orderId);
       const { lastInsertRowid } = db.prepare('INSERT INTO renders (order_id, plan_hash) VALUES (?, ?)').run(orderId, planHash(plan));
+      if (openFolder) openAfter.add(Number(lastInsertRowid));
       tick();
       return db.prepare('SELECT * FROM renders WHERE id = ?').get(lastInsertRowid);
     },
     cancel(orderId) {
       for (const job of db.prepare(`SELECT * FROM renders WHERE order_id = ? AND status IN ('queued', 'running')`).all(orderId)) {
+        openAfter.delete(job.id);
         const state = running.get(job.id);
         if (state) {
           state.cancelled = true;

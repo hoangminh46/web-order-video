@@ -19,6 +19,8 @@ export type State = {
   selected: string | null;
   /** Every selected id when two or more are (Ctrl + click, drag a box); `selected` is the one clicked last. */
   multi: string[];
+  /** Id of the clip whose end transition was clicked on the timeline; the panel then shows only that transition. */
+  selTrans?: string | null;
   /** A library file shown in the player in place of the video, as CapCut does when a source is clicked. */
   peek?: { kind: 'video' | 'image'; item: LibItem } | null;
   /** Where that file is playing, for the player bar. */
