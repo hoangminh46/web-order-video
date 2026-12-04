@@ -11,7 +11,7 @@ import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
 import { adminStylesMap, deleteSkill, getSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
-import { createEditor, peaks, planFiles, sha, strip } from './editor.js';
+import { createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
 import { createRenderQueue, planPathOf } from './render-queue.js';
 import { createWorker, orderDir } from './worker.js';
@@ -213,7 +213,11 @@ export function createApp(config) {
   app.get('/:name.:ext', async (req, res, next) => {
     const { name, ext } = req.params;
     if (!['player', 'editor'].includes(name) || !['js', 'css'].includes(ext)) return next();
-    res.type(ext).set('Cache-Control', 'no-cache').send((await pageBundle(name))[ext]);
+    const bundle = await pageBundle(name);
+    res.type(ext).set({ 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' });
+    // About a third of the size over the wire (the editor script is ~700 KB).
+    if (req.acceptsEncodings('gzip')) return res.set('Content-Encoding', 'gzip').send(bundle.gz[ext]);
+    res.send(bundle[ext]);
   });
 
   const api = express.Router();
@@ -883,6 +887,11 @@ export function createApp(config) {
     if (!out) throw new HttpError(422, 'Không đọc được âm thanh của file.');
     res.set('Cache-Control', 'private, max-age=86400').type('application/octet-stream').sendFile(out, { dotfiles: 'allow' });
   });
+  api.get('/orders/:id/media/:key/poster', async (req, res) => {
+    const out = await poster(mediaOf(req), mediaCache);
+    if (!out) throw new HttpError(422, 'Không đọc được hình của file.');
+    res.set('Cache-Control', 'private, max-age=86400').type('image/jpeg').sendFile(out, { dotfiles: 'allow' });
+  });
   api.get('/orders/:id/media/:key/strip', async (req, res) => {
     const out = await strip(mediaOf(req), mediaCache);
     if (!out) throw new HttpError(422, 'Không đọc được hình của file.');
@@ -949,10 +958,14 @@ export function createApp(config) {
     const file = libraryFile(root, String(req.body?.path ?? ''));
     const dir = path.join(orderDir(config, order.id), 'work', 'editor_media');
     fs.mkdirSync(dir, { recursive: true });
-    const target = path.join(dir, safeFileName(file.name));
-    if (!fs.existsSync(target) || fs.statSync(target).size !== file.size) {
+    let target = path.join(dir, safeFileName(file.name));
+    // Heavy footage (4K, 60fps, 10-bit, high bitrate) is brought in as the 1080p edit copy preprocess makes, so the editor scrubs it smoothly.
+    const heavy = EXT.video.has(path.extname(file.real).toLowerCase()) && await isHeavyVideo(file.real);
+    if (heavy) target = target.replace(/\.[^.]+$/, '') + '.mp4';
+    if (!fs.existsSync(target) || (!heavy && fs.statSync(target).size !== file.size)) {
       try {
-        await fs.promises.copyFile(file.real, `${target}.part`);
+        if (heavy) await toEditMp4(file.real, `${target}.part`);
+        else await fs.promises.copyFile(file.real, `${target}.part`);
         fs.renameSync(`${target}.part`, target);
       } catch (err) {
         fs.rmSync(`${target}.part`, { force: true });

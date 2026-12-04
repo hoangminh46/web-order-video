@@ -147,7 +147,6 @@ export function Inspector() {
   const plan = useStore((s) => s.plan);
   const selected = useStore((s) => s.selected);
   const fonts = useStore((s) => s.fonts);
-  const time = useStore((s) => s.time);
   const tpl = useStore((s) => s.tpl);
   const multiIds = useStore((s) => s.multi);
   const selTrans = useStore((s) => s.selTrans);
@@ -362,7 +361,7 @@ export function Inspector() {
         </Section>
       )}
 
-      {track.type !== 'audio' && !many && <KeyframeFields item={item} time={time} />}
+      {track.type !== 'audio' && !many && <KeyframeFields item={item} />}
       </>}
     </div>
   );
@@ -449,8 +448,10 @@ function TextFields({ item, p, fonts, many, v }: {
 const KF_PROPS: [keyof Keyframes, string, number][] = [['scale', 'Phóng to', 0.01], ['x', 'Ngang (x)', 1], ['y', 'Dọc (y)', 1], ['opacity', 'Độ đậm', 0.05], ['rotate', 'Xoay (°)', 1]];
 
 // Points of each animated property, in seconds from the clip's start.
-function KeyframeFields({ item, time }: { item: EItem; time: number }) {
+// Only this section follows the playhead, so playback does not re-render the whole panel.
+function KeyframeFields({ item }: { item: EItem }) {
   const plan = useStore((s) => s.plan);
+  const time = useStore((s) => s.time);
   const [cw, ch] = plan.canvas;
   const kf = item.keyframes ?? {};
   const local = r3(Math.min(item.dur, Math.max(0, time - item.at)));

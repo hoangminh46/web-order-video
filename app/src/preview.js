@@ -5,12 +5,13 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { buildProps, cacheDirFor, mixAudio, prepareTracks, readTpl } from '../renderer/plan-props.mjs';
 
 const RENDERER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'renderer');
 
 const bundles = new Map();
-/** A page script built once per server start from renderer/web/<name>-entry.tsx: { js, css }. */
+/** A page script built once per server start from renderer/web/<name>-entry.tsx: { js, css }, and gzipped in `gz`. */
 export function pageBundle(name) {
   if (!bundles.has(name)) {
     bundles.set(name, createRequire(path.join(RENDERER, 'package.json'))('esbuild').build({
@@ -24,10 +25,11 @@ export function pageBundle(name) {
       jsx: 'automatic',
       define: { 'process.env.NODE_ENV': '"production"' },
       logLevel: 'silent',
-    }).then((r) => ({
-      js: r.outputFiles.find((f) => f.path.endsWith('.js'))?.text ?? '',
-      css: r.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '',
-    })).catch((err) => {
+    }).then((r) => {
+      const js = r.outputFiles.find((f) => f.path.endsWith('.js'))?.text ?? '';
+      const css = r.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '';
+      return { js, css, gz: { js: gzipSync(js), css: gzipSync(css) } };
+    }).catch((err) => {
       bundles.delete(name);
       throw err;
     }));

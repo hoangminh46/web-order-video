@@ -13,8 +13,8 @@ import { get, gesture, set, useStore } from './store.ts';
 export const playerRef: { current: PlayerRef | null } = { current: null };
 
 export function seek(t: number) {
-  const s = get();
-  const end = Math.max(0, toProps(s).durationInFrames - 1);
+  // Last frame, as toProps counts it (without building the props on every drag move).
+  const end = Math.max(0, Math.ceil(planEnd(get().plan) * FPS) - 1);
   const f = Math.max(0, Math.min(end, Math.round(t * FPS)));
   set({ time: f / FPS });
   playerRef.current?.seekTo(f);
@@ -78,11 +78,11 @@ export function Preview() {
     };
   }, []);
 
-  // The largest frame of the plan's shape that fits the pane.
+  // The largest frame of the plan's shape that fits the pane. By the numbers: every edit copies the plan, canvas array too.
+  const [cw, ch] = plan.canvas;
   useEffect(() => {
     const el = box.current!;
     const fit = () => {
-      const [cw, ch] = plan.canvas;
       const k = Math.min(el.clientWidth / cw, el.clientHeight / ch);
       setSize({ w: Math.floor(cw * k), h: Math.floor(ch * k) });
     };
@@ -90,7 +90,7 @@ export function Preview() {
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [plan.canvas]);
+  }, [cw, ch]);
 
   return (
     <div className="ed-preview">
@@ -206,28 +206,39 @@ function PlayerBar() {
 // move with it). A box follows the selected one; pressing empty frame clears the selection.
 function Picker({ scale }: { scale: number }) {
   const selected = useStore((s) => s.selected);
+  const plan = useStore((s) => s.plan);
+  const time = useStore((s) => s.time);
+  const playing = useStore((s) => s.playing);
   const layer = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
+  const last = useRef('');
 
-  // The rendered layer moves with animations and the player's own frames, so follow it every paint.
+  // The rendered layer moves with animations and the player's own frames, so follow it every paint while playing
+  // (one loop for the whole playback), and for a few frames after anything changes when paused (the player draws the
+  // new frame a little later); idle, it costs nothing.
+  const when = playing ? 'playing' : time;
   useEffect(() => {
-    if (!selected) return setBox(null);
+    if (!selected) {
+      last.current = '';
+      return setBox(null);
+    }
     let raf = 0;
-    let last = '';
+    let left = 30;
     const tick = () => {
       const frame = layer.current?.parentElement;
       const el = frame?.querySelector(`[data-item="${CSS.escape(selected)}"]`);
-      const f = frame?.getBoundingClientRect();
+      // Measuring forces a layout: skip it when the item is not in the frame (a video clip, or a text not on screen now).
       const r = el?.getBoundingClientRect();
-      const next = f && r && r.width ? { l: r.left - f.left, t: r.top - f.top, w: r.width, h: r.height } : null;
+      const f = r?.width ? frame!.getBoundingClientRect() : null;
+      const next = f && r ? { l: r.left - f.left, t: r.top - f.top, w: r.width, h: r.height } : null;
       const key = JSON.stringify(next);
-      if (key !== last) setBox(next);
-      last = key;
-      raf = requestAnimationFrame(tick);
+      if (key !== last.current) setBox(next);
+      last.current = key;
+      if (playing || --left > 0) raf = requestAnimationFrame(tick);
     };
-    tick();
+    raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [selected]);
+  }, [selected, plan, when, scale]);
 
   const onDown = (e: React.PointerEvent) => {
     if (e.button !== 0 || !scale) return;

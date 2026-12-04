@@ -114,6 +114,64 @@ export async function strip(file, cacheDir) {
   return out && { file: out, frames, dur };
 }
 
+/** A small still of a video (at 0.5s, as the library tiles showed), so the library needs no <video> per file. */
+export async function poster(file, cacheDir) {
+  const dur = (await probe(file))?.dur;
+  if (!dur) return null;
+  const at = Math.min(0.5, dur / 2).toFixed(3);
+  return cached(file, cacheDir, '.poster.jpg', (part) => run(['-ss', at, '-i', file, '-an', '-frames:v', '1', '-vf', 'scale=w=320:h=320:force_original_aspect_ratio=decrease', '-q:v', '4', part]));
+}
+
+// The same limits preprocess uses for "heavy" footage (scripts/preprocess/run.py: needs_edit_proxy); keep them in step.
+const MAX_SHORT_SIDE = 1080;
+const MAX_LONG_SIDE = 1920;
+const MAX_FPS = 31;
+const HEAVY_BITRATE_BPS = 20_000_000;
+
+const fpsOf = (r) => {
+  const [a, b] = String(r ?? '').split('/').map(Number);
+  return b ? a / b : Number(a) || 0;
+};
+
+/** True when a video is over 1080p, 30fps or 20Mbps, or not 8-bit 4:2:0: slow to scrub in the editor. */
+export async function isHeavyVideo(file) {
+  const j = await new Promise((ok) => {
+    execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=bit_rate:stream=codec_type,pix_fmt,width,height,bit_rate,r_frame_rate,avg_frame_rate', '-of', 'json', file], { windowsHide: true, timeout: 20_000 }, (err, out) => {
+      try {
+        ok(err ? null : JSON.parse(out));
+      } catch {
+        ok(null);
+      }
+    });
+  });
+  const v = j?.streams?.find((s) => s.codec_type === 'video');
+  if (!v?.width || !v?.height) return false;
+  const pix = String(v.pix_fmt ?? '').toLowerCase();
+  if (['422', '444', '10', '12', '16'].some((t) => pix.includes(t))) return true;
+  if (Math.min(v.width, v.height) > MAX_SHORT_SIDE || Math.max(v.width, v.height) > MAX_LONG_SIDE) return true;
+  if ((fpsOf(v.avg_frame_rate) || fpsOf(v.r_frame_rate)) > MAX_FPS) return true;
+  return Number(v.bit_rate || j.format?.bit_rate || 0) > HEAVY_BITRATE_BPS;
+}
+
+/**
+ * Writes a heavy video as 1080p 30fps 8-bit H.264 with a keyframe every second (as preprocess does), so it scrubs
+ * smoothly; NVENC first when the machine has it. Throws when no encoder could make it.
+ */
+export async function toEditMp4(src, out) {
+  const vf = `fps=30,scale='if(gte(ih,iw),min(${MAX_SHORT_SIDE},iw),min(${MAX_LONG_SIDE},iw))':'if(gte(ih,iw),min(${MAX_LONG_SIDE},ih),min(${MAX_SHORT_SIDE},ih))':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`;
+  let last;
+  for (const vcodec of [['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '21'], ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20']]) {
+    try {
+      await run(['-i', src, '-vf', vf, '-pix_fmt', 'yuv420p', ...vcodec, '-g', '30', '-keyint_min', '30', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', out], { timeout: 0 });
+      return;
+    } catch (err) {
+      last = err;
+      fs.rmSync(out, { force: true });
+    }
+  }
+  throw last;
+}
+
 async function probeAll(files, parallel = 8) {
   const out = new Map();
   const queue = [...new Set(files)];

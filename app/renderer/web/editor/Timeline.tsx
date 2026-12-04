@@ -1,6 +1,6 @@
 // Multi-track timeline: drag clips, drag their ends, drop library items, click the ruler to seek.
 // The A-roll row is the storyline: dragging a clip reorders it and trimming it pulls everything along.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { addMedia, addText, describeItem, select, selection, selectMany, showError, toggleSelect, type LibKind } from './actions.ts';
 import { fmt } from './api.ts';
 import {
@@ -63,8 +63,6 @@ function snapTo(t: number, pts: number[], pps: number, on: boolean): number {
 export function Timeline() {
   const plan = useStore((s) => s.plan);
   const pps = useStore((s) => s.pps);
-  const time = useStore((s) => s.time);
-  const playing = useStore((s) => s.playing);
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [band, setBand] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -73,14 +71,6 @@ export function Timeline() {
   const rows = rowOrder(plan);
   const aroll = arollIndex(plan);
   const voices = voiceIndexes(plan);
-
-  // Keep the playhead in view while playing.
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el || !playing) return;
-    const x = HEAD + time * pps;
-    if (x > el.scrollLeft + el.clientWidth - 40 || x < el.scrollLeft + HEAD) el.scrollLeft = x - HEAD - 40;
-  }, [time, playing, pps]);
 
   // Ctrl + wheel zooms around the pointer.
   useEffect(() => {
@@ -99,10 +89,11 @@ export function Timeline() {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  const timeAt = (clientX: number) => {
+  // Stable, so clips (memoised) are not re-rendered just because the timeline was.
+  const timeAt = useCallback((clientX: number) => {
     const el = scroller.current!;
     return Math.max(0, (clientX - el.getBoundingClientRect().left + el.scrollLeft - HEAD) / get().pps);
-  };
+  }, []);
 
   const onRuler = (e: React.PointerEvent) => {
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -167,7 +158,7 @@ export function Timeline() {
     <div className="ed-timeline" ref={scroller}>
       <div className="ed-tl-inner" ref={inner} style={{ width: width + HEAD }}>
         <div className="ed-ruler-row">
-          <div className="ed-corner">{fmt(time)}</div>
+          <Clock />
           <Ruler width={width} pps={pps} onPointerDown={onRuler} />
         </div>
         {rows.map((ti) => {
@@ -211,11 +202,31 @@ export function Timeline() {
             </div>
           );
         })}
-        <div className="ed-playhead" style={{ left: HEAD + time * pps }} />
+        <Playhead scroller={scroller} />
         {band && <div className="ed-band" style={{ left: band.x, top: band.y, width: band.w, height: band.h }} />}
       </div>
     </div>
   );
+}
+
+// The playhead and the clock follow the time on their own, so playback re-renders them and not the whole timeline.
+function Clock() {
+  const time = useStore((s) => s.time);
+  return <div className="ed-corner">{fmt(time)}</div>;
+}
+
+function Playhead({ scroller }: { scroller: React.RefObject<HTMLDivElement | null> }) {
+  const time = useStore((s) => s.time);
+  const pps = useStore((s) => s.pps);
+  const playing = useStore((s) => s.playing);
+  // Keep the playhead in view while playing.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !playing) return;
+    const x = HEAD + time * pps;
+    if (x > el.scrollLeft + el.clientWidth - 40 || x < el.scrollLeft + HEAD) el.scrollLeft = x - HEAD - 40;
+  }, [time, playing, pps, scroller]);
+  return <div className="ed-playhead" style={{ left: HEAD + time * pps }} />;
 }
 
 /** A transition dropped on a video track goes on the cut nearest the drop point (within 0.6s, or 24px). */
@@ -246,7 +257,14 @@ function Ruler({ width, pps, onPointerDown }: { width: number; pps: number; onPo
   );
 }
 
-function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; locked: boolean; isA: boolean; timeAt: (x: number) => number }) {
+type ClipProps = { item: EItem; ti: number; locked: boolean; isA: boolean; timeAt: (x: number) => number };
+// Every edit deep-copies the plan, so an unchanged clip is told by its content, not its object.
+const sameClip = (a: ClipProps, b: ClipProps) =>
+  a.ti === b.ti && a.locked === b.locked && a.isA === b.isA && a.timeAt === b.timeAt && (a.item === b.item || JSON.stringify(a.item) === JSON.stringify(b.item));
+
+const Clip = memo(ClipView, sameClip);
+
+function ClipView({ item, ti, locked, isA, timeAt }: ClipProps) {
   const pps = useStore((s) => s.pps);
   const selected = useStore((s) => s.selected === item.id || s.multi.includes(item.id));
   const left = item.at * pps;

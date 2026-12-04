@@ -47,11 +47,15 @@ export function set(patch: Partial<State>) {
 export const init = (s: State) => {
   state = s;
 };
+// One function for every hook: a new one on each render would make React unsubscribe and subscribe again.
+function subscribe(l: () => void) {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+}
 export function useStore<T>(pick: (s: State) => T): T {
-  return useSyncExternalStore((l) => {
-    listeners.add(l);
-    return () => listeners.delete(l);
-  }, () => pick(state));
+  return useSyncExternalStore(subscribe, () => pick(state));
 }
 
 let lastKey = '';
@@ -70,17 +74,32 @@ export function edit(fn: (p: Plan) => Plan, key = '') {
   set({ plan: next, past: merge ? state.past : [...state.past.slice(-99), state.plan], future: [], dirty: true });
 }
 
-/** A drag: the plan at its start, live updates computed from it, one undo step at the end. */
+/**
+ * A drag: the plan at its start, live updates computed from it, one undo step at the end.
+ * Updates are applied at most once per screen frame (the pointer can move 1000 times a second); end() applies the last one.
+ */
 export function gesture() {
   const start = state.plan;
   lastKey = '';
+  let pending: ((p: Plan) => Plan) | null = null;
+  let frame = 0;
+  const flush = () => {
+    frame = 0;
+    if (!pending) return;
+    const plan = pending(start);
+    pending = null;
+    set({ plan, dirty: state.dirty || plan !== start });
+  };
   return {
     start,
     update(fn: (p: Plan) => Plan) {
-      const plan = fn(start);
-      set({ plan, dirty: state.dirty || plan !== start });
+      pending = fn;
+      if (typeof requestAnimationFrame !== 'function') return flush();
+      if (!frame) frame = requestAnimationFrame(flush);
     },
     end() {
+      if (frame) cancelAnimationFrame(frame);
+      flush();
       if (state.plan !== start) set({ past: [...state.past.slice(-99), start], future: [] });
     },
   };

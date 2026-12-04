@@ -87,10 +87,18 @@ const dragProps = (kind: LibKind | 'text' | 'transition', item: unknown) => ({
   },
 });
 
+// A still from the server instead of a <video> per tile: a big library would otherwise open one video decoder per file.
+// If the server cannot make one, the tile falls back to the video itself.
+function Poster({ url }: { url: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <video src={`${url}#t=0.5`} preload="metadata" muted playsInline />;
+  return <img src={`${url}/poster`} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+}
+
 function MediaList({ kind }: { kind: LibKind }) {
   const orderId = useStore((s) => s.orderId);
-  const selected = useStore((s) => s.selected);
-  const plan = useStore((s) => s.plan);
+  // Only the selected clip's track type, so dragging clips does not re-render the whole library.
+  const selType = useStore((s) => (s.selected ? findItem(s.plan, s.selected)?.track.type : undefined));
   const peeked = useStore((s) => s.peek?.item.path);
   const [items, setItems] = useState<LibItem[] | null>(null);
   const [q, setQ] = useState('');
@@ -102,9 +110,10 @@ function MediaList({ kind }: { kind: LibKind }) {
       setItems([]);
     });
   }, [orderId, kind]);
-  const sel = selected ? findItem(plan, selected) : null;
-  const canReplace = sel && ((kind === 'video' && sel.track.type === 'video') || (kind === 'image' && sel.track.type === 'image') || ((kind === 'sfx' || kind === 'music') && sel.track.type === 'audio'));
+  const canReplace = (kind === 'video' && selType === 'video') || (kind === 'image' && selType === 'image') || ((kind === 'sfx' || kind === 'music') && selType === 'audio');
   const replace = (lib: LibItem) => {
+    const { plan, selected } = get();
+    const sel = selected ? findItem(plan, selected) : null;
     if (!sel) return;
     set({ media: { ...get().media, [lib.path]: lib.url }, info: { ...get().info, [lib.path]: { dur: lib.dur, w: lib.w, h: lib.h } } });
     const speed = sel.item.speed ?? 1;
@@ -129,7 +138,7 @@ function MediaList({ kind }: { kind: LibKind }) {
 Kéo vào timeline, hoặc bấm + để thêm tại đầu phát`}>
                   <button type="button" className="ed-thumb" onClick={() => peekAt(kind, it)} aria-pressed={peeked === it.path} aria-label={`Xem ${it.name} trên trình phát`}>
                     {kind === 'video'
-                      ? <video src={`${it.url}#t=0.5`} preload="metadata" muted playsInline />
+                      ? <Poster url={it.url} />
                       : <img src={it.url} alt="" loading="lazy" />}
                     {it.dur ? <span className="ed-dur">{clock(it.dur)}</span> : null}
                   </button>
@@ -327,14 +336,15 @@ function EffectList() {
 
 function TransitionList() {
   const plan = useStore((s) => s.plan);
-  const selected = useStore((s) => s.selected);
-  const time = useStore((s) => s.time);
-  // The selected video clip, else the storyline clip whose end is nearest the playhead.
-  const sel = selected ? findItem(plan, selected) : null;
-  const a = arollIndex(plan);
-  const targetId = sel?.track.type === 'video'
-    ? sel.item.id
-    : a >= 0 ? [...plan.tracks[a].items].sort((x, y) => Math.abs(endOf(x) - time) - Math.abs(endOf(y) - time))[0]?.id : undefined;
+  // The selected video clip, else the storyline clip whose end is nearest the playhead (an id, so playback re-renders only when it changes).
+  const targetId = useStore((s) => {
+    const sel = s.selected ? findItem(s.plan, s.selected) : null;
+    if (sel?.track.type === 'video') return sel.item.id;
+    const a = arollIndex(s.plan);
+    let best: EItem | undefined;
+    if (a >= 0) for (const x of s.plan.tracks[a].items) if (!best || Math.abs(endOf(x) - s.time) < Math.abs(endOf(best) - s.time)) best = x;
+    return best?.id;
+  });
   const target = targetId ? findItem(plan, targetId) : null;
   const current = target ? resolveTransition(typeof target.item.transition === 'string' ? target.item.transition : target.item.transition?.name) : null;
   const pick = (k: string) => {
