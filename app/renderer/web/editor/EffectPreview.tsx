@@ -54,7 +54,8 @@ export function EffectPreview({ demo }: { demo: Demo }) {
     }
     // Room after an entrance and before an exit, so the motion reads before the loop restarts.
     const dur = demo.kind === 'loop' ? 2 : 1.6;
-    const text = { at: 0, dur, text: 'ART', size: 78, color: '#FFFFFF', shadow: 0.9, x: SIZE / 2, y: SIZE / 2, [demo.kind]: demo.name };
+    const sample = demo.name === 'digit-roll' ? '499K' : 'ART';
+    const text = { at: 0, dur, text: sample, size: demo.name === 'digit-roll' ? 68 : 78, color: '#FFFFFF', shadow: 0.9, x: SIZE / 2, y: SIZE / 2, [demo.kind]: demo.name };
     return { ...base, durationInFrames: Math.round(dur * FPS), tracks: [{ type: 'text', items: [text] }] } as RenderProps;
   }, [demo, tpl, font]);
   return (

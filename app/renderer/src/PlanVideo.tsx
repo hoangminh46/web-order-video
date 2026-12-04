@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AbsoluteFill, Audio, continueRender, delayRender, Freeze, Img, OffthreadVideo, Sequence, useCurrentFrame, useRemotionEnvironment, useVideoConfig } from 'remotion';
-import { type CharStyle, gradeParams, interp, overlayAnim, resolveGrade } from './effects';
+import { type AnimState, gradeParams, interp, overlayAnim, resolveGrade } from './effects';
 import { type Cut, cutProgress, flattenVideo, frameSpan, type Segment } from './flatten';
 import { loadFonts } from './fonts';
 import { TextBlock } from './TextItem';
@@ -76,10 +76,24 @@ const SegmentLayer: React.FC<{ seg: Segment; canvas: [number, number]; filterId:
   const [cw, ch] = canvas;
   const kf = item.keyframes ?? {};
   const punch = item.punch ? 1 + (item.punch - 1) * Math.min(1, Math.max(0, lt * fps) / 2) : 1;
-  const sc = Math.max(0.05, interp(kf.scale, lt, item.scale ?? 1)) * punch;
+  // Optional preset clip FX (crash-zoom, clip-card, split-top, split-bottom).
+  let fxScale = 1;
+  let fxDx = 0;
+  let fxDy = 0;
+  if (item.clipFx === 'crash-zoom') {
+    const q = Math.min(1, Math.max(0, lt / 0.28));
+    const ease = 1 - (1 - q) ** 4;
+    fxScale = 1.38 - 0.38 * ease;
+    if (lt >= 0.16 && lt < 0.52) {
+      const sh = (1 - (lt - 0.16) / 0.36) ** 2;
+      fxDx = Math.sin(frame * 2.7) * 14 * sh;
+      fxDy = Math.cos(frame * 3.3) * 10 * sh;
+    }
+  }
+  const sc = Math.max(0.05, interp(kf.scale, lt, item.scale ?? 1)) * punch * fxScale;
   const rot = interp(kf.rotate, lt, item.rotate ?? 0);
-  const tx = interp(kf.x, lt, item.x ?? cw / 2) - cw / 2;
-  const ty = interp(kf.y, lt, item.y ?? ch / 2) - ch / 2;
+  const tx = interp(kf.x, lt, item.x ?? cw / 2) - cw / 2 + fxDx;
+  const ty = interp(kf.y, lt, item.y ?? ch / 2) - ch / 2 + fxDy;
   const speed = item.speed ?? 1;
   // shortcut: a clip with no footage before its in-point starts its overlap early instead of freezing; fine for the short overlaps used.
   const trimBefore = Math.max(0, Math.round(((item.from ?? 0) + (seg.start - item.at) * speed) * fps));
@@ -114,13 +128,99 @@ const SegmentLayer: React.FC<{ seg: Segment; canvas: [number, number]; filterId:
       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
     />
   );
+  const content = item.freeze ? <Freeze frame={0}>{video}</Freeze> : video;
+  const splitStyle: React.CSSProperties =
+    item.clipFx === 'split-top'
+      ? { clipPath: 'inset(0 0 50% 0)' }
+      : item.clipFx === 'split-bottom'
+        ? { clipPath: 'inset(50% 0 0 0)' }
+        : {};
+  const cardIn = item.clipFx === 'clip-card' ? 1 - (1 - Math.min(1, Math.max(0, lt / 0.35))) ** 3 : 1;
+  const callout = item.callout;
+  const callP = callout ? 1 - (1 - Math.min(1, Math.max(0, lt / 0.38))) ** 3 : 0;
   return (
-    <AbsoluteFill style={{ overflow: 'hidden', backgroundColor: 'black', ...style }}>
-      <AbsoluteFill style={{ overflow: 'hidden', opacity: interp(kf.opacity, lt, item.opacity ?? 1), filter: filterId ? `url(#${filterId})` : undefined }}>
-        <AbsoluteFill style={motionStyle}>
-          {item.freeze ? <Freeze frame={0}>{video}</Freeze> : video}
+    <AbsoluteFill style={{ overflow: 'hidden', backgroundColor: 'black', ...splitStyle, ...style }}>
+      {item.clipFx === 'clip-card' ? (
+        <>
+          <AbsoluteFill style={{ filter: 'blur(28px) brightness(0.45)', transform: 'scale(1.12)' }}>
+            {content}
+          </AbsoluteFill>
+          <AbsoluteFill style={{ display: 'grid', placeItems: 'center', pointerEvents: 'none' }}>
+            <div
+              style={{
+                width: '82%',
+                height: '62%',
+                borderRadius: 34,
+                overflow: 'hidden',
+                boxShadow: '0 28px 80px rgba(0,0,0,0.65), 0 0 0 2px rgba(255,255,255,0.18)',
+                transform: `translateY(${(1 - cardIn) * 60}px) scale(${0.92 + 0.08 * cardIn})`,
+                opacity: cardIn,
+              }}
+            >
+              <AbsoluteFill style={{ opacity: interp(kf.opacity, lt, item.opacity ?? 1), filter: filterId ? `url(#${filterId})` : undefined }}>
+                <AbsoluteFill style={motionStyle}>{content}</AbsoluteFill>
+              </AbsoluteFill>
+            </div>
+          </AbsoluteFill>
+        </>
+      ) : (
+        <AbsoluteFill style={{ overflow: 'hidden', opacity: interp(kf.opacity, lt, item.opacity ?? 1), filter: filterId ? `url(#${filterId})` : undefined }}>
+          <AbsoluteFill style={motionStyle}>{content}</AbsoluteFill>
         </AbsoluteFill>
-      </AbsoluteFill>
+      )}
+      {(item.clipFx === 'split-top' || item.clipFx === 'split-bottom') && (
+        <div style={{ position: 'absolute', left: 0, right: 0, top: '50%', height: 6, marginTop: -3, background: 'rgba(255,255,255,0.92)', boxShadow: '0 0 18px rgba(0,0,0,0.5)', pointerEvents: 'none' }} />
+      )}
+      {callout && (
+        <AbsoluteFill style={{ pointerEvents: 'none' }}>
+          {(() => {
+            const cx = callout.x * cw;
+            const cy = callout.y * ch;
+            const r = callout.r ?? Math.round(cw * 0.11);
+            const col = callout.color ?? '#FF3000';
+            const labelRight = cx < cw * 0.58;
+            return (
+              <svg width={cw} height={ch} viewBox={`0 0 ${cw} ${ch}`} style={{ position: 'absolute', inset: 0 }}>
+                <g opacity={callP} transform={`translate(${cx} ${cy}) scale(${1.45 - 0.45 * callP}) rotate(${(1 - callP) * 45})`}>
+                  <circle r={r} fill="none" stroke={col} strokeWidth={5} strokeDasharray="18 12" />
+                  <circle r={r * 0.78} fill="none" stroke="rgba(255,255,255,0.85)" strokeWidth={2.5} />
+                  <circle r={6} fill={col} />
+                </g>
+                {callout.label && callP > 0.3 && (
+                  <g opacity={Math.min(1, (callP - 0.3) / 0.5)}>
+                    <line
+                      x1={cx + (labelRight ? r : -r)}
+                      y1={cy}
+                      x2={cx + (labelRight ? r + 48 : -(r + 48))}
+                      y2={cy - 36}
+                      stroke={col}
+                      strokeWidth={4}
+                    />
+                    <rect
+                      x={labelRight ? cx + r + 44 : cx - r - 44 - Math.max(180, callout.label.length * 24 + 44)}
+                      y={cy - 68}
+                      width={Math.max(180, callout.label.length * 24 + 44)}
+                      height={60}
+                      rx={14}
+                      fill={col}
+                    />
+                    <text
+                      x={labelRight ? cx + r + 66 : cx - r - 44 - Math.max(180, callout.label.length * 24 + 44) + 22}
+                      y={cy - 28}
+                      fill="#FFFFFF"
+                      fontSize={32}
+                      fontWeight={700}
+                      fontFamily="sans-serif"
+                    >
+                      {callout.label}
+                    </text>
+                  </g>
+                )}
+              </svg>
+            );
+          })()}
+        </AbsoluteFill>
+      )}
     </AbsoluteFill>
   );
 };
@@ -138,7 +238,7 @@ const CutLayer: React.FC<{ cut: Cut }> = ({ cut }) => {
 };
 
 // Images and text: centred on (x, y), keyframes on top of the in/out/loop animation.
-const Overlay: React.FC<{ item: Item; props: RenderProps; children: (chars?: CharStyle) => React.ReactNode }> = ({ item, props, children }) => {
+const Overlay: React.FC<{ item: Item; props: RenderProps; children: (anim: AnimState) => React.ReactNode }> = ({ item, props, children }) => {
   const { fps } = useVideoConfig();
   const lt = useCurrentFrame() / fps;
   const [cw, ch] = props.canvas;
@@ -163,7 +263,7 @@ const Overlay: React.FC<{ item: Item; props: RenderProps; children: (chars?: Cha
         maskImage: a.mask,
       }}
     >
-      {children(a.chars)}
+      {children(a)}
     </div>
   );
 };
@@ -228,7 +328,7 @@ export const PlanVideo: React.FC<RenderProps> = (all) => {
             )}
             {track.type === 'text' && (
               <Overlay item={it} props={props}>
-                {(chars) => <TextBlock item={it} defaultFont={props.font} chars={chars} />}
+                {(anim) => <TextBlock item={it} defaultFont={props.font} anim={anim} />}
               </Overlay>
             )}
           </Sequence>

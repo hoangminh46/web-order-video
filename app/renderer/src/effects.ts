@@ -27,9 +27,16 @@ const easeOutBounce = (x: number) => {
   if (x < 2.5 / d) return n * (x -= 2.25 / d) * x + 0.9375;
   return n * (x -= 2.625 / d) * x + 0.984375;
 };
+const hash = (n: number) => {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+const SCRAMBLE_GLYPHS = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*';
 
-/** Style for one character: index, character count, and seconds into the item. */
+/** Style for one character: index and character count. */
 export type CharStyle = (i: number, n: number) => React.CSSProperties;
+/** Optional per-character glyph substitution (e.g. scramble decode). */
+export type CharText = (c: string, i: number, n: number) => string;
 
 export type AnimState = {
   sc: number;
@@ -39,13 +46,25 @@ export type AnimState = {
   filter?: string;
   /** CSS mask-image on the whole item (wipes). */
   mask?: string;
+  /** Extra letter-spacing in em units (added to item.tracking). */
+  tracking?: number;
   /** Per-character styles; makes the text render one span per character. */
   chars?: CharStyle;
+  /** Per-character text override (scramble). */
+  charText?: CharText;
+  /** Smooth left-to-right highlight sweep (upgraded karaoke). */
+  karaoke?: { progress: number; color: string };
+  /** Animated marker underline under the text (0..1). */
+  underline?: { progress: number; color: string };
+  /** Diagonal specular sheen sweep across glyphs (0..1). */
+  sheen?: number;
+  /** Mechanical odometer digit-roll progress (0..1). */
+  digitRoll?: number;
 };
 
 const animLength = (name: string, id: string, tpl: TplMeta, table: typeof TEXT_ANIMS) => tpl.anim[name] ?? table[id]?.dur ?? 0.5;
 
-const enter = (id: string | null, p: number, lt: number, s: AnimState): void => {
+const enter = (id: string | null, p: number, lt: number, s: AnimState, item: Item): void => {
   const e = easeOutCubic(p);
   switch (id) {
     case 'pop-zoom':
@@ -90,6 +109,67 @@ const enter = (id: string | null, p: number, lt: number, s: AnimState): void => 
     case 'typewriter':
       s.chars = (i, n) => ({ opacity: i < Math.floor(p * n + 1e-6) ? 1 : 0 });
       break;
+    case 'split-rise':
+      // Each glyph rises from below its baseline clip with a subtle overshoot.
+      s.chars = (i, n) => {
+        const delay = (i / Math.max(1, n)) * 0.45;
+        const q = clamp01((p - delay) / 0.55);
+        const y = 115 * (1 - easeOutBack(q, 1.35));
+        return {
+          transform: `translateY(${y.toFixed(1)}%)`,
+          clipPath: `inset(-25% 0 ${Math.max(0, y).toFixed(1)}% 0)`,
+          opacity: clamp01(q * 6),
+        };
+      };
+      break;
+    case 'drift-in': {
+      // Glyphs drift in from seeded directions with blur, then lock with a subtle settle pulse.
+      const settle = p > 0.78 ? Math.sin(((p - 0.78) / 0.22) * Math.PI) * 0.05 : 0;
+      s.sc *= 1 + settle;
+      s.chars = (i, n) => {
+        const delay = (i / Math.max(1, n)) * 0.38;
+        const q = easeOutCubic(clamp01((p - delay) / 0.62));
+        const ang = hash(i * 17 + 3) * Math.PI * 2;
+        const dist = (90 + hash(i * 31 + 7) * 90) * (1 - q);
+        return {
+          transform: `translate(${(Math.cos(ang) * dist).toFixed(1)}px, ${(Math.sin(ang) * dist).toFixed(1)}px)`,
+          filter: q < 0.99 ? `blur(${(8 * (1 - q)).toFixed(1)}px)` : undefined,
+          opacity: 0.2 + 0.8 * q,
+        };
+      };
+      break;
+    }
+    case 'letter-expand':
+      // Wide tracking contracts into crisp editorial focus.
+      s.tracking = 0.36 * (1 - e);
+      s.sc *= 1.08 - 0.08 * e;
+      s.alpha *= clamp01(p / 0.65);
+      if (e < 0.99) s.filter = `blur(${(10 * (1 - e)).toFixed(1)}px)`;
+      break;
+    case 'marker-underline': {
+      // Snappy blur-rise entrance followed by a bold marker underline sweep.
+      const q = easeOutCubic(clamp01(p / 0.5));
+      s.dy += 28 * (1 - q);
+      s.alpha *= q;
+      if (q < 0.99) s.filter = `blur(${(8 * (1 - q)).toFixed(1)}px)`;
+      s.underline = { progress: easeOutCubic(clamp01((p - 0.42) / 0.58)), color: item.karaokeColor ?? '#FF3000' };
+      break;
+    }
+    case 'scramble': {
+      const step = Math.floor(lt * 24);
+      s.alpha *= clamp01(p / 0.2);
+      s.charText = (c, i, n) => {
+        if (c === ' ' || c === '\n') return c;
+        const lock = (i + 1) / Math.max(1, n);
+        if (p >= lock) return c;
+        return SCRAMBLE_GLYPHS[Math.floor(hash(step * 13 + i * 29) * SCRAMBLE_GLYPHS.length)];
+      };
+      break;
+    }
+    case 'digit-roll':
+      s.digitRoll = p;
+      s.alpha *= clamp01(p / 0.22);
+      break;
     default:
       // Unknown name: plain fade, so the export never fails on it.
       s.alpha *= e;
@@ -100,17 +180,41 @@ const loop = (id: string | null, lt: number, period: number, s: AnimState, item:
   switch (id) {
     case 'letter-pulse':
       // A swell runs through the letters once per period.
-      s.chars = (i, n) => {
-        const phase = ((lt / period) % 1) * (n + 3) - i;
-        const k = phase > 0 && phase < 3 ? Math.sin((phase / 3) * Math.PI) : 0;
-        return { transform: `scale(${1 + 0.18 * k})` };
-      };
+      if (!s.chars) {
+        s.chars = (i, n) => {
+          const phase = ((lt / period) % 1) * (n + 3) - i;
+          const k = phase > 0 && phase < 3 ? Math.sin((phase / 3) * Math.PI) : 0;
+          return { transform: `scale(${1 + 0.18 * k})` };
+        };
+      }
       break;
     case 'karaoke': {
-      // Letters take the highlight colour in step with the item's length (no word timings in plans yet).
+      // Smooth soft-edge highlight sweep; follows Whisper word timings when present, else item duration.
       const color = item.karaokeColor ?? '#FFF089';
-      const p = clamp01(lt / Math.max(0.1, item.dur * 0.9));
-      s.chars = (i, n) => (i < p * n ? { color } : {});
+      let p = clamp01(lt / Math.max(0.1, item.dur * 0.9));
+      if (item.words?.length) {
+        const ws = item.words;
+        const lens = ws.map((w) => Math.max(1, [...w.w.trim()].length));
+        const total = lens.reduce((a, b) => a + b, 0);
+        let acc = 0;
+        p = 0;
+        for (let i = 0; i < ws.length; i++) {
+          const w = ws[i];
+          const frac = lens[i] / total;
+          if (lt >= w.e) {
+            acc += frac;
+            p = acc;
+          } else if (lt > w.s) {
+            const wp = clamp01((lt - w.s) / Math.max(1e-3, w.e - w.s));
+            p = acc + frac * wp;
+            break;
+          } else {
+            p = acc;
+            break;
+          }
+        }
+      }
+      s.karaoke = { progress: p, color };
       break;
     }
     case 'sway':
@@ -119,6 +223,23 @@ const loop = (id: string | null, lt: number, period: number, s: AnimState, item:
     case 'beat':
       s.sc *= 1 + 0.03 * Math.sin((2 * Math.PI * lt) / period);
       break;
+    case 'sheen': {
+      // Periodic diagonal light sweep across the glyphs (45% sweep, 55% rest).
+      const phase = (lt / period) % 1;
+      if (phase < 0.45) s.sheen = phase / 0.45;
+      break;
+    }
+    case 'weight-pump': {
+      // Beat-synced punch with sharp attack and power decay.
+      const phase = (lt / period) % 1;
+      const k = (1 - phase) ** 3;
+      s.sc *= 1 + 0.065 * k;
+      if (k > 0.04) {
+        const glow = `brightness(${(1 + 0.3 * k).toFixed(3)}) drop-shadow(0 0 ${(12 * k).toFixed(1)}px rgba(255,255,255,0.6))`;
+        s.filter = s.filter ? `${s.filter} ${glow}` : glow;
+      }
+      break;
+    }
   }
 };
 
@@ -129,7 +250,8 @@ export const overlayAnim = (item: Item, lt: number, tpl: TplMeta): AnimState => 
   if (item.in) {
     const id = resolveTextAnim(item.in);
     const inDur = Math.min(item.inDur ?? animLength(item.in, id ?? '', tpl, TEXT_ANIMS), dur * 0.5);
-    if (lt < inDur) enter(id, lt / Math.max(1e-4, inDur), lt, s);
+    if (lt < inDur) enter(id, lt / Math.max(1e-4, inDur), lt, s, item);
+    else if (id === 'marker-underline') s.underline = { progress: 1, color: item.karaokeColor ?? '#FF3000' };
   }
   if (item.out) {
     const id = resolveTextAnim(item.out);
@@ -137,14 +259,13 @@ export const overlayAnim = (item: Item, lt: number, tpl: TplMeta): AnimState => 
     const rem = dur - lt;
     if (rem < outDur) {
       // Exits play their entrance backwards.
-      enter(id, clamp01(rem / Math.max(1e-4, outDur)), rem, s);
+      enter(id, clamp01(rem / Math.max(1e-4, outDur)), rem, s, item);
     }
   }
   if (item.loop) {
     const id = resolveLoop(item.loop);
     const period = tpl.anim[item.loop] ?? (id ? TEXT_LOOPS[id].dur : 1) ?? 1;
-    // A loop never fights an entrance for the letters.
-    if (!s.chars) loop(id, lt, Math.max(0.2, period), s, item);
+    loop(id, lt, Math.max(0.2, period), s, item);
   }
   return s;
 };

@@ -38,7 +38,50 @@ def qa_times(plan, total, gap=0.6, text_gap=0.25):
     return out
 
 
-def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640):
+def audit_plan(plan):
+    """Automated visual & pacing checks on plan.json (safe zones, reading speed, black-frame gaps)."""
+    cw, ch = plan.get("canvas", [1080, 1920])
+    issues = []
+
+    # 1. Check uncovered video gaps (black frames).
+    vspans = []
+    for tr in plan.get("tracks", []):
+        if tr.get("type") == "video" and not tr.get("hidden"):
+            for it in tr.get("items", []):
+                vspans.append((float(it["at"]), float(it["at"]) + float(it["dur"])))
+    if vspans:
+        vspans.sort()
+        cur_end = vspans[0][1]
+        if vspans[0][0] > 0.05:
+            issues.append({"kind": "video-gap", "at": 0.0, "detail": f"Khoảng đen đầu video: 0.00s → {vspans[0][0]:.2f}s"})
+        for s, e in vspans[1:]:
+            if s - cur_end > 0.04:
+                issues.append({"kind": "video-gap", "at": round(cur_end, 2), "detail": f"Khoảng đen giữa clip: {cur_end:.2f}s → {s:.2f}s"})
+            cur_end = max(cur_end, e)
+
+    # 2. Check text safe zones (9:16 TikTok/Reels HUD) & reading speed.
+    for tr in plan.get("tracks", []):
+        if tr.get("type") != "text" or tr.get("hidden"):
+            continue
+        for it in tr.get("items", []):
+            at = float(it.get("at", 0.0))
+            dur = float(it.get("dur", 0.0))
+            txt = it.get("text") or "".join(r.get("text", "") for r in it.get("runs", []))
+            clean = " ".join(txt.split())
+            x = float(it.get("x", cw / 2))
+            y = float(it.get("y", ch / 2))
+            if y < ch * 0.08 or y > ch * 0.86 or x < cw * 0.08 or x > cw * 0.90:
+                issues.append({"kind": "safe-zone", "at": round(at, 2), "detail": f'Chữ "{clean[:24]}" gần mép HUD ({int(x)},{int(y)})'})
+            if clean and dur > 0:
+                if dur < 0.45:
+                    issues.append({"kind": "too-short", "at": round(at, 2), "detail": f'Chữ "{clean[:24]}" chỉ hiện {dur:.2f}s (<0.45s)'})
+                elif len(clean) >= 10 and (len(clean) / dur) > 26:
+                    issues.append({"kind": "fast-read", "at": round(at, 2), "detail": f'Chữ "{clean[:24]}" đọc nhanh ({len(clean)/dur:.0f} ký tự/s)'})
+
+    return issues
+
+
+def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640, safe_guides=True):
     """Contact sheets of the rendered demo (4x2 frames) saved as demo_qa_N.jpg in the cwd."""
     for old in os.listdir("."):
         if old.startswith("demo_qa_") and old.endswith(".jpg"):
@@ -55,6 +98,8 @@ def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640):
                                 f"scale={fw}:{fh}:force_original_aspect_ratio=decrease,pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2", tmp_jpg], check=True)
                 x, y = (k % cols) * fw, (k // cols) * fh
                 sheet.paste(Image.open(tmp_jpg), (x, y))
+                if safe_guides:
+                    draw.rectangle((x + int(fw * 0.08), y + int(fh * 0.08), x + int(fw * 0.90), y + int(fh * 0.86)), outline=(0, 220, 255), width=1)
                 draw.rectangle((x, y, x + 108, y + 20), fill="black")
                 draw.text((x + 4, y + 4), f"{ts:.2f}s {kind}", fill="yellow")
             paths.append(f"demo_qa_{n // per}.jpg")
@@ -64,11 +109,16 @@ def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640):
 
 def main():
     plan = json.load(open(sys.argv[1], encoding="utf-8"))
+    issues = audit_plan(plan)
     total = max((it["at"] + it["dur"] for tr in plan.get("tracks", []) for it in tr.get("items", [])), default=1.0)
     times = qa_times(plan, total)
     sheets = qa_sheets(sys.argv[2], times)
     print(f"Ảnh kiểm tra thành phẩm ({len(times)} khung, TEXT = lúc chữ vào, CUT = nhịp cắt): "
           + ", ".join(os.path.abspath(s) for s in sheets))
+    if issues:
+        print(f"Cảnh báo QA tự động ({len(issues)}):")
+        for iss in issues:
+            print(f"  - [{iss['kind']}] {iss['at']:.2f}s: {iss['detail']}")
 
 
 if __name__ == "__main__":

@@ -107,6 +107,54 @@ export const layerStyle = (cut: Cut, role: Role, p: number, frame: number): Laye
       const e = easeOutExpo(clamp01((p - 0.5) * 2));
       return { transform: `translateX(${110 * (1 - e)}%)`, filter: 'url(#whipblur)' };
     }
+    case 'barn-door': {
+      // Twin doors open from the vertical centre to reveal the incoming shot.
+      const e = easeInOut(p);
+      if (out) return { transform: `scale(${(1 + 0.05 * e).toFixed(4)})`, filter: `brightness(${(1 - 0.25 * e).toFixed(3)})` };
+      const half = 50 * (1 - e);
+      return {
+        clipPath: `inset(0 ${half.toFixed(2)}% 0 ${half.toFixed(2)}%)`,
+        transform: `scale(${(1.06 - 0.06 * easeOutExpo(p)).toFixed(4)})`,
+      };
+    }
+    case 'blinds':
+      return out ? {} : { mask: 'url(#blinds-mask)', WebkitMask: 'url(#blinds-mask)' };
+    case 'push-up': {
+      // Incoming clip rigidly pushes the outgoing clip upward off the frame.
+      const e = easeInOut(p);
+      return out
+        ? { transform: `translateY(${(-100 * e).toFixed(2)}%)` }
+        : { zIndex: 2, transform: `translateY(${(100 * (1 - e)).toFixed(2)}%)`, boxShadow: '0 -24px 48px rgba(0,0,0,0.55)' };
+    }
+    case 'ink-bleed':
+      return out
+        ? {}
+        : {
+            mask: 'url(#inkbleed-mask)',
+            WebkitMask: 'url(#inkbleed-mask)',
+            transform: `scale(${(1.04 - 0.04 * easeOutExpo(p)).toFixed(4)})`,
+          };
+    case 'swipe-cut': {
+      // Foreground occlusion sweeps across the lens at the cut; subtle lateral momentum on both clips.
+      if (out) return { transform: `translateX(${(-14 * easeInExpo(clamp01(p * 2))).toFixed(2)}%)` };
+      return { transform: `translateX(${(14 * (1 - easeOutExpo(clamp01((p - 0.5) * 2)))).toFixed(2)}%)` };
+    }
+    case 'versus-slam': {
+      // Diagonal 78-deg slam from the right, followed by a brief impact shake.
+      if (out) return {};
+      const hit = 0.52;
+      if (p < hit) {
+        const q = easeInExpo(clamp01(p / hit));
+        const xTop = 116 * (1 - q);
+        const xBot = xTop - 16;
+        return { clipPath: `polygon(${xTop.toFixed(2)}% 0%, 100% 0%, 100% 100%, ${xBot.toFixed(2)}% 100%)` };
+      }
+      const after = (p - hit) / (1 - hit);
+      const amp = (1 - after) ** 2 * 22;
+      const dx = (hash(frame * 3 + 1) - 0.5) * amp;
+      const dy = (hash(frame * 3 + 2) - 0.5) * amp;
+      return { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${(1 + 0.025 * (1 - after) ** 2).toFixed(4)})` };
+    }
     default:
       return {};
   }
@@ -180,6 +228,80 @@ export const TransitionOverlay: React.FC<{ cut: Cut; p: number; frame: number }>
       );
     case 'flip':
       return null;
+    case 'barn-door': {
+      const e = easeInOut(p);
+      const half = 50 * (1 - e);
+      const glow = u ** 0.7;
+      return (
+        <AbsoluteFill style={{ pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${half}%`, width: 4, marginLeft: -2, opacity: glow, background: 'rgba(255,244,220,0.95)', boxShadow: '0 0 18px rgba(255,190,110,0.85)' }} />
+          <div style={{ position: 'absolute', top: 0, bottom: 0, right: `${half}%`, width: 4, marginRight: -2, opacity: glow, background: 'rgba(255,244,220,0.95)', boxShadow: '0 0 18px rgba(255,190,110,0.85)' }} />
+        </AbsoluteFill>
+      );
+    }
+    case 'blinds': {
+      const cols = 8;
+      return (
+        <AbsoluteFill style={{ pointerEvents: 'none' }}>
+          {Array.from({ length: cols }, (_, i) => {
+            const q = easeInOut(clamp01(p * 1.45 - (i / cols) * 0.45));
+            const edge = Math.sin(q * Math.PI);
+            if (edge < 0.05) return null;
+            return (
+              <div
+                key={i}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: `${((i + 0.5) / cols) * 100}%`,
+                  width: `${(100 / cols) * 0.18}%`,
+                  transform: 'translateX(-50%)',
+                  opacity: edge * 0.45,
+                  background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.9), transparent)',
+                }}
+              />
+            );
+          })}
+        </AbsoluteFill>
+      );
+    }
+    case 'ink-bleed': {
+      const r = easeInOut(p) * 110;
+      return (
+        <AbsoluteFill
+          style={{
+            pointerEvents: 'none',
+            opacity: u * 0.55,
+            background: `radial-gradient(circle at 50% 50%, transparent ${Math.max(0, r - 12)}%, rgba(15,20,35,0.75) ${r}%, transparent ${r + 14}%)`,
+          }}
+        />
+      );
+    }
+    case 'swipe-cut': {
+      const x = 115 - 230 * easeInOut(p);
+      return (
+        <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'hidden' }}>
+          <div
+            style={{
+              position: 'absolute',
+              top: '-10%',
+              bottom: '-10%',
+              left: `${x}%`,
+              width: '130%',
+              transform: 'skewX(-8deg)',
+              background: 'linear-gradient(90deg, transparent 0%, rgba(12,14,20,0.96) 22%, rgba(18,20,28,0.99) 50%, rgba(12,14,20,0.96) 78%, transparent 100%)',
+            }}
+          />
+        </AbsoluteFill>
+      );
+    }
+    case 'versus-slam': {
+      const hit = 0.52;
+      if (p < hit - 0.04) return null;
+      const flash = clamp01(1 - Math.abs(p - hit) / 0.16);
+      return <AbsoluteFill style={{ pointerEvents: 'none', background: 'white', opacity: flash ** 1.6 * 0.85 }} />;
+    }
     default:
       // Unknown transition name: a short dip to dark, so the render never fails on it.
       return cut.id ? null : <AbsoluteFill style={{ background: 'black', opacity: u ** 1.4 * 0.35 }} />;
@@ -212,6 +334,37 @@ export const TransitionDefs: React.FC<{ cut: Cut; p: number }> = ({ cut, p }) =>
         <filter id="whipblur" x="-20%" width="140%">
           <feGaussianBlur stdDeviation={`${(60 * u ** 2).toFixed(1)} 0`} />
         </filter>
+      </svg>
+    );
+  }
+  if (cut.id === 'blinds') {
+    const cols = 8;
+    return (
+      <svg width={0} height={0} style={{ position: 'absolute' }}>
+        <mask id="blinds-mask" maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox">
+          <rect width="1" height="1" fill="black" />
+          {Array.from({ length: cols }, (_, i) => {
+            const q = easeInOut(clamp01(p * 1.45 - (i / cols) * 0.45));
+            const w = q / cols + (q > 0.99 ? 0.004 : 0);
+            const x = (i + 0.5) / cols - w / 2;
+            return <rect key={i} x={x} y={0} width={w} height={1} fill="white" />;
+          })}
+        </mask>
+      </svg>
+    );
+  }
+  if (cut.id === 'ink-bleed') {
+    const r = Math.max(0.001, easeInOut(p) * 0.95);
+    return (
+      <svg width={0} height={0} style={{ position: 'absolute' }}>
+        <filter id="inkbleed-f" x="-30%" y="-30%" width="160%" height="160%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves={3} seed={7} result="n" />
+          <feDisplacementMap in="SourceGraphic" in2="n" scale={0.14 + 0.12 * p} xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+        <mask id="inkbleed-mask" maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox">
+          <rect width="1" height="1" fill="black" />
+          <circle cx="0.5" cy="0.5" r={r} fill="white" filter="url(#inkbleed-f)" />
+        </mask>
       </svg>
     );
   }

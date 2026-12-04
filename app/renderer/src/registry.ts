@@ -14,6 +14,13 @@ export const TEXT_ANIMS: Record<string, EffectInfo> = {
   'letter-drop': { label: 'Rơi từng chữ', aliases: ['Rơi hiện ra'], capcut: 'Showing Up', dur: 0.7 },
   pop: { label: 'Bật ra', aliases: ['Bật ra', 'Bật lên', 'Nhảy ra bất ngờ'], capcut: 'Mini Zoom', dur: 0.5 },
   typewriter: { label: 'Máy chữ', aliases: ['Máy chữ', 'Hiện ra lần lượt'], capcut: 'Showing Right', dur: 1.0 },
+  // Inspired by video-shotcraft (Apache-2.0), see THIRD_PARTY.md.
+  'split-rise': { label: 'Trồi từng chữ', aliases: [], capcut: 'Showing Up', dur: 0.7 },
+  'drift-in': { label: 'Tụ chữ', aliases: [], capcut: 'Fade In', dur: 0.85 },
+  'letter-expand': { label: 'Giãn chữ vào', aliases: [], capcut: 'Fade In', dur: 0.75 },
+  'marker-underline': { label: 'Gạch chân bút', aliases: [], capcut: 'Showing Right', dur: 0.85 },
+  scramble: { label: 'Giải mã chữ', aliases: [], capcut: 'Glitch', dur: 0.85 },
+  'digit-roll': { label: 'Cuộn số', aliases: [], capcut: 'Showing Up', dur: 1.1 },
 };
 
 // Loop animations run for the whole item.
@@ -22,6 +29,9 @@ export const TEXT_LOOPS: Record<string, EffectInfo> = {
   karaoke: { label: 'Tô màu theo lời', aliases: [], capcut: 'Enlarge Letters', dur: 0 },
   sway: { label: 'Lắc lư', aliases: ['Lắc lư', 'Lắc lư 2'], capcut: 'Enlarge Letters', dur: 1.0 },
   beat: { label: 'Nhịp', aliases: ['Thu phóng theo nhịp', 'Nhảy nhẹ', 'Tiếng nhảy lên xuống'], capcut: 'Enlarge Letters', dur: 0.5 },
+  // Inspired by video-shotcraft (Apache-2.0), see THIRD_PARTY.md.
+  sheen: { label: 'Quét ánh sáng', aliases: [], capcut: 'Enlarge Letters', dur: 1.6 },
+  'weight-pump': { label: 'Nhịp phồng chữ', aliases: [], capcut: 'Enlarge Letters', dur: 0.6 },
 };
 
 export const TRANSITIONS: Record<string, EffectInfo> = {
@@ -39,6 +49,12 @@ export const TRANSITIONS: Record<string, EffectInfo> = {
   'light-leak': { label: 'Vệt sáng', aliases: [], capcut: 'Blissful Flare', dur: 0.7, overlap: true },
   'slice-glitch': { label: 'Cắt lát nhiễu', aliases: [], capcut: 'Color Glitch', dur: 0.5, overlap: true },
   whip: { label: 'Lia nhanh', aliases: [], capcut: 'Right Flip', dur: 0.5, overlap: true },
+  'barn-door': { label: 'Mở cửa đôi', aliases: [], capcut: 'Comparison II', dur: 0.65, overlap: true },
+  blinds: { label: 'Cửa chớp', aliases: [], capcut: 'Right Flip', dur: 0.7, overlap: true },
+  'push-up': { label: 'Đẩy từ dưới', aliases: [], capcut: 'Right Flip', dur: 0.55, overlap: true },
+  'ink-bleed': { label: 'Loang mực', aliases: [], capcut: 'Blown Smoke', dur: 0.8, overlap: true },
+  'swipe-cut': { label: 'Lướt che', aliases: [], capcut: 'Right Flip', dur: 0.45, overlap: false },
+  'versus-slam': { label: 'Đập chéo', aliases: [], capcut: 'Snapshot', dur: 0.6, overlap: true },
 };
 
 const index = (table: Record<string, EffectInfo>) => {

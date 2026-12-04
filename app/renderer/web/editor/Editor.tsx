@@ -1,6 +1,6 @@
 // The editor page, laid out like CapCut: library | properties | player above the timeline.
 import React, { useEffect, useRef, useState } from 'react';
-import { duplicateSelected, exportMp4, removeSelected, save, select, splitAtPlayhead } from './actions.ts';
+import { clearDraft, duplicateSelected, exportMp4, loadDraft, removeSelected, restoreDraft, save, saveDraft, type SavedDraft, select, splitAtPlayhead } from './actions.ts';
 import { Icon } from './icons.tsx';
 import { FPS, planEnd } from './ops.ts';
 import { Inspector } from './Inspector.tsx';
@@ -120,6 +120,8 @@ function Splitter({ v, area, label }: { v: Size; area: string; label: string }) 
 export function Editor() {
   const title = useStore((s) => s.title);
   const orderId = useStore((s) => s.orderId);
+  const plan = useStore((s) => s.plan);
+  const base = useStore((s) => s.base);
   const dirty = useStore((s) => s.dirty);
   const saving = useStore((s) => s.saving);
   const locked = useStore((s) => s.locked);
@@ -132,9 +134,28 @@ export function Editor() {
 
   // "Đã lưu" only after a save in this session, not on a fresh open.
   const [saved, setSaved] = useState(false);
+  const [draft, setDraft] = useState<SavedDraft | null>(() => {
+    const d = loadDraft(orderId);
+    // A draft made on an older save can't be restored; drop it.
+    if (d && d.base !== base) clearDraft(orderId);
+    return d && d.base === base && !locked ? d : null;
+  });
+  // The plan as last loaded or saved: undoing back to it leaves nothing to keep as a draft.
+  const savedPlan = useRef(plan);
   useEffect(() => {
     if (saving) setSaved(true);
   }, [saving]);
+  // Autosave unsaved edits to localStorage so a tab reload never loses work.
+  useEffect(() => {
+    if (!dirty) savedPlan.current = plan;
+    if (!dirty || locked) return;
+    if (plan === savedPlan.current) {
+      clearDraft(orderId);
+      return;
+    }
+    const t = setTimeout(() => saveDraft(orderId, base, plan), 800);
+    return () => clearTimeout(t);
+  }, [dirty, locked, orderId, base, plan]);
 
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -177,6 +198,13 @@ export function Editor() {
         </div>
       </header>
       <div className="ed-msg-slot" aria-live="polite">
+        {draft && (
+          <div className="ed-msg ok" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span>Có bản nháp chưa lưu lúc {new Date(draft.savedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}.</span>
+            <button type="button" onClick={() => { restoreDraft(draft); setDraft(null); }}>Khôi phục</button>
+            <button type="button" onClick={() => { clearDraft(orderId); setDraft(null); }}>Bỏ qua</button>
+          </div>
+        )}
         {message && <div className={`ed-msg ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
       </div>
       <main className="ed-main" ref={mainRef}>

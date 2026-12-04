@@ -477,3 +477,44 @@ export function arollSourceAt(plan: Plan, t: number): { file: string; src: numbe
   const s = plan.tracks[a].items.find((it) => it.at - 1e-6 <= t && t < endOf(it) - 1e-6);
   return s?.file ? { file: s.file, src: (s.from ?? 0) + (t - s.at) * (s.speed ?? 1) } : null;
 }
+
+// ---------- 1-click colour palettes (independent of the skills' styles) ----------
+
+/** pill: coloured text backgrounds; pillText: text on them; title: coloured text with no box; highlight: caption keywords. */
+export type Palette = { id: string; name: string; pill: string; pillText: string; title: string; highlight: string };
+
+export const PALETTES: Palette[] = [
+  { id: 'showroom-red', name: 'Đỏ Showroom', pill: '#FF3000', pillText: '#FFFFFF', title: '#FF3000', highlight: '#FF7A4D' },
+  { id: 'sale-gold', name: 'Vàng Sale', pill: '#FFD400', pillText: '#111111', title: '#FFD400', highlight: '#FFD400' },
+  { id: 'modern-blue', name: 'Xanh Hiện đại', pill: '#0077B6', pillText: '#FFFFFF', title: '#00B4F0', highlight: '#7CE8FF' },
+  { id: 'neon-pink', name: 'Tím Neon', pill: '#8E24AA', pillText: '#FFFFFF', title: '#E040FB', highlight: '#FF9BE0' },
+  { id: 'lux-gold', name: 'Gold Sang', pill: '#C9A227', pillText: '#1C1917', title: '#C9A227', highlight: '#FFE08A' },
+];
+
+// Black/white/near-black stay put: caption boxes, plain white text, "Pill đen" and "Pill trắng". Every palette's pill is a hue, so it never lands here.
+const isNeutral = (hex: string | undefined) => !hex || /^#(fff|ffffff|000|000000|111|111111|222|222222)$/i.test(hex.trim());
+
+/** The plan with a palette applied to unlocked text and callouts; neutral text, boxes and strokes are kept. */
+export function recolor<P extends { tracks: ETrack[] }>(plan: P, pal: Palette): P {
+  const next = structuredClone(plan);
+  for (const tr of next.tracks) {
+    if (tr.locked) continue;
+    for (const it of tr.items) {
+      if (tr.type === 'video' && it.callout) it.callout.color = pal.title;
+      if (tr.type !== 'text') continue;
+      const box = it.bg && typeof it.bg === 'object' ? it.bg : null;
+      if (it.karaokeColor || it.loop === 'karaoke' || it.in === 'marker-underline') it.karaokeColor = pal.highlight;
+      if (box?.color && !isNeutral(box.color)) {
+        // A coloured pill: box takes the palette colour, everything written on it the matching text colour.
+        box.color = pal.pill;
+        it.color = pal.pillText;
+        for (const r of it.runs ?? []) if (r.color) r.color = pal.pillText;
+        continue;
+      }
+      // In a caption box a coloured word is a keyword; with no box it is a title.
+      if (it.color && !isNeutral(it.color)) it.color = box ? pal.highlight : pal.title;
+      for (const r of it.runs ?? []) if (r.color && !isNeutral(r.color)) r.color = pal.highlight;
+    }
+  }
+  return next;
+}

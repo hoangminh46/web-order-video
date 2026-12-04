@@ -2,9 +2,9 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { resolveLoop, resolveTextAnim, resolveTransition, TEXT_ANIMS, TEXT_LOOPS, TRANSITIONS } from '../../src/registry.ts';
 import { type Demo, EffectPreview } from './EffectPreview.tsx';
-import { addMedia, addText, type LibKind, patchSelected, showError } from './actions.ts';
+import { addMedia, addText, applyPalette, type LibKind, patchSelected, showError } from './actions.ts';
 import { api, baseName, fmt } from './api.ts';
-import { arollIndex, type EItem, endOf, findItem, MIN_DUR, updateItem } from './ops.ts';
+import { arollIndex, type EItem, endOf, findItem, MIN_DUR, PALETTES, updateItem } from './ops.ts';
 import { effectName } from './Inspector.tsx';
 import { emOf, familyOf, loadFonts } from '../../src/fonts.ts';
 import { TEXT_PRESETS } from './textPresets.ts';
@@ -212,6 +212,21 @@ function TextList() {
   }, [presets, media]);
   return (
     <>
+      <h4>Đổi bảng màu toàn video</h4>
+      <div className="ed-palettes">
+        {PALETTES.map((pal) => (
+          <button
+            key={pal.id}
+            type="button"
+            className="ed-palette"
+            onClick={() => applyPalette(pal)}
+            title={`Áp dụng bảng màu ${pal.name} cho toàn bộ chữ & chú thích (1 bước hoàn tác)`}
+          >
+            <span style={{ background: pal.pill, boxShadow: `0 0 0 1px ${pal.highlight}` }} />
+            {pal.name}
+          </button>
+        ))}
+      </div>
       <h4>Kho mẫu chữ</h4>
       <div className="ed-grid ed-text-grid">
         <TextTile style={null} label="Chữ trắng mặc định" />

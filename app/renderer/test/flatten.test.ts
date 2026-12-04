@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { overlayAnim } from '../src/effects.ts';
 import { cutProgress, flattenVideo, frameSpan } from '../src/flatten.ts';
-import { resolveLoop, resolveTextAnim, resolveTransition } from '../src/registry.ts';
+import { resolveLoop, resolveTextAnim, resolveTransition, TEXT_ANIMS, TEXT_LOOPS, TRANSITIONS } from '../src/registry.ts';
 
 const clip = (at: number, dur: number, extra = {}) => ({ at, dur, file: 'x.mp4', ...extra });
 
@@ -51,9 +52,51 @@ test('CapCut names resolve to our ids; unknown names do not', () => {
   assert.equal(resolveTextAnim('Mini Zoom'), 'pop-zoom');
   assert.equal(resolveTextAnim('mini zoom'), 'pop-zoom');
   assert.equal(resolveTextAnim('blur-slide'), 'blur-slide');
+  assert.equal(resolveTextAnim('split-rise'), 'split-rise');
   assert.equal(resolveLoop('Enlarge Letters'), 'letter-pulse');
+  assert.equal(resolveLoop('sheen'), 'sheen');
   assert.equal(resolveTransition('Comparison II'), 'split-wipe');
+  assert.equal(resolveTransition('barn-door'), 'barn-door');
   assert.equal(resolveTransition('No Such Thing'), null);
+});
+
+test('every registered text anim, loop and transition runs cleanly', () => {
+  const tpl = { anim: {}, trans: {}, grade: {} };
+  for (const id of Object.keys(TEXT_ANIMS)) {
+    const s = overlayAnim({ at: 0, dur: 2, text: 'Thử nghiệm', in: id, out: id }, 0.25, tpl);
+    assert.ok(Number.isFinite(s.sc) && Number.isFinite(s.alpha), `anim ${id}`);
+    if (s.chars) assert.equal(typeof s.chars(0, 5), 'object');
+    if (s.charText) assert.equal(typeof s.charText('A', 0, 5), 'string');
+  }
+  for (const id of Object.keys(TEXT_LOOPS)) {
+    const s = overlayAnim({ at: 0, dur: 2, text: 'Thử nghiệm', loop: id }, 0.3, tpl);
+    assert.ok(Number.isFinite(s.sc) && Number.isFinite(s.alpha), `loop ${id}`);
+  }
+  for (const [id, info] of Object.entries(TRANSITIONS)) {
+    const [s] = flattenVideo([[clip(0, 3, { transition: id }), clip(3, 3)]]);
+    assert.equal(s.cutOut?.id, id, `trans ${id}`);
+    assert.equal(s.cutOut?.overlap, info.overlap !== false, `overlap ${id}`);
+  }
+});
+
+test('word-level karaoke follows Whisper timings and digit-roll exposes progress', () => {
+  const tpl = { anim: {}, trans: {}, grade: {} };
+  const item = {
+    at: 0,
+    dur: 2,
+    text: 'Giảm 50%',
+    in: 'digit-roll',
+    loop: 'karaoke',
+    words: [{ w: 'Giảm', s: 0.0, e: 0.5 }, { w: '50%', s: 1.0, e: 1.5 }],
+  };
+  const s0 = overlayAnim(item, 0.25, tpl);
+  assert.ok(s0.digitRoll !== undefined && s0.digitRoll > 0 && s0.digitRoll < 1);
+  assert.ok(s0.karaoke && s0.karaoke.progress > 0 && s0.karaoke.progress < 0.6);
+  const sPause = overlayAnim(item, 0.75, tpl);
+  const sMid2 = overlayAnim(item, 1.25, tpl);
+  assert.ok(sMid2.karaoke!.progress > sPause.karaoke!.progress);
+  const sEnd = overlayAnim(item, 1.6, tpl);
+  assert.ok(Math.abs(sEnd.karaoke!.progress - 1) < 1e-6);
 });
 
 test('back-to-back clips leave no frame uncovered, whatever the rounding', () => {

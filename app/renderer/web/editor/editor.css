@@ -90,6 +90,9 @@ input, select, textarea { background: #12141a; border: 1px solid var(--line); bo
 .ed-card-replace { left: 4px; bottom: 24px; padding: 1px 8px; font-size: 11.5px; background: #000b; }
 .ed-card:hover .ed-card-add, .ed-card:hover .ed-card-replace, .ed-card :focus-visible { opacity: 1; }
 .ed-text-grid { margin-bottom: 6px; }
+.ed-palettes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.ed-palette { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: inherit; font-size: 12px; cursor: pointer; }
+.ed-palette > span { width: 10px; height: 10px; border-radius: 999px; }
 .ed-subtabs { display: flex; gap: 4px; margin-bottom: 8px; }
 .ed-subtabs button { padding: 3px 14px; border-radius: 999px; border: 0; background: var(--panel2); color: var(--muted); font-size: 12px; }
 .ed-subtabs button.is-on { background: #3a3a42; color: var(--text); }

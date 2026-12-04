@@ -3,7 +3,7 @@ import { TRANSITIONS } from '../../src/registry.ts';
 import { api, baseName } from './api.ts';
 import {
   addItem, arollIndex, deleteItem, duplicateItem, endOf, type EItem, type ETrack, findItem, MIN_DUR, newId, planEnd, type Plan,
-  splitItem, updateItem, voiceIndexes, withoutIds,
+  type Palette, recolor, splitItem, updateItem, voiceIndexes, withIds, withoutIds,
 } from './ops.ts';
 import { edit, get, type LibItem, set } from './store.ts';
 
@@ -133,6 +133,7 @@ export async function save() {
     const r = await api<{ hash: string; capcut?: string | null }>(`/orders/${s.orderId}/editor`, { method: 'PUT', body: { plan: withoutIds(s.plan), base: s.base, session: SESSION } });
     // Edits made while saving stay unsaved.
     set({ base: r.hash, dirty: get().plan !== s.plan, saving: false });
+    clearDraft(s.orderId);
     // The header already shows "Đã lưu"; only CapCut sync news earns a banner.
     if (r.capcut) note(r.capcut);
   } catch (err) {
@@ -227,4 +228,46 @@ export const transitionName = (key: string) => {
 };
 
 export const describeItem = (it: EItem) => it.text ?? it.runs?.map((r) => r.text).join('') ?? baseName(it.file);
+
+// ---------- localStorage draft autosave & 1-click theme palettes ----------
+
+const draftKey = (orderId: number) => `ed-draft-${orderId}`;
+
+export type SavedDraft = { base: string; plan: Record<string, unknown>; savedAt: number };
+
+export function saveDraft(orderId: number, base: string, plan: Plan) {
+  try {
+    localStorage.setItem(draftKey(orderId), JSON.stringify({ base, plan: withoutIds(plan), savedAt: Date.now() }));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+export function loadDraft(orderId: number): SavedDraft | null {
+  try {
+    const raw = localStorage.getItem(draftKey(orderId));
+    return raw ? (JSON.parse(raw) as SavedDraft) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearDraft(orderId: number) {
+  try {
+    localStorage.removeItem(draftKey(orderId));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function restoreDraft(draft: SavedDraft) {
+  edit(() => withIds(draft.plan as { tracks: ETrack[] } & Record<string, unknown>));
+  note('Đã khôi phục bản nháp chưa lưu.');
+}
+
+/** Applies a colour palette across unlocked text & callout items in one undo step. */
+export function applyPalette(pal: Palette) {
+  edit((p) => recolor(p, pal));
+  note(`Đã đổi bảng màu: ${pal.name} (Ctrl+Z để hoàn tác)`);
+}
 

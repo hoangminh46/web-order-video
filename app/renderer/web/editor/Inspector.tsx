@@ -265,7 +265,7 @@ export function Inspector() {
               onChange={(v) => p({ outDur: r3(v) }, 'outdur')} />
           )}
           {track.type === 'text' && <Pick label="Lặp" value={v((it) => it.loop ?? '')} options={effectOptions(TEXT_LOOPS)} onChange={(v) => p({ loop: v || undefined })} />}
-          {item.loop === 'karaoke' && <Color label="Màu tô" value={v((it) => it.karaokeColor)} onChange={(v) => p({ karaokeColor: v }, 'kc')} />}
+          {(item.loop === 'karaoke' || item.in === 'marker-underline') && <Color label="Màu tô / gạch" value={v((it) => it.karaokeColor)} onChange={(v) => p({ karaokeColor: v }, 'kc')} />}
         </Section>
       )}
 
@@ -288,6 +288,40 @@ export function Inspector() {
           <Check label="Chỉnh màu theo style" value={Boolean(v((it) => Boolean('grade' in it ? it.grade : plan.grade)))} onChange={(v) => p({ grade: v })} />
           <Check label="Dừng hình" value={Boolean(v((it) => !!it.freeze))} onChange={(v) => p({ freeze: v || undefined })} title="Giữ khung hình đầu tiên suốt clip" />
           <Num label="Zoom giật đầu clip" unit="x" step={0.02} min={1} max={1.5} slider={[1, 1.5]} value={v((it) => it.punch ?? 1)} onChange={(v) => p({ punch: v > 1.001 ? r3(v) : undefined }, 'punch')} />
+          <Pick
+            label="Hiệu ứng khung"
+            value={v((it) => it.clipFx ?? '')}
+            options={[
+              ['', 'Toàn màn hình'],
+              ['crash-zoom', 'Zoom đập + rung'],
+              ['clip-card', 'Thẻ nổi bo góc'],
+              ['split-top', 'Nửa trên (so sánh)'],
+              ['split-bottom', 'Nửa dưới (so sánh)'],
+            ]}
+            onChange={(val) => p({ clipFx: (val || undefined) as EItem['clipFx'] })}
+          />
+          <Check
+            label="Khung ngắm chú thích"
+            value={Boolean(v((it) => !!it.callout))}
+            onChange={(on) => p({ callout: on ? { x: 0.5, y: 0.45, label: 'Điểm nổi bật', color: '#FF3000' } : undefined })}
+            title="Vẽ vòng ngắm + nhãn chỉ vào chi tiết sản phẩm (rất hợp khi bật Dừng hình)"
+          />
+          {!many && item.callout && (
+            <>
+              <label className="ed-field">
+                <span>Nhãn</span>
+                <input type="text" value={item.callout.label ?? ''} onChange={(e) => p({ callout: { ...item.callout!, label: e.target.value } }, 'clbl')} />
+              </label>
+              <div className="ed-field">
+                <span>Tâm ngắm</span>
+                <div className="ed-pair">
+                  <NumBox label="X (%)" prefix="X" min={0} max={100} value={Math.round(item.callout.x * 100)} onChange={(x) => p({ callout: { ...item.callout!, x: r3(x / 100) } }, 'cx')} />
+                  <NumBox label="Y (%)" prefix="Y" min={0} max={100} value={Math.round(item.callout.y * 100)} onChange={(y) => p({ callout: { ...item.callout!, y: r3(y / 100) } }, 'cy')} />
+                </div>
+              </div>
+              <Color label="Màu ngắm" value={item.callout.color ?? '#FF3000'} onChange={(c) => p({ callout: { ...item.callout!, color: c } }, 'ccol')} />
+            </>
+          )}
           {!many && <p className="ed-hint">File: {baseName(item.file)}. Muốn thay cảnh: chọn clip này rồi bấm "Thay" ở thư viện Video.</p>}
         </Section>
       )}

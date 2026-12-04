@@ -25,6 +25,12 @@ export type Item = {
   punch?: number;
   /** Text: highlight colour for the karaoke loop. */
   karaokeColor?: string;
+  /** Text: optional per-word timings (seconds relative to item.at) from Whisper for word-synced karaoke. */
+  words?: { w: string; s: number; e: number }[];
+  /** Video: preset camera/clip motion ('crash-zoom' | 'clip-card' | 'split-top' | 'split-bottom'). */
+  clipFx?: 'crash-zoom' | 'clip-card' | 'split-top' | 'split-bottom';
+  /** Video: callout reticle + label over the clip; x, y are fractions (0..1) of the canvas. */
+  callout?: { x: number; y: number; r?: number; label?: string; color?: string };
   volume?: number;
   fadeIn?: number;
   fadeOut?: number;

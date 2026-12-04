@@ -6,7 +6,14 @@
 - Tác giả: Wei Yihao
 - Giấy phép: Apache License 2.0
 
-Bốn chuyển cảnh `iris`, `light-leak`, `slice-glitch` và `whip` trong `src/transitions.tsx` lấy **ý tưởng và tên** từ các cảnh mẫu `circle-match-iris`, `LightLeakBurn`, `GlitchDisplace` và `WhipBrakeReal` của video-shotcraft.
+Mười chuyển cảnh trong `src/transitions.tsx` lấy **ý tưởng và tên** từ các cảnh mẫu của video-shotcraft:
+- `iris` (`circle-match-iris`), `light-leak` (`LightLeakBurn`), `slice-glitch` (`GlitchDisplace`), `whip` (`WhipBrakeReal`)
+- `barn-door` (`BarnDoorSplit`), `blinds` (`BlindsSlice`), `push-up` (`BottomPushStackWipe`), `ink-bleed` (`InkBleedReveal`), `swipe-cut` (`InvisibleCut`), `versus-slam` (`VersusSlam`)
+
+Các hiệu ứng chữ trong `src/effects.ts` và `src/TextItem.tsx` lấy **ý tưởng** từ các cảnh chữ mẫu của video-shotcraft:
+- Vào/Ra: `split-rise` (`SplitTextStagger`), `drift-in` (`LetterformDriftAssembly`), `letter-expand` (`letterspace-materialize`), `marker-underline` (`MarkerUnderlineTitle`), `scramble` (`GlitchCycle`), `digit-roll` (`DigitRoll`)
+- Lặp: `karaoke` nâng cấp quét mask mềm + bám từ Whisper (`KaraokeFillSync`), `sheen` (`GradientWordSweep`), `weight-pump` (`FontWeightPump`)
+- Hiệu ứng clip & trình chỉnh sửa: `clip-card` (`ClipCard`), `crash-zoom` (`CrashZoomReal`), `callout` (`ReticleLockOn`), đổi bảng màu nhanh (`palettePresets`) và kiểm tra QA tự động (`final-review.md`).
 
 Trình chỉnh sửa trên web (`web/editor/`) lấy **cách tổ chức** từ workbench của video-shotcraft: kho trạng thái có hoàn tác bằng ảnh chụp toàn bộ dự án, cách tách clip (phần sau bắt đầu ở điểm nguồn cũ cộng đoạn đã qua nhân tốc độ), và bố cục thư viện / xem trước / thuộc tính / timeline.
 

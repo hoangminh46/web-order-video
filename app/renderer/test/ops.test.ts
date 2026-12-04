@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   addItem, arollDelete, arollIndex, arollMove, arollSourceAt, arollSpeed, arollSplit, arollTrim, deleteItem,
-  duplicateItem, endOf, findItem, moveItem, type Plan, setTrack, sliceKeyframes, splitItem, trimItem, updateItem, voiceIndexes, withIds, withoutIds,
+  duplicateItem, endOf, findItem, moveItem, PALETTES, type Plan, recolor, setTrack, sliceKeyframes, splitItem, trimItem, updateItem, voiceIndexes, withIds, withoutIds,
 } from '../web/editor/ops.ts';
 
 const near = (a: number, b: number, msg = '') => assert.ok(Math.abs(a - b) < 2e-3, `${msg} ${a} != ${b}`);
@@ -225,4 +225,27 @@ test('ops: track mute follows the A-roll onto its voice, and a locked track take
   // Dropped onto the locked SFX track at a free time, the clip goes to another track.
   const moved = moveItem(locked, ding.id, 6, sfx);
   assert.notEqual(findItem(moved, ding.id)!.track.name, 'SFX');
+});
+
+test('palettes: pills, titles and caption keywords follow the palette, neutrals stay, switching never sticks', () => {
+  const plan = withIds({
+    canvas: [1080, 1920],
+    tracks: [{ type: 'text', items: [
+      { at: 0, dur: 1, text: 'PILL', color: '#FFFFFF', bg: { color: '#FF3000', alpha: 1 } },
+      { at: 0, dur: 1, text: 'TITLE', color: '#FF3000' },
+      { at: 0, dur: 1, runs: [{ text: 'a ' }, { text: 'key', color: '#FFF089' }], color: '#FFFFFF', bg: { color: '#000000', alpha: 0.5 } },
+      { at: 0, dur: 1, text: 'BLACK PILL', color: '#FFFFFF', bg: { color: '#111111', alpha: 1 } },
+    ] }],
+  } as Plan);
+  const [gold, red] = [PALETTES.find((p) => p.id === 'sale-gold')!, PALETTES.find((p) => p.id === 'showroom-red')!];
+  const check = (pl: Plan, pal: typeof gold) => {
+    const [pill, title, caption, black] = pl.tracks[0].items;
+    assert.deepEqual([(pill.bg as { color: string }).color, pill.color], [pal.pill, pal.pillText]);
+    assert.equal(title.color, pal.title);
+    assert.deepEqual([caption.runs![1].color, caption.color, (caption.bg as { color: string }).color], [pal.highlight, '#FFFFFF', '#000000']);
+    assert.deepEqual([(black.bg as { color: string }).color, black.color], ['#111111', '#FFFFFF']);
+  };
+  const g = recolor(plan, gold);
+  check(g, gold);
+  check(recolor(g, red), red);
 });
