@@ -30,23 +30,31 @@ function target(): string | null {
   return a < 0 ? null : s.plan.tracks[a].items.find((it) => it.at <= s.time && s.time < endOf(it))?.id ?? null;
 }
 
+/** A clip on a locked track is left alone, with a note saying why. */
+function unlocked(id: string | null): id is string {
+  if (!id) return false;
+  if (!findItem(get().plan, id)?.track.locked) return true;
+  showError('Track đang khoá. Bấm ổ khoá ở đầu track để mở.');
+  return false;
+}
+
 export function splitAtPlayhead() {
   const id = target();
-  if (!id) return;
+  if (!unlocked(id)) return;
   const t = get().time;
   edit((p) => splitItem(p, id, t));
 }
 
 export function removeSelected() {
   const id = get().selected;
-  if (!id) return;
+  if (!unlocked(id)) return;
   edit((p) => deleteItem(p, id));
   select(null);
 }
 
 export function duplicateSelected() {
   const id = get().selected;
-  if (!id) return;
+  if (!unlocked(id)) return;
   let copy = id;
   edit((p) => {
     const r = duplicateItem(p, id);
@@ -69,7 +77,8 @@ export async function save() {
     const r = await api<{ hash: string; capcut?: string | null }>(`/orders/${s.orderId}/editor`, { method: 'PUT', body: { plan: withoutIds(s.plan), base: s.base, session: SESSION } });
     // Edits made while saving stay unsaved.
     set({ base: r.hash, dirty: get().plan !== s.plan, saving: false });
-    note(r.capcut ?? 'Đã lưu');
+    // The header already shows "Đã lưu"; only CapCut sync news earns a banner.
+    if (r.capcut) note(r.capcut);
   } catch (err) {
     set({ saving: false });
     showError(err);

@@ -60,6 +60,60 @@ export function probe(file) {
   return probes.get(key);
 }
 
+// Timeline pictures, made once per file version and kept on disk: a waveform (100 peaks/s, 0-255) and a strip of frames.
+const making = new Map();
+function cached(file, cacheDir, ext, make) {
+  let st;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return Promise.resolve(null);
+  }
+  const out = path.join(cacheDir, `${sha(`${path.resolve(file)}|${st.size}|${st.mtimeMs}`).slice(0, 24)}${ext}`);
+  if (fs.existsSync(out)) return Promise.resolve(out);
+  if (!making.has(out)) {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const part = `${out}.part${ext}`;
+    making.set(out, make(part).then(() => (fs.renameSync(part, out), out), () => null).finally(() => making.delete(out)));
+  }
+  return making.get(out);
+}
+
+const run = (args, opts = {}) => new Promise((ok, fail) => {
+  execFile('ffmpeg', ['-v', 'error', '-y', ...args], { windowsHide: true, timeout: 120_000, maxBuffer: 256 << 20, encoding: 'buffer', ...opts }, (err, out) => (err ? fail(err) : ok(out)));
+});
+
+export const PEAKS_PER_SEC = 100;
+export function peaks(file, cacheDir) {
+  return cached(file, cacheDir, '.peaks', async (part) => {
+    const pcm = await run(['-i', file, '-vn', '-ac', '1', '-ar', String(PEAKS_PER_SEC * 40), '-f', 's16le', 'pipe:1']);
+    const n = Math.floor(pcm.length / 2);
+    const out = new Uint8Array(Math.ceil(n / 40));
+    let top = 1;
+    const raw = new Float32Array(out.length);
+    for (let i = 0; i < n; i++) {
+      const v = Math.abs(pcm.readInt16LE(i * 2));
+      const j = (i / 40) | 0;
+      if (v > raw[j]) raw[j] = v;
+      if (v > top) top = v;
+    }
+    // Scaled to the file's own loudest point, so a quiet SFX still shows its shape.
+    for (let j = 0; j < out.length; j++) out[j] = Math.round((raw[j] / top) * 255);
+    fs.writeFileSync(part, out);
+  });
+}
+
+export const STRIP_H = 72;
+const STRIP_MAX = 600;
+/** One row of frames spread evenly over the video; the frame count is ceil(duration), at most STRIP_MAX. */
+export async function strip(file, cacheDir) {
+  const dur = (await probe(file))?.dur;
+  if (!dur) return null;
+  const frames = Math.min(STRIP_MAX, Math.max(1, Math.ceil(dur)));
+  const out = await cached(file, cacheDir, '.jpg', (part) => run(['-i', file, '-an', '-frames:v', '1', '-vf', `fps=${frames}/${dur},scale=-2:${STRIP_H},tile=${frames}x1`, '-q:v', '5', part]));
+  return out && { file: out, frames, dur };
+}
+
 async function probeAll(files, parallel = 8) {
   const out = new Map();
   const queue = [...new Set(files)];
@@ -138,7 +192,8 @@ export function createEditor({ config, skillDirOf, libraryRoot }) {
         num(it.at, 'at', { min: 0, max: 36000 });
         num(it.dur, 'dur', { min: 1 / 60, max: 36000 });
         if (it.at === undefined || it.dur === undefined) throw new Error('Item thiếu thời gian.');
-        for (const k of ['from', 'x', 'y', 'size', 'width', 'scale', 'opacity', 'volume', 'fadeIn', 'fadeOut', 'inDur', 'outDur', 'tracking', 'punch']) num(it[k], k);
+        for (const k of ['from', 'x', 'y', 'size', 'width', 'scale', 'opacity', 'volume', 'fadeIn', 'fadeOut', 'inDur', 'outDur', 'tracking', 'punch', 'rotate']) num(it[k], k);
+        if (it.textCase !== undefined && !['upper', 'lower', 'title'].includes(it.textCase)) throw new Error('Kiểu chữ hoa/thường không hợp lệ.');
         num(it.speed, 'speed', { min: 0.05, max: 20 });
         if (t.type !== 'text' && typeof it.file !== 'string') throw new Error('Clip thiếu file.');
         if (it.text !== undefined && typeof it.text !== 'string') throw new Error('Chữ không hợp lệ.');

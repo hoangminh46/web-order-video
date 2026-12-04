@@ -77,6 +77,7 @@ const SegmentLayer: React.FC<{ seg: Segment; canvas: [number, number]; filterId:
   const kf = item.keyframes ?? {};
   const punch = item.punch ? 1 + (item.punch - 1) * Math.min(1, Math.max(0, lt * fps) / 2) : 1;
   const sc = Math.max(0.05, interp(kf.scale, lt, item.scale ?? 1)) * punch;
+  const rot = interp(kf.rotate, lt, item.rotate ?? 0);
   const tx = interp(kf.x, lt, item.x ?? cw / 2) - cw / 2;
   const ty = interp(kf.y, lt, item.y ?? ch / 2) - ch / 2;
   const speed = item.speed ?? 1;
@@ -88,18 +89,18 @@ const SegmentLayer: React.FC<{ seg: Segment; canvas: [number, number]; filterId:
     ...(pIn !== null && seg.cutIn ? layerStyle(seg.cutIn, 'in', pIn, frame) : {}),
     ...(pOut !== null && seg.cutOut ? layerStyle(seg.cutOut, 'out', pOut, frame) : {}),
   };
-  const hasMotion = Boolean(kf.scale?.length || kf.x?.length || kf.y?.length || item.punch);
+  const hasMotion = Boolean(kf.scale?.length || kf.x?.length || kf.y?.length || kf.rotate?.length || item.punch);
   // In live browser preview, Chrome snaps slow axis-aligned 2D scale/translate on <video> to integer pixels,
   // making slow zoom-in/out keyframes visibly shake. A 3D GPU layer with a tiny 0.01deg rotation forces
   // subpixel bilinear sampling, and clipping the graded container keeps the SVG filter surface a fixed size.
   const motionStyle: React.CSSProperties = !isRendering && hasMotion
     ? {
-        transform: `translate3d(${tx}px, ${ty}px, 0) scale(${sc}) rotate(0.01deg)`,
+        transform: `translate3d(${tx}px, ${ty}px, 0) scale(${sc}) rotate(${rot + 0.01}deg)`,
         willChange: 'transform',
         backfaceVisibility: 'hidden',
       }
     : {
-        transform: `translate(${tx}px, ${ty}px) scale(${sc})`,
+        transform: `translate(${tx}px, ${ty}px) scale(${sc}) rotate(${rot}deg)`,
       };
   // A still on a video track (the effect previews in the editor use them) is drawn as a picture.
   const video = /\.(png|jpe?g|webp)$|^data:image\//i.test(item.file ?? '') ? (
@@ -149,12 +150,14 @@ const Overlay: React.FC<{ item: Item; props: RenderProps; children: (chars?: Cha
   const op = interp(kf.opacity, lt, item.opacity ?? 1) * a.alpha;
   return (
     <div
+      // The editor finds the item under the pointer by this; the export ignores it.
+      data-item={(item as { id?: string }).id}
       style={{
         position: 'absolute',
         left: x,
         top: y,
         opacity: Math.max(0, Math.min(1, op)),
-        transform: `translate(-50%, -50%) scale(${sc})`,
+        transform: `translate(-50%, -50%) rotate(${interp(kf.rotate, lt, item.rotate ?? 0)}deg) scale(${sc})`,
         filter: a.filter,
         WebkitMaskImage: a.mask,
         maskImage: a.mask,
@@ -166,7 +169,7 @@ const Overlay: React.FC<{ item: Item; props: RenderProps; children: (chars?: Cha
 };
 
 export const PlanVideo: React.FC<RenderProps> = (all) => {
-  // A hidden track (eye off in the editor) is left out of the picture and the sound.
+  // A hidden track (eye off in the editor) is left out of the picture; its sound goes by `muted` alone.
   const props = { ...all, tracks: all.tracks.filter((t) => !t.hidden) };
   const { fps } = useVideoConfig();
   // Text measures itself from the loaded fonts, so nothing is drawn until they are in.
@@ -240,7 +243,7 @@ export const PlanVideo: React.FC<RenderProps> = (all) => {
       {[...grades].map(([key, g], i) => <GradeFilter key={key} id={`grade${i}`} grade={g} />)}
       {layers}
       {props.audio && <Audio src={props.audio} />}
-      {(props.audioTracks ?? []).filter((t) => !t.hidden).flatMap((t, ti) => t.items.map((it, i) => (
+      {(props.audioTracks ?? []).filter((t) => !t.muted && !t.hidden).flatMap((t, ti) => t.items.map((it, i) => (
         <Sequence key={`a${ti}-${i}`} {...span(it.at, it.at + it.dur)} layout="none">
           <Audio
             src={it.file!}

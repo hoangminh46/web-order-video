@@ -19,8 +19,15 @@ const TEXT_RENDER_BASE = 14000;
 const PX_PER_SIZE = 6.8;
 // Average glyph width as a share of font size: only good enough to catch a line that plainly runs off the frame.
 const AVERAGE_GLYPH_WIDTH = 0.55;
-const KF = { x: 'KFTypePositionX', y: 'KFTypePositionY', scale: 'KFTypeScaleX', opacity: 'KFTypeAlpha' };
+const KF = { x: 'KFTypePositionX', y: 'KFTypePositionY', scale: 'KFTypeScaleX', opacity: 'KFTypeAlpha', rotate: 'KFTypeRotation' };
 const TEXT_BG_FLAG = 16;
+
+/** Letter case a text item shows; the renderer's applyCase follows the same rule. */
+export const caseOf = (text, mode) =>
+  mode === 'upper' ? text.toLocaleUpperCase('vi')
+    : mode === 'lower' ? text.toLocaleLowerCase('vi')
+      : mode === 'title' ? text.toLocaleLowerCase('vi').replace(/(^|\s)(\S)/gu, (_, sp, c) => sp + c.toLocaleUpperCase('vi'))
+        : text;
 
 // Dead cache paths from another OS (e.g. /Users/... on Windows) trigger CapCut "Couldn't apply feature" errors.
 const clearMissingCachePath = (obj) => {
@@ -107,7 +114,7 @@ export function probeMedia(file) {
 
 function checkKeyframes(item, where, errors) {
   for (const [prop, points] of Object.entries(item.keyframes ?? {})) {
-    if (!KF[prop]) errors.push(`${where}: keyframes.${prop} không hỗ trợ (chỉ x, y, scale, opacity)`);
+    if (!KF[prop]) errors.push(`${where}: keyframes.${prop} không hỗ trợ (chỉ x, y, scale, opacity, rotate)`);
     else if (!Array.isArray(points) || points.length < 2) errors.push(`${where}: keyframes.${prop} cần ít nhất 2 điểm [giây, giá trị]`);
     else if (points.some(([t, v]) => !isNumber(t) || !isNumber(v) || t < 0 || t > item.dur + 0.001)) errors.push(`${where}: keyframes.${prop} có điểm nằm ngoài đoạn`);
   }
@@ -374,10 +381,11 @@ export function buildDraft(plan, probe = probeMedia) {
       ...segment.clip,
       scale: { x: scale, y: scale },
       transform: { x: nx(first('x', item.x ?? W / 2)), y: ny(first('y', item.y ?? H / 2)) },
+      rotation: first('rotate', item.rotate ?? 0),
       alpha: first('opacity', item.opacity ?? 1),
     };
     segment.uniform_scale = { on: true, value: 1 };
-    const convert = { x: nx, y: ny, scale: scaleOf, opacity: (v) => v };
+    const convert = { x: nx, y: ny, scale: scaleOf, opacity: (v) => v, rotate: (v) => v };
     segment.common_keyframes = Object.entries(item.keyframes ?? {})
       .map(([prop, points]) => keyframeList(prop, points, from, kind === 'image' ? 1 : speed, convert[prop]));
     if (kind === 'video') {
@@ -421,7 +429,7 @@ export function buildDraft(plan, probe = probeMedia) {
   const textSegment = (item, render) => {
     const material = clone(tpl.text.mat);
     material.id = newId();
-    const runs = item.runs ?? [{ text: item.text, color: item.color }];
+    const runs = (item.runs ?? [{ text: item.text, color: item.color }]).map((run) => ({ ...run, text: caseOf(run.text ?? '', item.textCase) }));
     const font = (item.font ?? plan.font).replaceAll('\\', '/');
     const px = item.size ?? DEFAULT_TEXT_SIZE;
     const size = Math.round((px / PX_PER_SIZE) * 100) / 100;
@@ -460,6 +468,10 @@ export function buildDraft(plan, probe = probeMedia) {
       style.font.path = runFont;
       if (run.italic ?? item.italic) style.italic = true;
       else delete style.italic;
+      if (item.bold) style.bold = true;
+      else delete style.bold;
+      if (item.underline) style.underline = true;
+      else delete style.underline;
       if (runFont && !seenFonts.includes(runFont)) seenFonts.push(runFont);
       // Opacity lives in the fill: CapCut resets clip.alpha on text to 1 when it saves.
       style.fill = { alpha, content: { render_type: 'solid', solid: { color, alpha } } };
@@ -504,6 +516,7 @@ export function buildDraft(plan, probe = probeMedia) {
       has_shadow: hasShadow,
       shadow_alpha: shadowAlpha,
       shadow_color: shadowColor,
+      underline: Boolean(item.underline),
       italic_degree: runs.some((run) => run.italic ?? item.italic) ? 10 : (material.italic_degree ?? 0),
     });
     (store.texts ??= []).push(material);
@@ -532,8 +545,9 @@ export function buildDraft(plan, probe = probeMedia) {
       ...segment.clip,
       scale: { x: scale, y: scale },
       transform: { x: nx(first('x', item.x ?? W / 2)), y: ny(first('y', item.y ?? H / 2)) },
+      rotation: first('rotate', item.rotate ?? 0),
     };
-    const convert = { x: nx, y: ny, scale: (v) => v };
+    const convert = { x: nx, y: ny, scale: (v) => v, rotate: (v) => v };
     segment.common_keyframes = Object.entries(item.keyframes ?? {})
       .filter(([prop]) => prop !== 'opacity')
       .map(([prop, points]) => keyframeList(prop, points, 0, 1, convert[prop]));
@@ -688,9 +702,11 @@ export function forCapcut(plan) {
     if (mapped === null) dropped.add(name);
     return mapped ?? undefined;
   };
-  const tracks = (plan?.tracks ?? []).filter((t) => !t.hidden && t.items?.length).map(({ hidden, ...track }) => ({
+  // shortcut: a hidden video track is dropped with its sound (the draft writer has no hidden segment); write visible=false if that sound is wanted.
+  const tracks = (plan?.tracks ?? []).filter((t) => !t.hidden && t.items?.length).map(({ hidden, muted, locked, ...track }) => ({
     ...track,
-    items: track.items.map((item) => {
+    items: track.items.map((raw) => {
+      const item = muted ? { ...raw, volume: 0 } : raw;
       if (track.type === 'text') {
         const out = { ...item };
         for (const key of ['in', 'out']) if (item[key]) out[key] = swap(item[key], resolveTextAnim, TEXT_ANIMS, caps.animations);

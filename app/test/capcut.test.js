@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { buildDraft, forCapcut, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
+import { buildDraft, caseOf, forCapcut, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
 import { buildArgs, buildPrompt } from '../src/claude.js';
 import { adminStylesMap } from '../src/skills.js';
 
@@ -91,6 +91,27 @@ test('italic text slants every run the way CapCut stores it, and plain text stay
   assert.notEqual(plain.italic_degree, 10);
   assert.ok(JSON.parse(slanted.content).styles.every((s) => s.italic === true));
   assert.equal(slanted.italic_degree, 10);
+});
+
+test('bold, underline, letter case and rotation (text and video) reach the CapCut draft', () => {
+  const plan = samplePlan();
+  plan.tracks[0].items[0].rotate = 90;
+  plan.tracks[0].items[1].keyframes = { rotate: [[0, -10], [1, 20]] };
+  plan.tracks[2].items.push({ text: 'xin chào bạn', bold: true, underline: true, textCase: 'title', rotate: 15, at: 2, dur: 1, x: 540, y: 600, size: 90 });
+  const draft = buildDraft(plan, probe);
+  const seg = draft.tracks[2].segments[1];
+  const mat = draft.materials.texts.find((m) => m.id === seg.material_id);
+  const content = JSON.parse(mat.content);
+  assert.equal(content.text, 'Xin Chào Bạn');
+  assert.ok(content.styles.every((s) => s.bold === true && s.underline === true));
+  assert.equal(seg.clip.rotation, 15);
+  assert.equal(draft.tracks[0].segments[0].clip.rotation, 90);
+  const spin = draft.tracks[0].segments[1];
+  assert.equal(spin.clip.rotation, -10);
+  assert.deepEqual(spin.common_keyframes.find((k) => k.property_type === 'KFTypeRotation').keyframe_list.map((k) => k.values[0]), [-10, 20]);
+  assert.equal(draft.tracks[2].segments[0].clip.rotation, 0);
+  assert.equal(caseOf('Đây Là', 'upper'), 'ĐÂY LÀ');
+  assert.equal(caseOf('ĐÂY LÀ', 'lower'), 'đây là');
 });
 
 test('text must name the font the demo used, and a line too wide for the frame is flagged', () => {
@@ -420,9 +441,12 @@ test('effects CapCut lacks become the nearest CapCut one, or are left out when t
         { type: 'text', name: 'Chữ', items: [{ text: 'a', at: 0, dur: 1, in: 'letter-drop', out: 'blur-slide', loop: 'karaoke' }, { text: 'b', at: 1, dur: 1, in: 'Thu nhỏ 2', out: 'gõ sai' }] },
         { type: 'audio', name: 'Ẩn', hidden: true, items: [{ file: anyFile, at: 0, dur: 1 }] },
         { type: 'image', name: 'Trống', items: [] },
+        { type: 'audio', name: 'Tắt tiếng', muted: true, locked: true, items: [{ file: anyFile, at: 0, dur: 1, volume: 0.6 }] },
       ],
     });
-    assert.deepEqual(plan.tracks.map((t) => t.name), ['A-roll', 'Chữ']);
+    assert.deepEqual(plan.tracks.map((t) => t.name), ['A-roll', 'Chữ', 'Tắt tiếng']);
+    assert.equal(plan.tracks[2].items[0].volume, 0, 'a muted track goes to CapCut silent');
+    assert.ok(!('muted' in plan.tracks[2]) && !('locked' in plan.tracks[2]));
     const [a, b, c] = plan.tracks[0].items;
     assert.deepEqual(a.transition, { name: 'Delay Zoom', dur: 0.5 });
     assert.equal(b.transition, undefined, 'whip has nothing close in this template');

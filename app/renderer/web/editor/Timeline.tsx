@@ -7,6 +7,7 @@ import {
   arollIndex, arollMove, arollTrim, endOf, type EItem, type ETrack, findItem, moveItem, planEnd, type Plan, setTrack, trimItem, updateItem, voiceIndexes,
 } from './ops.ts';
 import { seek } from './Preview.tsx';
+import { Icon, type IconName } from './icons.tsx';
 import { edit, get, gesture, set, useStore } from './store.ts';
 
 const HEAD = 150;
@@ -16,8 +17,8 @@ export const DRAG_TYPE = 'application/x-plan-item';
 
 const rowHeight = (plan: Plan, ti: number) => {
   const t = plan.tracks[ti];
-  if (ti === arollIndex(plan)) return 58;
-  return { video: 46, image: 34, text: 30, audio: 34 }[t.type];
+  if (ti === arollIndex(plan)) return 74;
+  return { video: 62, image: 50, text: 30, audio: 44 }[t.type];
 };
 
 /** Rows top to bottom: picture tracks with the top layer first (as in CapCut), then sound. */
@@ -27,6 +28,17 @@ const rowOrder = (plan: Plan) => [
 ];
 
 const TYPE_LABEL: Record<ETrack['type'], string> = { video: 'Video', image: 'Ảnh', text: 'Chữ', audio: 'Âm thanh' };
+const TYPE_ICON: Record<ETrack['type'], IconName> = { video: 'video', image: 'image', text: 'text', audio: 'music' };
+
+/** A CapCut-style head button: icon[0]/label[0] when on, icon[1]/label[1] when off. */
+function HeadToggle({ on, icon, label, onClick }: { on: boolean; icon: [IconName, IconName]; label: [string, string]; onClick: () => void }) {
+  const text = on ? label[0] : label[1];
+  return (
+    <button type="button" className={`ed-head-btn${on ? ' is-on' : ''}`} title={text} aria-label={text} aria-pressed={on} onClick={onClick}>
+      <Icon name={on ? icon[0] : icon[1]} size={15} />
+    </button>
+  );
+}
 
 function snapPoints(plan: Plan, except: string, time: number): number[] {
   const pts = [0, time];
@@ -128,20 +140,24 @@ export function Timeline() {
           const isA = ti === aroll;
           const isVoice = voices.includes(ti);
           return (
-            <div key={track.id} data-name={track.name} className={`ed-row ed-${track.type}${isA ? ' ed-aroll' : ''}${track.hidden ? ' ed-hidden' : ''}`} style={{ height: rowHeight(plan, ti) }}>
-              <div className="ed-head" title={track.name}>
-                <button
-                  type="button"
-                  className="ed-eye"
-                  title={track.hidden ? 'Hiện track' : 'Ẩn track (không xuất)'}
-                  aria-label={track.hidden ? 'Hiện track' : 'Ẩn track'}
-                  onClick={() => edit((p) => setTrack(p, ti, { hidden: !track.hidden }))}
+            <div key={track.id} data-name={track.name} className={`ed-row ed-${track.type}${isA ? ' ed-aroll' : ''}${track.hidden ? ' ed-hidden' : ''}${track.muted ? ' ed-muted' : ''}${track.locked ? ' ed-locked' : ''}`} style={{ height: rowHeight(plan, ti) }}>
+              <div className="ed-head">
+                <span
+                  className="ed-head-type"
+                  title={`${track.name || TYPE_LABEL[track.type]}${isA ? '\nTrack chính: cắt, xoá, đổi thứ tự hay tốc độ ở đây thì giọng, phụ đề và mọi thứ phía sau tự đi theo' : ''}${isVoice ? '\nGiọng: đi theo A-roll, không sửa riêng' : ''}`}
                 >
-                  {track.hidden ? '○' : '●'}
-                </button>
-                <span className="ed-head-name">{track.name || TYPE_LABEL[track.type]}</span>
-                {isA && <span className="ed-tag" title="Cắt, xoá, đổi thứ tự hay đổi tốc độ ở đây thì giọng, phụ đề và mọi thứ phía sau tự đi theo">chính</span>}
-                {isVoice && <span className="ed-tag" title="Đi theo A-roll, không sửa riêng">giọng</span>}
+                  <Icon name={TYPE_ICON[track.type]} size={16} />
+                </span>
+                <HeadToggle on={!!track.locked} icon={['lock', 'unlock']} label={['Mở khoá track', 'Khoá track (không sửa được)']}
+                  onClick={() => edit((p) => setTrack(p, ti, { locked: !track.locked }))} />
+                {track.type !== 'audio' ? (
+                  <HeadToggle on={!!track.hidden} icon={['eyeOff', 'eye']} label={['Hiện track', 'Ẩn track (không hiện hình khi xem và xuất)']}
+                    onClick={() => edit((p) => setTrack(p, ti, { hidden: !track.hidden }))} />
+                ) : <span className="ed-head-btn" />}
+                {track.type === 'video' || track.type === 'audio' ? (
+                  <HeadToggle on={!!track.muted} icon={['mute', 'sfx']} label={['Bật tiếng track', isA ? 'Tắt tiếng track (cả giọng A-roll)' : 'Tắt tiếng track']}
+                    onClick={() => edit((p) => setTrack(p, ti, { muted: !track.muted }))} />
+                ) : <span className="ed-head-btn" />}
               </div>
               <div
                 className="ed-lane"
@@ -158,7 +174,7 @@ export function Timeline() {
                 onDrop={(e) => onDrop(e, ti)}
               >
                 {track.items.map((it) => (
-                  <Clip key={it.id} item={it} ti={ti} locked={isVoice} isA={isA} timeAt={timeAt} />
+                  <Clip key={it.id} item={it} ti={ti} locked={isVoice || !!track.locked} isA={isA} timeAt={timeAt} />
                 ))}
               </div>
             </div>
@@ -175,6 +191,7 @@ function dropTransition(ti: number, at: number, spec: { name: string; dur: numbe
   const { plan, pps } = get();
   const track = plan.tracks[ti];
   if (track.type !== 'video') throw new Error('Thả chuyển cảnh lên track video, ở chỗ nối hai clip.');
+  if (track.locked) throw new Error('Track đang khoá. Bấm ổ khoá ở đầu track để mở.');
   const starts = new Set(track.items.map((x) => x.at.toFixed(3)));
   // A cut: a clip whose end is where another clip on the track starts.
   const cuts = track.items.filter((x) => starts.has(endOf(x).toFixed(3)));
@@ -274,6 +291,7 @@ function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; lock
       title={`${label}\n${fmt(item.at)} – ${fmt(endOf(item))}${item.speed && item.speed !== 1 ? ` · ${item.speed}x` : ''}`}
       onPointerDown={onDown}
     >
+      <ClipMedia item={item} ti={ti} w={w} pps={pps} />
       <span className="ed-clip-label">{label}</span>
       {kfTimes.map((t) => (
         <span key={t} className="ed-kf" style={{ left: t * pps }} />
@@ -294,4 +312,105 @@ function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; lock
       )}
     </div>
   );
+}
+
+// Waveforms and frame strips come from the server once per file and are shared by every clip of that file.
+type Strip = { url: string; frames: number; dur: number; fw: number; fh: number };
+const peaksCache = new Map<string, Promise<Uint8Array | null>>();
+const stripCache = new Map<string, Promise<Strip | null>>();
+const PEAKS_PER_SEC = 100;
+const PIC_TOP = 18; // keep in step with .ed-pics in editor.css
+const PIC_BOTTOM = 6;
+
+function loadPeaks(url: string) {
+  if (!peaksCache.has(url)) {
+    peaksCache.set(url, fetch(`${url}/peaks`).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : null), () => null));
+  }
+  return peaksCache.get(url)!;
+}
+
+function loadStrip(url: string) {
+  if (!stripCache.has(url)) {
+    stripCache.set(url, (async () => {
+      const r = await fetch(`${url}/strip`);
+      if (!r.ok) return null;
+      const frames = Number(r.headers.get('X-Frames'));
+      const dur = Number(r.headers.get('X-Duration'));
+      // The page's CSP allows no blob: images, so the strip is shown from its URL (the second load hits the HTTP cache).
+      const src = `${url}/strip`;
+      await r.blob();
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      return { url: src, frames, dur, fw: img.naturalWidth / frames, fh: img.naturalHeight };
+    })().catch(() => null));
+  }
+  return stripCache.get(url)!;
+}
+
+function useLoaded<T>(load: ((url: string) => Promise<T | null>) | null, url: string | undefined) {
+  const [v, setV] = React.useState<T | null>(null);
+  useEffect(() => {
+    setV(null);
+    if (!load || !url) return;
+    let live = true;
+    load(url).then((x) => live && setV(x));
+    return () => {
+      live = false;
+    };
+  }, [load, url]);
+  return v;
+}
+
+function ClipMedia({ item, ti, w, pps }: { item: EItem; ti: number; w: number; pps: number }) {
+  const media = useStore((s) => s.media);
+  const type = useStore((s) => s.plan.tracks[ti]?.type);
+  // Clip box (3px margin + 1px border each side) less the name band above and the edge below the pictures.
+  const frameH = useStore((s) => rowHeight(s.plan, ti)) - 8 - PIC_TOP - PIC_BOTTOM;
+  const url = item.file ? media[item.file] ?? media[item.file.replace(/\//g, '\\')] : undefined;
+  const peaks = useLoaded(type === 'audio' ? loadPeaks : null, url);
+  const strip = useLoaded(type === 'video' ? loadStrip : null, url);
+  const from = item.from ?? 0;
+  const speed = item.speed ?? 1;
+  const canvas = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c || !peaks) return;
+    // shortcut: canvas capped at 8000px and stretched past that; fine until clips get that wide at max zoom.
+    const cw = Math.min(8000, Math.ceil(w));
+    const ch = c.clientHeight || 30;
+    c.width = cw;
+    c.height = ch;
+    const g = c.getContext('2d')!;
+    g.clearRect(0, 0, cw, ch);
+    g.fillStyle = '#ffffff8c';
+    const secPerPx = item.dur / cw;
+    for (let x = 0; x < cw; x++) {
+      const a = Math.floor((from + x * secPerPx * speed) * PEAKS_PER_SEC);
+      const b = Math.max(a + 1, Math.floor((from + (x + 1) * secPerPx * speed) * PEAKS_PER_SEC));
+      let m = 0;
+      for (let i = a; i < b && i < peaks.length; i++) if (peaks[i] > m) m = peaks[i];
+      const h = Math.max(1, (m / 255) * ch);
+      g.fillRect(x, ch - h, 1, h);
+    }
+  }, [peaks, w, from, speed, item.dur]);
+
+  if (type === 'image' && url) return <div className="ed-clip-media ed-pics" style={{ backgroundImage: `url("${url}")`, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }} />;
+  if (peaks) return <canvas ref={canvas} className="ed-clip-media ed-wave" />;
+  if (!strip) return null;
+  // One tile per frame-width along the clip, each showing the source frame under its left edge.
+  const tileW = strip.fw * (frameH / strip.fh);
+  const tiles = [];
+  for (let x = 0, k = 0; x < w && k < 400; x += tileW, k++) {
+    const t = from + (x / pps) * speed;
+    const i = Math.min(strip.frames - 1, Math.max(0, Math.floor((t / strip.dur) * strip.frames)));
+    tiles.push(
+      <span
+        key={k}
+        style={{ left: x, width: tileW, backgroundImage: `url("${strip.url}")`, backgroundSize: `${strip.frames * tileW}px ${frameH}px`, backgroundPosition: `${-i * tileW}px 0` }}
+      />,
+    );
+  }
+  return <div className="ed-clip-media ed-pics ed-frames">{tiles}</div>;
 }

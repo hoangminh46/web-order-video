@@ -22,6 +22,16 @@ const PATHS = {
   undo: 'M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3',
   redo: 'M15 14l5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3',
   plus: 'M12 5v14 M5 12h14',
+  eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6z',
+  eyeOff: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6z M3 3l18 18',
+  lock: 'M6 11h12v9H6z M8 11V7a4 4 0 0 1 8 0v4',
+  unlock: 'M6 11h12v9H6z M8 11V7a4 4 0 0 1 7.5-2',
+  mute: 'M4 9v6h4l5 4V5L8 9z M16 9l5 6 M21 9l-5 6',
+  alignLeft: 'M4 6h16 M4 10h10 M4 14h16 M4 18h10',
+  alignCenter: 'M4 6h16 M7 10h10 M4 14h16 M7 18h10',
+  alignRight: 'M4 6h16 M10 10h10 M4 14h16 M10 18h10',
+  check: 'M5 12l5 5 9-10',
+  loader: 'M12 3a9 9 0 1 0 9 9',
 } as const;
 
 export type IconName = keyof typeof PATHS;

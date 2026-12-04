@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   addItem, arollDelete, arollIndex, arollMove, arollSourceAt, arollSpeed, arollSplit, arollTrim, deleteItem,
-  duplicateItem, endOf, findItem, moveItem, type Plan, sliceKeyframes, splitItem, trimItem, updateItem, voiceIndexes, withIds, withoutIds,
+  duplicateItem, endOf, findItem, moveItem, type Plan, setTrack, sliceKeyframes, splitItem, trimItem, updateItem, voiceIndexes, withIds, withoutIds,
 } from '../web/editor/ops.ts';
 
 const near = (a: number, b: number, msg = '') => assert.ok(Math.abs(a - b) < 2e-3, `${msg} ${a} != ${b}`);
@@ -208,4 +208,21 @@ test('ops: ids are added for editing and removed on save', () => {
   const saved = withoutIds(p) as { tracks: { id?: string; items: { id?: string }[] }[] };
   assert.equal(saved.tracks[0].id, undefined);
   assert.equal(saved.tracks[0].items[0].id, undefined);
+});
+
+test('ops: track mute follows the A-roll onto its voice, and a locked track takes no new clips', () => {
+  const p = sample();
+  const a = arollIndex(p);
+  const muted = setTrack(p, a, { muted: true });
+  assert.ok(muted.tracks[a].muted);
+  for (const vi of voiceIndexes(p)) assert.ok(muted.tracks[vi].muted, 'voice muted with the A-roll');
+  assert.ok(!muted.tracks.find((t) => t.name === 'BGM')!.muted);
+  assert.ok(!setTrack(muted, a, { muted: false }).tracks[voiceIndexes(p)[0]].muted);
+
+  const sfx = p.tracks.findIndex((t) => t.name === 'SFX');
+  const ding = items(p).find((it) => it.file === 'ding.mp3')!;
+  const locked = setTrack(p, sfx, { locked: true });
+  // Dropped onto the locked SFX track at a free time, the clip goes to another track.
+  const moved = moveItem(locked, ding.id, 6, sfx);
+  assert.notEqual(findItem(moved, ding.id)!.track.name, 'SFX');
 });

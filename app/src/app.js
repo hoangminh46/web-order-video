@@ -11,7 +11,7 @@ import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
 import { adminStylesMap, deleteSkill, getSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
-import { createEditor, planFiles, sha } from './editor.js';
+import { createEditor, peaks, planFiles, sha, strip } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
 import { createRenderQueue, planPathOf } from './render-queue.js';
 import { createWorker, orderDir } from './worker.js';
@@ -868,6 +868,23 @@ export function createApp(config) {
     const file = preview.file(requireOrder(req.params.id).id, req.params.key);
     if (!file || !fs.existsSync(file)) throw new HttpError(404, 'Không tìm thấy file.');
     res.sendFile(file, { dotfiles: 'allow' });
+  });
+  // Timeline pictures for a media file the editor was handed: its waveform and a strip of its frames.
+  const mediaCache = path.join(config.dataDir, 'media_cache');
+  const mediaOf = (req) => {
+    const file = preview.file(requireOrder(req.params.id).id, req.params.key);
+    if (!file || !fs.existsSync(file)) throw new HttpError(404, 'Không tìm thấy file.');
+    return file;
+  };
+  api.get('/orders/:id/media/:key/peaks', async (req, res) => {
+    const out = await peaks(mediaOf(req), mediaCache);
+    if (!out) throw new HttpError(422, 'Không đọc được âm thanh của file.');
+    res.set('Cache-Control', 'private, max-age=86400').type('application/octet-stream').sendFile(out, { dotfiles: 'allow' });
+  });
+  api.get('/orders/:id/media/:key/strip', async (req, res) => {
+    const out = await strip(mediaOf(req), mediaCache);
+    if (!out) throw new HttpError(422, 'Không đọc được hình của file.');
+    res.set({ 'Cache-Control': 'private, max-age=86400', 'X-Frames': String(out.frames), 'X-Duration': String(out.dur) }).sendFile(out.file, { dotfiles: 'allow' });
   });
   // Web editor: the plan with URLs for its media, the media library, and saving the plan back.
   const editor = createEditor({

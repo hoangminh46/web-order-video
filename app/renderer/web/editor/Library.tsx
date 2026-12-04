@@ -22,18 +22,41 @@ const load = (orderId: number, kind: LibKind, fresh = false) => {
   return cache.get(kind)!;
 };
 
-export function Library() {
-  const [tab, setTab] = useState<Tab>('video');
+// As in CapCut: tabs keep their size and scroll sideways; arrows appear on the side that has more.
+function TabBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ left: false, right: false });
+  const check = () => {
+    const el = ref.current;
+    if (el) setMore({ left: el.scrollLeft > 1, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1 });
+  };
+  useEffect(() => {
+    const ro = new ResizeObserver(check);
+    ro.observe(ref.current!);
+    return () => ro.disconnect();
+  }, []);
+  const go = (dir: number) => ref.current?.scrollBy({ left: dir * ref.current.clientWidth * 0.7, behavior: 'smooth' });
   return (
-    <div className="ed-library">
-      <div className="ed-tabs" role="tablist">
+    <div className="ed-tabs-wrap">
+      {more.left && <button type="button" className="ed-tabs-arrow is-left" onClick={() => go(-1)} aria-label="Tab trước">‹</button>}
+      <div className="ed-tabs" role="tablist" ref={ref} onScroll={check}>
         {TABS.map(([k, l]) => (
-          <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-on' : ''} onClick={() => setTab(k)}>
-            <Icon name={k} size={20} />
+          <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-on' : ''} onClick={(e) => { setTab(k); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }}>
+            <Icon name={k} size={17} />
             <span>{l}</span>
           </button>
         ))}
       </div>
+      {more.right && <button type="button" className="ed-tabs-arrow is-right" onClick={() => go(1)} aria-label="Tab sau">›</button>}
+    </div>
+  );
+}
+
+export function Library() {
+  const [tab, setTab] = useState<Tab>('video');
+  return (
+    <div className="ed-library">
+      <TabBar tab={tab} setTab={setTab} />
       <div className="ed-lib-body">
         {(tab === 'video' || tab === 'image' || tab === 'sfx' || tab === 'music') && <MediaList key={tab} kind={tab} />}
         {tab === 'text' && <TextList />}

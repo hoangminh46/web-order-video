@@ -1,4 +1,4 @@
-// The video as it will be exported, following the timeline's playhead. A selected text or image can be
+// The video as it will be exported, following the timeline's playhead. A text or image can be picked and
 // dragged on the frame to move it.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
@@ -108,7 +108,7 @@ export function Preview() {
             clickToPlay={false}
             acknowledgeRemotionLicense
           />
-          <MoveHandle scale={size.w / plan.canvas[0]} />
+          <Picker scale={size.w / plan.canvas[0]} />
         </div>
         <Source />
       </div>
@@ -201,32 +201,47 @@ function PlayerBar() {
   );
 }
 
-// Dragging the dot moves the selected text or image (all its position keyframes move with it).
-function MoveHandle({ scale }: { scale: number }) {
-  const plan = useStore((s) => s.plan);
+// As in CapCut: press a text or image in the frame to select it, drag it to move it (its position keyframes
+// move with it). A box follows the selected one; pressing empty frame clears the selection.
+function Picker({ scale }: { scale: number }) {
   const selected = useStore((s) => s.selected);
-  const time = useStore((s) => s.time);
-  const hit = selected ? findItem(plan, selected) : null;
-  if (!hit || !['text', 'image'].includes(hit.track.type) || time < hit.item.at || time > hit.item.at + hit.item.dur || !scale) return null;
-  const { item } = hit;
-  const [cw, ch] = plan.canvas;
-  const lt = time - item.at;
-  const at = (pts: [number, number][] | undefined, fallback: number) => {
-    if (!pts?.length) return fallback;
-    const i = pts.findIndex(([t]) => t >= lt);
-    if (i <= 0) return pts[i < 0 ? pts.length - 1 : 0][1];
-    const [t0, v0] = pts[i - 1];
-    const [t1, v1] = pts[i];
-    return v0 + ((v1 - v0) * (lt - t0)) / (t1 - t0 || 1);
-  };
-  const x = at(item.keyframes?.x, item.x ?? cw / 2);
-  const y = at(item.keyframes?.y, item.y ?? ch / 2);
+  const layer = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
+
+  // The rendered layer moves with animations and the player's own frames, so follow it every paint.
+  useEffect(() => {
+    if (!selected) return setBox(null);
+    let raf = 0;
+    let last = '';
+    const tick = () => {
+      const frame = layer.current?.parentElement;
+      const el = frame?.querySelector(`[data-item="${CSS.escape(selected)}"]`);
+      const f = frame?.getBoundingClientRect();
+      const r = el?.getBoundingClientRect();
+      const next = f && r && r.width ? { l: r.left - f.left, t: r.top - f.top, w: r.width, h: r.height } : null;
+      const key = JSON.stringify(next);
+      if (key !== last) setBox(next);
+      last = key;
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [selected]);
 
   const onDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || !scale) return;
+    // The top-most text or image under the pointer; the picker layer itself is skipped.
+    const hitEl = document.elementsFromPoint(e.clientX, e.clientY)
+      .map((el) => el.closest<HTMLElement>('.ed-frame [data-item]'))
+      .find(Boolean);
+    const id = hitEl?.dataset.item;
+    const hit = id ? findItem(get().plan, id) : null;
+    if (!id || !hit) return set({ selected: null });
     e.preventDefault();
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    set({ selected: id });
+    if (get().locked || hit.track.locked) return;
+    const [cw, ch] = get().plan.canvas;
     const g = gesture();
-    const id = item.id;
     const x0 = e.clientX;
     const y0 = e.clientY;
     const move = (ev: PointerEvent) => {
@@ -248,12 +263,10 @@ function MoveHandle({ scale }: { scale: number }) {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
+
   return (
-    <div
-      className="ed-handle"
-      title="Kéo để di chuyển"
-      style={{ left: x * scale, top: y * scale }}
-      onPointerDown={onDown}
-    />
+    <div className="ed-picker" ref={layer} onPointerDown={onDown}>
+      {box && <div className="ed-pick-box" style={{ left: box.l, top: box.t, width: box.w, height: box.h }} />}
+    </div>
   );
 }

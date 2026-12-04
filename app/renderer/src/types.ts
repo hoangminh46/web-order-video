@@ -1,6 +1,6 @@
 // Shape of capcut/plan.json (see `node scripts/capcut.mjs help`), after render.mjs turned file paths into URLs.
 export type Points = [number, number][];
-export type Keyframes = Partial<Record<'x' | 'y' | 'scale' | 'opacity', Points>>;
+export type Keyframes = Partial<Record<'x' | 'y' | 'scale' | 'opacity' | 'rotate', Points>>;
 export type Grade = Record<string, number>;
 export type TransitionSpec = string | { name: string; dur?: number };
 
@@ -28,6 +28,8 @@ export type Item = {
   volume?: number;
   fadeIn?: number;
   fadeOut?: number;
+  /** Degrees clockwise, images and text. */
+  rotate?: number;
   in?: string;
   out?: string;
   /** Seconds the in / out animation lasts; default the animation's own length. */
@@ -43,12 +45,16 @@ export type Item = {
   align?: 'left' | 'center' | 'right';
   tracking?: number;
   italic?: boolean;
+  bold?: boolean;
+  underline?: boolean;
+  /** Letter case shown, the text itself unchanged: upper, lower or each word capitalised. */
+  textCase?: 'upper' | 'lower' | 'title';
   stroke?: { color?: string; width?: number };
   bg?: boolean | { color?: string; alpha?: number; radius?: number };
   shadow?: false | number | { alpha?: number; color?: string };
 };
 
-export type Track = { type: 'video' | 'image' | 'text' | 'audio'; name?: string; items: Item[]; hidden?: boolean };
+export type Track = { type: 'video' | 'image' | 'text' | 'audio'; name?: string; items: Item[]; hidden?: boolean; muted?: boolean; locked?: boolean };
 
 // Durations in seconds and grade values read from the skill's tpl.json.
 export type TplMeta = { anim: Record<string, number>; trans: Record<string, number>; grade: Grade };

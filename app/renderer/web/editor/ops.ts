@@ -323,7 +323,7 @@ const compatible = (a: ETrack['type'], b: ETrack['type']) => a === b;
 
 /** A track of `type` with room for [at, at+dur): the wanted one if free, else another free one, else a new one. */
 function roomFor(plan: Plan, wanted: number, type: ETrack['type'], at: number, dur: number, except?: string): number {
-  const ok = (ti: number) => ti >= 0 && plan.tracks[ti].type === type && !isAroll(plan, ti) && !voiceIndexes(plan).includes(ti) && !overlaps(plan.tracks[ti], at, dur, except);
+  const ok = (ti: number) => ti >= 0 && plan.tracks[ti].type === type && !plan.tracks[ti].locked && !isAroll(plan, ti) && !voiceIndexes(plan).includes(ti) && !overlaps(plan.tracks[ti], at, dur, except);
   if (ok(wanted)) return wanted;
   const near = plan.tracks.map((_, ti) => ti).filter(ok).sort((x, y) => Math.abs(x - wanted) - Math.abs(y - wanted))[0];
   if (near !== undefined) return near;
@@ -462,9 +462,11 @@ export function updateItem(plan: Plan, id: string, patch: Partial<EItem>): Plan 
   return next;
 }
 
-export function setTrack(plan: Plan, ti: number, patch: Partial<Pick<ETrack, 'name'>> & { hidden?: boolean }): Plan {
+export function setTrack(plan: Plan, ti: number, patch: Partial<Pick<ETrack, 'name' | 'hidden' | 'muted' | 'locked'>>): Plan {
   const next = clone(plan);
   Object.assign(next.tracks[ti], patch);
+  // The A-roll's sound is its voice tracks, so muting it mutes them too.
+  if ('muted' in patch && ti === arollIndex(plan)) for (const vi of voiceIndexes(plan)) next.tracks[vi].muted = patch.muted;
   return next;
 }
 

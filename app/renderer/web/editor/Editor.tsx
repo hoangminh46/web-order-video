@@ -1,5 +1,5 @@
 // The editor page, laid out like CapCut: library | properties | player above the timeline.
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { duplicateSelected, exportMp4, removeSelected, save, splitAtPlayhead } from './actions.ts';
 import { Icon } from './icons.tsx';
 import { FPS, planEnd } from './ops.ts';
@@ -49,6 +49,74 @@ function onKey(e: KeyboardEvent) {
   else if (k === '-') set({ pps: Math.max(8, get().pps / 1.25) });
 }
 
+// Panel sizes in % of .ed-main: --lib (library width), --pl (player width), --tl (timeline height).
+type Size = '--lib' | '--pl' | '--tl';
+const SIZES_KEY = 'ed-layout';
+const DEFAULTS: Record<Size, number> = { '--lib': 41, '--pl': 27, '--tl': 46 };
+const sizes: Record<Size, number> = (() => {
+  try {
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SIZES_KEY) || '{}') };
+  } catch {
+    return { ...DEFAULTS };
+  }
+})();
+
+function applySize(main: HTMLElement, v: Size, pct: number) {
+  // Keep the properties column at least 15% wide, whichever side is dragged.
+  const max = v === '--tl' ? 80 : 85 - sizes[v === '--lib' ? '--pl' : '--lib'];
+  sizes[v] = Math.round(Math.min(max, Math.max(12, pct)) * 10) / 10;
+  main.style.setProperty(v, `${sizes[v]}%`);
+}
+
+function Splitter({ v, area, label }: { v: Size; area: string; label: string }) {
+  const row = v === '--tl';
+  const persist = () => localStorage.setItem(SIZES_KEY, JSON.stringify(sizes));
+  const main = (el: Element) => el.parentElement as HTMLElement;
+  const fromPointer = (el: HTMLElement, e: React.PointerEvent) => {
+    const r = main(el).getBoundingClientRect();
+    if (v === '--lib') return ((e.clientX - r.left - 4) / r.width) * 100;
+    if (v === '--pl') return ((r.right - 4 - e.clientX) / r.width) * 100;
+    return ((r.bottom - e.clientY) / r.height) * 100;
+  };
+  return (
+    <div
+      className="ed-split"
+      style={{ gridArea: area }}
+      role="separator"
+      tabIndex={0}
+      aria-orientation={row ? 'horizontal' : 'vertical'}
+      aria-label={label}
+      aria-valuenow={sizes[v]}
+      aria-valuemin={12}
+      aria-valuemax={85}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        e.currentTarget.classList.add('is-drag');
+      }}
+      onPointerMove={(e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) applySize(main(e.currentTarget), v, fromPointer(e.currentTarget, e));
+      }}
+      onPointerUp={(e) => {
+        e.currentTarget.classList.remove('is-drag');
+        e.currentTarget.setAttribute('aria-valuenow', String(sizes[v]));
+        persist();
+      }}
+      onKeyDown={(e) => {
+        // Arrow keys move the bar the way it points; the player and timeline grow from the far edge.
+        const grow = v === '--lib' ? 'ArrowRight' : v === '--pl' ? 'ArrowLeft' : 'ArrowUp';
+        const shrink = v === '--lib' ? 'ArrowLeft' : v === '--pl' ? 'ArrowRight' : 'ArrowDown';
+        if (e.key !== grow && e.key !== shrink) return;
+        e.preventDefault();
+        e.stopPropagation();
+        applySize(main(e.currentTarget), v, sizes[v] + (e.key === grow ? 1 : -1));
+        e.currentTarget.setAttribute('aria-valuenow', String(sizes[v]));
+        persist();
+      }}
+    />
+  );
+}
+
 export function Editor() {
   const title = useStore((s) => s.title);
   const orderId = useStore((s) => s.orderId);
@@ -62,7 +130,15 @@ export function Editor() {
   const pps = useStore((s) => s.pps);
   const snap = useStore((s) => s.snap);
 
+  // "Đã lưu" only after a save in this session, not on a fresh open.
+  const [saved, setSaved] = useState(false);
   useEffect(() => {
+    if (saving) setSaved(true);
+  }, [saving]);
+
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    for (const v of Object.keys(sizes) as Size[]) mainRef.current?.style.setProperty(v, `${sizes[v]}%`);
     window.addEventListener('keydown', onKey);
     const warn = (e: BeforeUnloadEvent) => {
       if (get().dirty) e.preventDefault();
@@ -84,7 +160,17 @@ export function Editor() {
       <header className="ed-top">
         <a className="ed-back" href={`/#/orders/${orderId}`}>← Về order</a>
         <strong className="ed-title">{title}</strong>
-        <span className={`ed-state${dirty ? ' is-dirty' : ''}`}>{locked ? 'Agent đang làm order này: chỉ xem' : saving ? 'Đang lưu…' : dirty ? 'Chưa lưu' : 'Đã lưu'}</span>
+        <span className={`ed-state${dirty ? ' is-dirty' : saved && !saving && !locked ? ' is-saved' : ''}`} role="status">
+          {locked ? (
+            'Agent đang làm order này: chỉ xem'
+          ) : saving ? (
+            <><span className="ed-spin"><Icon name="loader" size={14} /></span>Đang lưu…</>
+          ) : dirty ? (
+            'Chưa lưu'
+          ) : saved ? (
+            <><Icon name="check" size={14} />Đã lưu</>
+          ) : null}
+        </span>
         <div className="ed-top-actions">
           <button type="button" className="primary" onClick={save} disabled={locked || saving || !dirty} title="Lưu (Ctrl+S)">Lưu</button>
           <button type="button" onClick={exportMp4} disabled={locked || saving} title="Lưu rồi xuất video MP4 thành phẩm">Xuất MP4</button>
@@ -93,10 +179,13 @@ export function Editor() {
       <div className="ed-msg-slot" aria-live="polite">
         {message && <div className={`ed-msg ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
       </div>
-      <main className="ed-main">
+      <main className="ed-main" ref={mainRef}>
         <Library />
+        <Splitter v="--lib" area="sa" label="Kéo để đổi độ rộng thư viện" />
         <Inspector />
+        <Splitter v="--pl" area="sb" label="Kéo để đổi độ rộng khung phát" />
         <Preview />
+        <Splitter v="--tl" area="sh" label="Kéo để đổi chiều cao timeline" />
         <section className="ed-tl-panel">
           <div className="ed-tools">
             <button type="button" className="ed-icon" onClick={undo} disabled={!canUndo} title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác"><Icon name="undo" /></button>

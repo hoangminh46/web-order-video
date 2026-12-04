@@ -6,19 +6,24 @@ import { patchSelected, removeSelected, duplicateSelected, splitAtPlayhead } fro
 import { baseName, fmt } from './api.ts';
 import { arollIndex, endOf, type EItem, findItem, moveItem, r3, trimItem, voiceIndexes } from './ops.ts';
 import { seek } from './Preview.tsx';
+import { Icon } from './icons.tsx';
 import { edit, get, set, useStore } from './store.ts';
 
 /** A registry effect is stored under its CapCut name when that is one of its names, else its own id. */
 export const effectName = (key: string, info: EffectInfo) => (info.aliases.includes(info.capcut) ? info.capcut : key);
 
-function Num({ label, value, onChange, step = 1, min, max, unit, disabled }: {
+type NumProps = {
   label: string; value: number | undefined; onChange: (v: number) => void; step?: number; min?: number; max?: number; unit?: string; disabled?: boolean;
-}) {
+};
+
+// The number box alone: a prefix (X, Y) on the left, the unit on the right.
+function NumBox({ label, value, onChange, step = 1, min, max, unit, disabled, prefix }: NumProps & { prefix?: string }) {
   return (
-    <label className="ed-field">
-      <span>{label}</span>
+    <span className="ed-num">
+      {prefix && <i>{prefix}</i>}
       <input
         type="number"
+        aria-label={label}
         value={value === undefined ? '' : Number(value.toFixed(3))}
         step={step}
         min={min}
@@ -30,7 +35,29 @@ function Num({ label, value, onChange, step = 1, min, max, unit, disabled }: {
         }}
       />
       {unit && <em>{unit}</em>}
-    </label>
+    </span>
+  );
+}
+
+/** A labelled number; with `slider` [lo, hi] the label sits above a slider and the box, as in CapCut. */
+function Num({ slider, ...props }: NumProps & { slider?: [number, number] }) {
+  if (!slider) {
+    return (
+      <div className="ed-field">
+        <span>{props.label}</span>
+        <NumBox {...props} />
+      </div>
+    );
+  }
+  return (
+    <div className="ed-field is-stack">
+      <span>{props.label}</span>
+      <div className="ed-slider">
+        <input type="range" aria-label={props.label} min={slider[0]} max={slider[1]} step={props.step ?? 1} disabled={props.disabled}
+          value={props.value ?? slider[0]} onChange={(e) => props.onChange(Number(e.target.value))} />
+        <NumBox {...props} />
+      </div>
+    </div>
   );
 }
 
@@ -38,18 +65,38 @@ function Color({ label, value, onChange }: { label: string; value: string | unde
   return (
     <label className="ed-field">
       <span>{label}</span>
-      <input type="color" value={(value ?? '#ffffff').slice(0, 7)} onChange={(e) => onChange(e.target.value.toUpperCase())} />
-      <code>{value ?? ''}</code>
+      <span className="ed-color">
+        <input type="color" value={(value ?? '#ffffff').slice(0, 7)} onChange={(e) => onChange(e.target.value.toUpperCase())} />
+        <code>{value ?? ''}</code>
+      </span>
     </label>
   );
 }
 
+function Switch({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+  return <input type="checkbox" role="switch" className="ed-switch" aria-label={label} checked={value} onChange={(e) => onChange(e.target.checked)} />;
+}
+
 function Check({ label, value, onChange, title }: { label: string; value: boolean; onChange: (v: boolean) => void; title?: string }) {
   return (
-    <label className="ed-check" title={title}>
-      <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
-      {label}
+    <label className="ed-field" title={title}>
+      <span>{label}</span>
+      <Switch label={label} value={value} onChange={onChange} />
     </label>
+  );
+}
+
+/** Buttons in one pill; each option is [value, content, tooltip]. */
+function Seg({ label, value, options, onChange }: { label: string; value: string; options: [string, React.ReactNode, string][]; onChange: (v: string) => void }) {
+  return (
+    <div className="ed-field">
+      <span>{label}</span>
+      <div className="ed-seg" role="group" aria-label={label}>
+        {options.map(([v, content, tip]) => (
+          <button key={v} type="button" title={tip} aria-label={tip} aria-pressed={v === value} className={v === value ? 'is-on' : ''} onClick={() => onChange(v)}>{content}</button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -68,11 +115,21 @@ function Pick({ label, value, options, onChange }: { label: string; value: strin
 
 const effectOptions = (table: Record<string, EffectInfo>): [string, string][] => [['', 'Không có'], ...Object.entries(table).map(([k, v]) => [effectName(k, v), v.label] as [string, string])];
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** A collapsible group. `onReset` adds a reset button; `on`/`onToggle` put a switch in the header that hides the body when off. */
+function Section({ title, children, onReset, on, onToggle, closed }: {
+  title: string; children?: React.ReactNode; onReset?: () => void; on?: boolean; onToggle?: (v: boolean) => void; closed?: boolean;
+}) {
+  const [open, setOpen] = React.useState(!closed);
   return (
     <section className="ed-sec">
-      <h3>{title}</h3>
-      {children}
+      <div className="ed-sec-head">
+        <button type="button" className="ed-sec-title" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {title} <span className={`ed-caret${open ? ' is-open' : ''}`} aria-hidden="true">▾</span>
+        </button>
+        {onReset && <button type="button" className="ed-sec-btn" title="Đặt lại" aria-label={`Đặt lại ${title}`} onClick={onReset}><Icon name="undo" size={15} /></button>}
+        {onToggle && <Switch label={title} value={Boolean(on)} onChange={onToggle} />}
+      </div>
+      {open && on !== false && children !== undefined && <div className="ed-sec-body">{children}</div>}
     </section>
   );
 }
@@ -109,6 +166,8 @@ export function Inspector() {
         <strong>{{ video: isA ? 'Clip chính (A-roll)' : 'Video', image: 'Ảnh', text: 'Chữ', audio: isVoice ? 'Giọng A-roll' : 'Âm thanh' }[track.type]}</strong>
         <span className="ed-hint">{track.name}</span>
       </div>
+      {track.locked && <p className="ed-hint">Track đang khoá. Bấm ổ khoá ở đầu track để mở rồi sửa.</p>}
+      {!track.locked && <>
       <div className="ed-row-buttons">
         <button type="button" onClick={splitAtPlayhead} title="Tách tại đầu phát (S)">Tách</button>
         {!isA && !isVoice && <button type="button" onClick={duplicateSelected} title="Nhân bản (Ctrl+D)">Nhân bản</button>}
@@ -127,7 +186,7 @@ export function Inspector() {
               onChange={(v) => p({ from: r3(v) }, 'from')} />
           )}
           {item.file && track.type !== 'image' && (
-            <Num label="Tốc độ" unit="x" step={0.1} min={0.1} max={10} value={item.speed ?? 1} onChange={(v) => p({ speed: r3(v) }, 'speed')} />
+            <Num label="Tốc độ" unit="x" step={0.1} min={0.1} max={10} slider={[0.1, 5]} value={item.speed ?? 1} onChange={(v) => p({ speed: r3(v) }, 'speed')} />
           )}
           <p className="ed-hint">{fmt(item.at)} – {fmt(endOf(item))}{src ? ` · nguồn dài ${src.toFixed(1)}s` : ''}</p>
         </Section>
@@ -135,14 +194,26 @@ export function Inspector() {
 
       {track.type === 'text' && <TextFields item={item} p={p} fonts={fonts} />}
 
-      {(track.type === 'text' || track.type === 'image') && (
-        <Section title="Vị trí">
-          <Num label="Ngang (x)" step={1} value={item.x ?? cw / 2} onChange={(v) => p({ x: Math.round(v) }, 'x')} />
-          <Num label="Dọc (y)" step={1} value={item.y ?? ch / 2} onChange={(v) => p({ y: Math.round(v) }, 'y')} />
+      {track.type !== 'audio' && (
+        <Section title="Biến đổi" onReset={() => p({ x: undefined, y: undefined, scale: undefined, opacity: undefined, rotate: undefined })}>
+          {track.type !== 'text' && <Num label="Tỉ lệ" unit="%" step={1} min={5} slider={[5, 400]} value={Math.round((item.scale ?? 1) * 100)} onChange={(v) => p({ scale: r3(v / 100) }, 'scale')} />}
+          <div className="ed-field">
+            <span>Vị trí</span>
+            <div className="ed-pair">
+              <NumBox label="Ngang (x)" prefix="X" value={item.x ?? cw / 2} onChange={(v) => p({ x: Math.round(v) }, 'x')} />
+              <NumBox label="Dọc (y)" prefix="Y" value={item.y ?? ch / 2} onChange={(v) => p({ y: Math.round(v) }, 'y')} />
+            </div>
+          </div>
+          <div className="ed-field">
+            <span>Xoay</span>
+            <div className="ed-pair">
+              <NumBox label="Xoay" unit="°" step={1} min={-360} max={360} value={item.rotate ?? 0} onChange={(v) => p({ rotate: r3(v) || undefined }, 'rot')} />
+              <span className="ed-dial" aria-hidden="true" style={{ transform: `rotate(${item.rotate ?? 0}deg)` }} />
+            </div>
+          </div>
           {track.type === 'image' && <Num label="Rộng" unit="px" step={1} min={4} value={item.width} onChange={(v) => p({ width: Math.round(v) }, 'w')} />}
-          {track.type === 'image' && <Num label="Phóng to" unit="x" step={0.05} min={0.05} value={item.scale ?? 1} onChange={(v) => p({ scale: r3(v) }, 'scale')} />}
-          <Num label="Độ đậm" step={0.05} min={0} max={1} value={item.opacity ?? 1} onChange={(v) => p({ opacity: r3(v) }, 'op')} />
-          <p className="ed-hint">Hoặc kéo chấm tròn trên khung xem trước.</p>
+          <Num label="Độ đậm" unit="%" step={1} min={0} max={100} slider={[0, 100]} value={Math.round((item.opacity ?? 1) * 100)} onChange={(v) => p({ opacity: r3(v / 100) }, 'op')} />
+          {track.type === 'video' ? <p className="ed-hint">Xoay hoặc thu nhỏ clip sẽ lộ nền đen ở các góc, giống CapCut.</p> : <p className="ed-hint">Hoặc kéo chấm tròn trên khung xem trước.</p>}
         </Section>
       )}
 
@@ -150,12 +221,12 @@ export function Inspector() {
         <Section title="Animation">
           <Pick label="Vào" value={item.in ?? ''} options={effectOptions(TEXT_ANIMS)} onChange={(v) => p({ in: v || undefined, inDur: undefined })} />
           {item.in && (
-            <Num label="Dài hiệu ứng vào" unit="s" step={0.05} min={0.1} max={Math.max(0.1, r3(item.dur * 0.5))} value={item.inDur ?? animDur(item.in)}
+            <Num label="Thời lượng vào" unit="s" step={0.05} min={0.1} max={Math.max(0.1, r3(item.dur * 0.5))} slider={[0.1, Math.max(0.1, r3(item.dur * 0.5))]} value={item.inDur ?? animDur(item.in)}
               onChange={(v) => p({ inDur: r3(v) }, 'indur')} />
           )}
           <Pick label="Ra" value={item.out ?? ''} options={effectOptions(TEXT_ANIMS)} onChange={(v) => p({ out: v || undefined, outDur: undefined })} />
           {item.out && (
-            <Num label="Dài hiệu ứng ra" unit="s" step={0.05} min={0.1} max={Math.max(0.1, r3(item.dur * 0.3))} value={item.outDur ?? animDur(item.out)}
+            <Num label="Thời lượng ra" unit="s" step={0.05} min={0.1} max={Math.max(0.1, r3(item.dur * 0.3))} slider={[0.1, Math.max(0.1, r3(item.dur * 0.3))]} value={item.outDur ?? animDur(item.out)}
               onChange={(v) => p({ outDur: r3(v) }, 'outdur')} />
           )}
           {track.type === 'text' && <Pick label="Lặp" value={item.loop ?? ''} options={effectOptions(TEXT_LOOPS)} onChange={(v) => p({ loop: v || undefined })} />}
@@ -164,34 +235,45 @@ export function Inspector() {
       )}
 
       {track.type === 'video' && (
-        <Section title="Hình">
-          <Pick label="Chuyển cảnh ở cuối" value={(typeof item.transition === 'string' ? item.transition : item.transition?.name) ?? ''}
+        <Section title="Chuyển cảnh">
+          <Pick label="Ở cuối clip" value={(typeof item.transition === 'string' ? item.transition : item.transition?.name) ?? ''}
             options={effectOptions(TRANSITIONS)}
             onChange={(v) => p({ transition: v ? { name: v, dur: TRANSITIONS[Object.keys(TRANSITIONS).find((k) => effectName(k, TRANSITIONS[k]) === v) ?? '']?.dur ?? 0.5 } : undefined })} />
           {item.transition && typeof item.transition === 'object' && (
-            <Num label="Dài chuyển cảnh" unit="s" step={0.05} min={0.1} max={2} value={item.transition.dur}
+            <Num label="Thời lượng" unit="s" step={0.05} min={0.1} max={2} slider={[0.1, 2]} value={item.transition.dur}
               onChange={(v) => p({ transition: { ...(item.transition as { name: string }), dur: r3(v) } }, 'tdur')} />
           )}
           {item.transition && <button type="button" className="danger" onClick={() => p({ transition: undefined })}>Xoá chuyển cảnh</button>}
+        </Section>
+      )}
+
+      {track.type === 'video' && (
+        <Section title="Hình ảnh">
           <Check label="Làm mịn da" value={Boolean(item.beauty)} onChange={(v) => p({ beauty: v || undefined })} title="Làm mịn và sáng da nhẹ (hiện trong bản MP4 xuất ra)" />
           <Check label="Chỉnh màu theo style" value={Boolean('grade' in item ? item.grade : plan.grade)} onChange={(v) => p({ grade: v })} />
           <Check label="Dừng hình" value={Boolean(item.freeze)} onChange={(v) => p({ freeze: v || undefined })} title="Giữ khung hình đầu tiên suốt clip" />
-          <Num label="Zoom giật đầu clip" unit="x" step={0.02} min={1} max={1.5} value={item.punch ?? 1} onChange={(v) => p({ punch: v > 1.001 ? r3(v) : undefined }, 'punch')} />
-          <Num label="Âm lượng gốc" unit="%" step={5} min={0} max={200} value={Math.round((item.volume ?? 0) * 100)} onChange={(v) => p({ volume: r3(v / 100) }, 'vol')} />
+          <Num label="Zoom giật đầu clip" unit="x" step={0.02} min={1} max={1.5} slider={[1, 1.5]} value={item.punch ?? 1} onChange={(v) => p({ punch: v > 1.001 ? r3(v) : undefined }, 'punch')} />
           <p className="ed-hint">File: {baseName(item.file)}. Muốn thay cảnh: chọn clip này rồi bấm "Thay" ở thư viện Video.</p>
+        </Section>
+      )}
+
+      {track.type === 'video' && (
+        <Section title="Âm thanh gốc">
+          <Num label="Âm lượng" unit="%" step={1} min={0} max={200} slider={[0, 200]} value={Math.round((item.volume ?? 0) * 100)} onChange={(v) => p({ volume: r3(v / 100) }, 'vol')} />
         </Section>
       )}
 
       {track.type === 'audio' && !isVoice && (
         <Section title="Âm thanh">
-          <Num label="Âm lượng" unit="%" step={5} min={0} max={200} value={Math.round((item.volume ?? 0.6) * 100)} onChange={(v) => p({ volume: r3(v / 100) }, 'vol')} />
-          <Num label="Hiện dần" unit="s" step={0.1} min={0} max={item.dur} value={item.fadeIn ?? 0} onChange={(v) => p({ fadeIn: v > 0 ? r3(v) : undefined }, 'fi')} />
-          <Num label="Tắt dần" unit="s" step={0.1} min={0} max={item.dur} value={item.fadeOut ?? 0} onChange={(v) => p({ fadeOut: v > 0 ? r3(v) : undefined }, 'fo')} />
+          <Num label="Âm lượng" unit="%" step={1} min={0} max={200} slider={[0, 200]} value={Math.round((item.volume ?? 0.6) * 100)} onChange={(v) => p({ volume: r3(v / 100) }, 'vol')} />
+          <Num label="Hiện dần" unit="s" step={0.1} min={0} max={item.dur} slider={[0, Math.min(item.dur, 5)]} value={item.fadeIn ?? 0} onChange={(v) => p({ fadeIn: v > 0 ? r3(v) : undefined }, 'fi')} />
+          <Num label="Tắt dần" unit="s" step={0.1} min={0} max={item.dur} slider={[0, Math.min(item.dur, 5)]} value={item.fadeOut ?? 0} onChange={(v) => p({ fadeOut: v > 0 ? r3(v) : undefined }, 'fo')} />
           <p className="ed-hint">File: {baseName(item.file)}. Khi xuất MP4, âm thanh được chuẩn hoá về -14 LUFS nên bản xem trước có thể to nhỏ hơn một chút.</p>
         </Section>
       )}
 
       {track.type !== 'audio' && <KeyframeFields item={item} time={time} />}
+      </>}
     </div>
   );
 }
@@ -210,41 +292,56 @@ function TextFields({ item, p, fonts }: { item: EItem; p: (patch: Partial<EItem>
   const stroke = item.stroke;
   const bg = typeof item.bg === 'object' ? item.bg : item.bg ? {} : null;
   return (
-    <Section title="Chữ">
-      {item.runs ? (
-        <div className="ed-runs">
-          {item.runs.map((r, i) => (
-            <div key={i} className="ed-run">
-              <input value={r.text} onChange={(e) => p({ runs: item.runs!.map((x, k) => (k === i ? { ...x, text: e.target.value } : x)) }, `run${i}`)} />
-              <input type="color" value={(r.color ?? item.color ?? '#ffffff').slice(0, 7)} onChange={(e) => p({ runs: item.runs!.map((x, k) => (k === i ? { ...x, color: e.target.value.toUpperCase() } : x)) }, `runc${i}`)} />
-            </div>
-          ))}
-          <p className="ed-hint">Mỗi dòng là một cụm chữ có màu riêng (ví dụ cụm được tô nổi bật).</p>
+    <>
+      <Section title="Chữ">
+        {item.runs ? (
+          <div className="ed-runs">
+            {item.runs.map((r, i) => (
+              <div key={i} className="ed-run">
+                <input value={r.text} aria-label={`Cụm chữ ${i + 1}`} onChange={(e) => p({ runs: item.runs!.map((x, k) => (k === i ? { ...x, text: e.target.value } : x)) }, `run${i}`)} />
+                <input type="color" aria-label={`Màu cụm ${i + 1}`} value={(r.color ?? item.color ?? '#ffffff').slice(0, 7)} onChange={(e) => p({ runs: item.runs!.map((x, k) => (k === i ? { ...x, color: e.target.value.toUpperCase() } : x)) }, `runc${i}`)} />
+              </div>
+            ))}
+            <p className="ed-hint">Mỗi dòng là một cụm chữ có màu riêng (ví dụ cụm được tô nổi bật).</p>
+          </div>
+        ) : (
+          <textarea className="ed-text" rows={3} aria-label="Nội dung chữ" value={item.text ?? ''} onChange={(e) => p({ text: e.target.value }, 'text')} />
+        )}
+        <Pick label="Font" value={shown} options={[['', 'Font mặc định'], ...fontOptions]}
+          onChange={(v) => p(item.runs ? { font: setFont(v) || undefined, runs: item.runs.map((r) => ({ ...r, font: v || undefined })) } : { font: setFont(v) || undefined })} />
+        <Num label="Cỡ chữ" step={1} min={4} max={600} slider={[4, 300]} value={item.size ?? item.runs?.[0]?.size}
+          onChange={(v) => p(item.runs ? { size: v, runs: item.runs.map((r) => ({ ...r, size: v })) } : { size: v }, 'size')} />
+        <div className="ed-field">
+          <span>Kiểu</span>
+          <div className="ed-pair">
+            {([['bold', 'Đậm', <b>B</b>], ['underline', 'Gạch chân', <u>U</u>], ['italic', 'Nghiêng', <i style={{ fontFamily: 'serif', fontWeight: 700 }}>I</i>]] as const).map(([k, tip, glyph]) => (
+              <button key={k} type="button" title={tip} aria-label={tip} aria-pressed={Boolean(item[k])} className={`ed-tog${item[k] ? ' is-on' : ''}`} onClick={() => p({ [k]: !item[k] || undefined })}>{glyph}</button>
+            ))}
+          </div>
         </div>
-      ) : (
-        <textarea className="ed-text" rows={3} value={item.text ?? ''} onChange={(e) => p({ text: e.target.value }, 'text')} />
-      )}
-      <Pick label="Font" value={shown} options={[['', 'Font mặc định'], ...fontOptions]}
-        onChange={(v) => p(item.runs ? { font: setFont(v) || undefined, runs: item.runs.map((r) => ({ ...r, font: v || undefined })) } : { font: setFont(v) || undefined })} />
-      <Num label="Cỡ chữ" step={1} min={4} max={600} value={item.size ?? item.runs?.[0]?.size}
-        onChange={(v) => p(item.runs ? { size: v, runs: item.runs.map((r) => ({ ...r, size: v })) } : { size: v }, 'size')} />
-      {!item.runs && <Color label="Màu" value={item.color} onChange={(v) => p({ color: v }, 'color')} />}
-      <Pick label="Căn" value={item.align ?? 'center'} options={[['left', 'Trái'], ['center', 'Giữa'], ['right', 'Phải']]} onChange={(v) => p({ align: v as EItem['align'] })} />
-      <Num label="Giãn chữ" step={0.01} value={item.tracking ?? 0} onChange={(v) => p({ tracking: r3(v) }, 'tr')} />
-      <Check label="Nghiêng" value={Boolean(item.italic)} onChange={(v) => p({ italic: v })} />
-      <Check label="Viền" value={Boolean(stroke)} onChange={(v) => p({ stroke: v ? { color: '#FFFFFF', width: 0.04 } : undefined })} />
-      {stroke && <Color label="Màu viền" value={stroke.color} onChange={(v) => p({ stroke: { ...stroke, color: v } }, 'sc')} />}
-      {stroke && <Num label="Độ dày viền" step={0.01} min={0} max={0.3} value={stroke.width ?? 0.04} onChange={(v) => p({ stroke: { ...stroke, width: r3(v) } }, 'sw')} />}
-      <Check label="Nền (hộp)" value={Boolean(bg)} onChange={(v) => p({ bg: v ? { color: '#000000', alpha: 0.5, radius: 0.2 } : undefined })} />
-      {bg && <Color label="Màu nền" value={bg.color} onChange={(v) => p({ bg: { ...bg, color: v } }, 'bc')} />}
-      {bg && <Num label="Độ đậm nền" step={0.05} min={0} max={1} value={bg.alpha ?? 1} onChange={(v) => p({ bg: { ...bg, alpha: r3(v) } }, 'ba')} />}
-      {bg && <Num label="Bo góc" step={0.05} min={0} max={1} value={bg.radius ?? 0} onChange={(v) => p({ bg: { ...bg, radius: r3(v) } }, 'br')} />}
-      <Check label="Bóng đổ" value={Boolean(item.shadow)} onChange={(v) => p({ shadow: v ? 0.9 : false })} />
-    </Section>
+        {/* Clicking the case already on turns it off: the text shows as typed. */}
+        <Seg label="Hoa / thường" value={item.textCase ?? ''} onChange={(v) => p({ textCase: v === item.textCase ? undefined : (v as EItem['textCase']) })}
+          options={[['upper', 'TT', 'Viết hoa tất cả'], ['lower', 'tt', 'Viết thường tất cả'], ['title', 'Tt', 'Viết hoa chữ đầu mỗi từ']]} />
+        {!item.runs && <Color label="Màu" value={item.color} onChange={(v) => p({ color: v }, 'color')} />}
+        <Num label="Giãn chữ" step={0.01} min={-0.2} max={1} slider={[-0.2, 0.5]} value={item.tracking ?? 0} onChange={(v) => p({ tracking: r3(v) }, 'tr')} />
+        <Seg label="Căn lề" value={item.align ?? 'center'} onChange={(v) => p({ align: v as EItem['align'] })}
+          options={[['left', <Icon name="alignLeft" size={16} />, 'Căn trái'], ['center', <Icon name="alignCenter" size={16} />, 'Căn giữa'], ['right', <Icon name="alignRight" size={16} />, 'Căn phải']]} />
+      </Section>
+      <Section title="Viền" on={Boolean(stroke)} onToggle={(v) => p({ stroke: v ? { color: '#FFFFFF', width: 0.04 } : undefined })}>
+        {stroke && <Color label="Màu" value={stroke.color} onChange={(v) => p({ stroke: { ...stroke, color: v } }, 'sc')} />}
+        {stroke && <Num label="Độ dày" step={0.01} min={0} max={0.3} slider={[0, 0.3]} value={stroke.width ?? 0.04} onChange={(v) => p({ stroke: { ...stroke, width: r3(v) } }, 'sw')} />}
+      </Section>
+      <Section title="Nền" on={Boolean(bg)} onToggle={(v) => p({ bg: v ? { color: '#000000', alpha: 0.5, radius: 0.2 } : undefined })}>
+        {bg && <Color label="Màu" value={bg.color} onChange={(v) => p({ bg: { ...bg, color: v } }, 'bc')} />}
+        {bg && <Num label="Độ đậm" unit="%" step={1} min={0} max={100} slider={[0, 100]} value={Math.round((bg.alpha ?? 1) * 100)} onChange={(v) => p({ bg: { ...bg, alpha: r3(v / 100) } }, 'ba')} />}
+        {bg && <Num label="Bo góc" step={0.05} min={0} max={1} slider={[0, 1]} value={bg.radius ?? 0} onChange={(v) => p({ bg: { ...bg, radius: r3(v) } }, 'br')} />}
+      </Section>
+      <Section title="Bóng đổ" on={Boolean(item.shadow)} onToggle={(v) => p({ shadow: v ? 0.9 : false })} />
+    </>
   );
 }
 
-const KF_PROPS: [keyof Keyframes, string, number][] = [['scale', 'Phóng to', 0.01], ['x', 'Ngang (x)', 1], ['y', 'Dọc (y)', 1], ['opacity', 'Độ đậm', 0.05]];
+const KF_PROPS: [keyof Keyframes, string, number][] = [['scale', 'Phóng to', 0.01], ['x', 'Ngang (x)', 1], ['y', 'Dọc (y)', 1], ['opacity', 'Độ đậm', 0.05], ['rotate', 'Xoay (°)', 1]];
 
 // Points of each animated property, in seconds from the clip's start.
 function KeyframeFields({ item, time }: { item: EItem; time: number }) {
@@ -256,7 +353,7 @@ function KeyframeFields({ item, time }: { item: EItem; time: number }) {
     const clean = Object.fromEntries(Object.entries(next).filter(([, pts]) => pts && pts.length)) as Keyframes;
     patchSelected({ keyframes: Object.keys(clean).length ? clean : undefined }, key);
   };
-  const base = (prop: keyof Keyframes) => ({ scale: item.scale ?? 1, x: item.x ?? cw / 2, y: item.y ?? ch / 2, opacity: item.opacity ?? 1 })[prop];
+  const base = (prop: keyof Keyframes) => ({ scale: item.scale ?? 1, x: item.x ?? cw / 2, y: item.y ?? ch / 2, opacity: item.opacity ?? 1, rotate: item.rotate ?? 0 })[prop];
   const add = (prop: keyof Keyframes) => {
     const pts: Points = [...(kf[prop] ?? [])].filter(([t]) => Math.abs(t - local) > 1e-3);
     pts.push([local, pts.length ? interp(pts, local) : base(prop)]);
@@ -264,7 +361,7 @@ function KeyframeFields({ item, time }: { item: EItem; time: number }) {
     setKf({ ...kf, [prop]: pts });
   };
   return (
-    <Section title="Keyframe">
+    <Section title="Keyframe" closed={!item.keyframes}>
       <p className="ed-hint">Thời điểm tính từ đầu clip. Đầu phát đang ở {local.toFixed(2)}s của clip.</p>
       {KF_PROPS.map(([prop, label, step]) => (
         <div key={prop} className="ed-kf-block">
