@@ -1,11 +1,12 @@
 // Multi-track timeline: drag clips, drag their ends, drop library items, click the ruler to seek.
 // The A-roll row is the storyline: dragging a clip reorders it and trimming it pulls everything along.
-import React, { useEffect, useRef } from 'react';
-import { addMedia, addText, describeItem, select, showError, type LibKind } from './actions.ts';
+import React, { useEffect, useRef, useState } from 'react';
+import { addMedia, addText, describeItem, select, selection, selectMany, showError, toggleSelect, type LibKind } from './actions.ts';
 import { fmt } from './api.ts';
 import {
   arollIndex, arollMove, arollTrim, endOf, type EItem, type ETrack, findItem, moveItem, planEnd, type Plan, setTrack, trimItem, updateItem, voiceIndexes,
 } from './ops.ts';
+import { resolveTransition, TRANSITIONS } from '../../src/registry.ts';
 import { seek } from './Preview.tsx';
 import { Icon, type IconName } from './icons.tsx';
 import { edit, get, gesture, set, useStore } from './store.ts';
@@ -40,9 +41,9 @@ function HeadToggle({ on, icon, label, onClick }: { on: boolean; icon: [IconName
   );
 }
 
-function snapPoints(plan: Plan, except: string, time: number): number[] {
+function snapPoints(plan: Plan, except: string[], time: number): number[] {
   const pts = [0, time];
-  for (const t of plan.tracks) for (const it of t.items) if (it.id !== except) pts.push(it.at, endOf(it));
+  for (const t of plan.tracks) for (const it of t.items) if (!except.includes(it.id)) pts.push(it.at, endOf(it));
   return pts;
 }
 
@@ -65,6 +66,8 @@ export function Timeline() {
   const time = useStore((s) => s.time);
   const playing = useStore((s) => s.playing);
   const scroller = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [band, setBand] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const end = planEnd(plan);
   const width = Math.max((end + 5) * pps, 600);
   const rows = rowOrder(plan);
@@ -113,6 +116,38 @@ export function Timeline() {
     window.addEventListener('pointerup', up);
   };
 
+  // Pressing empty lane seeks; dragging from there draws a box that selects every clip it touches (Ctrl adds to the selection).
+  // shortcut: the box does not follow a scroll made mid-drag; add auto-scroll if long timelines need it.
+  const onLaneDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || e.target !== e.currentTarget) return;
+    e.preventDefault();
+    const add = e.ctrlKey || e.metaKey;
+    const base = add ? selection() : [];
+    if (!add) select(null);
+    seek(timeAt(e.clientX));
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const move = (ev: PointerEvent) => {
+      const l = Math.min(x0, ev.clientX), r = Math.max(x0, ev.clientX);
+      const t = Math.min(y0, ev.clientY), b = Math.max(y0, ev.clientY);
+      if (r - l < 4 && b - t < 4) return;
+      const box = inner.current!.getBoundingClientRect();
+      setBand({ x: l - box.left, y: t - box.top, w: r - l, h: b - t });
+      const hit = [...inner.current!.querySelectorAll<HTMLElement>('.ed-clip:not(.is-locked)')].filter((el) => {
+        const c = el.getBoundingClientRect();
+        return c.left < r && c.right > l && c.top < b && c.bottom > t;
+      });
+      selectMany([...base, ...hit.map((el) => el.dataset.id!)]);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setBand(null);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
   const onDrop = (e: React.DragEvent, ti: number) => {
     const raw = e.dataTransfer.getData(DRAG_TYPE);
     if (!raw) return;
@@ -130,7 +165,7 @@ export function Timeline() {
 
   return (
     <div className="ed-timeline" ref={scroller}>
-      <div className="ed-tl-inner" style={{ width: width + HEAD }}>
+      <div className="ed-tl-inner" ref={inner} style={{ width: width + HEAD }}>
         <div className="ed-ruler-row">
           <div className="ed-corner">{fmt(time)}</div>
           <Ruler width={width} pps={pps} onPointerDown={onRuler} />
@@ -163,11 +198,7 @@ export function Timeline() {
                 className="ed-lane"
                 data-ti={ti}
                 style={{ width }}
-                onPointerDown={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  select(null);
-                  seek(timeAt(e.clientX));
-                }}
+                onPointerDown={onLaneDown}
                 onDragOver={(e) => {
                   if (e.dataTransfer.types.includes(DRAG_TYPE)) e.preventDefault();
                 }}
@@ -181,6 +212,7 @@ export function Timeline() {
           );
         })}
         <div className="ed-playhead" style={{ left: HEAD + time * pps }} />
+        {band && <div className="ed-band" style={{ left: band.x, top: band.y, width: band.w, height: band.h }} />}
       </div>
     </div>
   );
@@ -216,24 +248,41 @@ function Ruler({ width, pps, onPointerDown }: { width: number; pps: number; onPo
 
 function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; locked: boolean; isA: boolean; timeAt: (x: number) => number }) {
   const pps = useStore((s) => s.pps);
-  const selected = useStore((s) => s.selected === item.id);
+  const selected = useStore((s) => s.selected === item.id || s.multi.includes(item.id));
   const left = item.at * pps;
   const w = Math.max(3, item.dur * pps);
   const label = describeItem(item);
   const kfTimes = [...new Set(Object.values(item.keyframes ?? {}).flatMap((pts) => (pts ?? []).map(([t]) => t)))];
   const trans = typeof item.transition === 'string' ? item.transition : item.transition?.name;
+  // Same default as flattenVideo, so the box spans the window the render uses.
+  // The clip right after the cut on this track; the render never makes a transition longer than either clip it joins.
+  const nextDur = useStore((s) => s.plan.tracks[ti]?.items.find((x) => x.id !== item.id && Math.abs(x.at - endOf(item)) < 1e-3)?.dur ?? Infinity);
+  const asked = !trans ? 0 : (typeof item.transition === 'object' && item.transition.dur) || TRANSITIONS[resolveTransition(trans) ?? '']?.dur || 0.45;
+  const transDur = Math.max(1 / 30, Math.min(asked, item.dur, nextDur));
+  // The keyframe under the playhead (a primitive, so playback re-renders a clip only when it changes).
+  const kfOn = useStore((s) => kfTimes.find((t) => Math.abs(item.at + t - s.time) < 0.02) ?? -1);
 
   const onDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    select(item.id);
+    if (e.ctrlKey || e.metaKey) return toggleSelect(item.id);
+    // Pressing a clip of a multi-selection keeps the group, to drag it together.
+    const group = get().multi.includes(item.id) ? get().multi : null;
+    if (group) selectMany(group, item.id);
+    else select(item.id);
     if (locked) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const off = e.clientX - rect.left;
     const mode = off < EDGE ? 'head' : off > rect.width - EDGE ? 'tail' : 'move';
     const s = get();
     const g = gesture();
-    const pts = snapPoints(s.plan, item.id, s.time);
+    const pts = snapPoints(s.plan, group ?? [item.id], s.time);
+    // The group moves by one offset on its own tracks; the storyline, voice and locked tracks cannot follow it.
+    const a = arollIndex(s.plan);
+    const voices = voiceIndexes(s.plan);
+    const members = (group ?? []).map((id) => findItem(s.plan, id)).filter((h) => !!h);
+    const blocked = members.some((h) => h.ti === a || h.track.locked || voices.includes(h.ti));
+    const minAt = Math.min(...members.map((h) => h.item.at));
     const t0 = timeAt(e.clientX);
     const src = item.file ? s.info[item.file]?.dur ?? s.info[item.file.replace(/\//g, '\\')]?.dur ?? undefined : undefined;
     const speed = item.speed ?? 1;
@@ -243,9 +292,24 @@ function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; lock
     const move = (ev: PointerEvent) => {
       const dt = timeAt(ev.clientX) - t0;
       if (!moved && Math.abs(dt * get().pps) < 3) return;
+      if (group && mode === 'move' && blocked) {
+        if (!moved) showError('Nhóm có clip A-roll, giọng hoặc track khoá nên không kéo dời cả nhóm được.');
+        moved = true;
+        return;
+      }
       moved = true;
       const snapOn = get().snap && !ev.altKey;
       g.update((p) => {
+        if (group && mode === 'move') {
+          let at = item.at + dt;
+          const sa = snapTo(at, pts, get().pps, snapOn);
+          const sb = snapTo(at + item.dur, pts, get().pps, snapOn) - item.dur;
+          at = Math.abs(sa - at) <= Math.abs(sb - at) ? sa : sb;
+          const d = Math.max(-minAt, at - item.at);
+          // Leading clip first, so no member lands on one that has not moved yet.
+          const order = [...members].sort((x, y) => (d > 0 ? y.item.at - x.item.at : x.item.at - y.item.at));
+          return order.reduce((q, h) => moveItem(q, h.item.id, h.item.at + d), p);
+        }
         if (isA) {
           if (mode === 'move') {
             // Drop position among the other storyline clips, by their middles.
@@ -276,7 +340,11 @@ function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; lock
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       g.end();
-      if (!moved) seek(timeAt(ev.clientX));
+      if (!moved) {
+        seek(timeAt(ev.clientX));
+        // A plain click inside a group narrows the selection to that clip, as in CapCut.
+        if (group) select(item.id);
+      }
       // A clip moved onto another track keeps its selection.
       if (!findItem(get().plan, item.id)) select(null);
     };
@@ -285,8 +353,10 @@ function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; lock
   };
 
   return (
+    <>
     <div
       className={`ed-clip${selected ? ' is-selected' : ''}${locked ? ' is-locked' : ''}`}
+      data-id={item.id}
       style={{ left, width: w }}
       title={`${label}\n${fmt(item.at)} – ${fmt(endOf(item))}${item.speed && item.speed !== 1 ? ` · ${item.speed}x` : ''}`}
       onPointerDown={onDown}
@@ -294,23 +364,38 @@ function Clip({ item, ti, locked, isA, timeAt }: { item: EItem; ti: number; lock
       <ClipMedia item={item} ti={ti} w={w} pps={pps} />
       <span className="ed-clip-label">{label}</span>
       {kfTimes.map((t) => (
-        <span key={t} className="ed-kf" style={{ left: t * pps }} />
-      ))}
-      {trans && (
         <button
+          key={t}
           type="button"
-          className="ed-trans"
-          title={`Chuyển cảnh: ${trans}. Bấm để sửa độ dài hoặc xoá.`}
-          aria-label={`Chuyển cảnh ${trans}`}
+          className={`ed-kf${t === kfOn ? ' is-on' : ''}`}
+          style={{ left: t * pps }}
+          title={`Keyframe ${fmt(item.at + t)}`}
+          aria-label={`Tới keyframe ${fmt(item.at + t)}`}
           onPointerDown={(e) => {
             e.stopPropagation();
             select(item.id);
+            seek(item.at + t);
           }}
-        >
-          ⧓
-        </button>
-      )}
+        />
+      ))}
     </div>
+    {/* Outside the clip (it clips overflow) so the box can straddle the cut like the render's window. */}
+    {trans && (
+      <button
+        type="button"
+        className="ed-trans"
+        style={{ left: endOf(item) * pps, width: Math.max(16, transDur * pps) }}
+        title={`Chuyển cảnh: ${trans} · ${transDur.toFixed(2)}s. Bấm để sửa độ dài hoặc xoá.`}
+        aria-label={`Chuyển cảnh ${trans}`}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          select(item.id);
+        }}
+      >
+        ⧓
+      </button>
+    )}
+    </>
   );
 }
 

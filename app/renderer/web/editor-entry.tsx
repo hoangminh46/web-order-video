@@ -27,6 +27,7 @@ async function start() {
       fonts: d.fonts,
       locked: d.locked,
       selected: null,
+      multi: [],
       time: 0,
       playing: false,
       pps: 60,

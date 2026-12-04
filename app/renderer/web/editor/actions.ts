@@ -3,7 +3,7 @@ import { TRANSITIONS } from '../../src/registry.ts';
 import { api, baseName } from './api.ts';
 import {
   addItem, arollIndex, deleteItem, duplicateItem, endOf, type EItem, type ETrack, findItem, MIN_DUR, newId, planEnd, type Plan,
-  splitItem, updateItem, withoutIds,
+  splitItem, updateItem, voiceIndexes, withoutIds,
 } from './ops.ts';
 import { edit, get, type LibItem, set } from './store.ts';
 
@@ -11,7 +11,35 @@ import { edit, get, type LibItem, set } from './store.ts';
 export const SESSION = Math.random().toString(36).slice(2);
 
 export function select(id: string | null) {
-  set({ selected: id });
+  set({ selected: id, multi: [] });
+}
+
+/** Every selected id, the last clicked one included. */
+export const selection = (): string[] => {
+  const s = get();
+  return s.multi.length ? s.multi : s.selected ? [s.selected] : [];
+};
+
+/** Sets the whole selection; `primary` (else the last id) is the one the properties panel shows. */
+export function selectMany(ids: string[], primary?: string) {
+  const uniq = [...new Set(ids)];
+  set({ selected: primary && uniq.includes(primary) ? primary : uniq.at(-1) ?? null, multi: uniq.length > 1 ? uniq : [] });
+}
+
+/** Ctrl + click: adds the item, or takes it out when it is already in. */
+export function toggleSelect(id: string) {
+  const cur = selection();
+  if (cur.includes(id)) selectMany(cur.filter((x) => x !== id));
+  else selectMany([...cur, id], id);
+}
+
+/** Selected items a group action may touch: none on a locked track or a voice track. */
+function editable(ids: string[], p = get().plan): string[] {
+  const voices = voiceIndexes(p);
+  return ids.filter((id) => {
+    const h = findItem(p, id);
+    return h && !h.track.locked && !voices.includes(h.ti);
+  });
 }
 
 const note = (text: string, kind: 'ok' | 'error' = 'ok') => {
@@ -46,6 +74,12 @@ export function splitAtPlayhead() {
 }
 
 export function removeSelected() {
+  if (get().multi.length) {
+    const ids = editable(get().multi);
+    if (!ids.length) return showError('Các item đã chọn đều nằm trên track khoá hoặc track giọng.');
+    edit((p) => ids.reduce(deleteItem, p));
+    return select(null);
+  }
   const id = get().selected;
   if (!unlocked(id)) return;
   edit((p) => deleteItem(p, id));
@@ -53,6 +87,19 @@ export function removeSelected() {
 }
 
 export function duplicateSelected() {
+  if (get().multi.length) {
+    // The storyline cannot take copies, as with one clip.
+    const a = arollIndex(get().plan);
+    const ids = editable(get().multi).filter((id) => findItem(get().plan, id)!.ti !== a);
+    const copies: string[] = [];
+    edit((p) => ids.reduce((q, id) => {
+      const r = duplicateItem(q, id);
+      copies.push(r.id);
+      return r.plan;
+    }, p));
+    if (copies.length) selectMany(copies);
+    return;
+  }
   const id = get().selected;
   if (!unlocked(id)) return;
   let copy = id;
@@ -64,9 +111,18 @@ export function duplicateSelected() {
   select(copy);
 }
 
-export function patchSelected(patch: Partial<EItem>, key = '') {
+/** The items an edit in the properties panel changes: the clicked one, plus every editable selected item of its kind. */
+export function editTargets(plan: Plan, id: string, multi: string[]): string[] {
+  const type = findItem(plan, id)?.track.type;
+  return [id, ...editable(multi, plan).filter((x) => x !== id && findItem(plan, x)!.track.type === type)];
+}
+
+/** Changes the selected items; a function patch is worked out per item, so each keeps what the edit does not touch. */
+export function patchSelected(patch: Partial<EItem> | ((it: EItem) => Partial<EItem>), key = '') {
   const id = get().selected;
-  if (id) edit((p) => updateItem(p, id, patch), key);
+  if (!id) return;
+  const ids = editTargets(get().plan, id, get().multi);
+  edit((p) => ids.reduce((q, x) => updateItem(q, x, typeof patch === 'function' ? patch(findItem(q, x)!.item) : patch), p), key);
 }
 
 export async function save() {

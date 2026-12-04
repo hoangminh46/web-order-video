@@ -1,6 +1,6 @@
 // The editor page, laid out like CapCut: library | properties | player above the timeline.
 import React, { useEffect, useRef, useState } from 'react';
-import { duplicateSelected, exportMp4, removeSelected, save, splitAtPlayhead } from './actions.ts';
+import { duplicateSelected, exportMp4, removeSelected, save, select, splitAtPlayhead } from './actions.ts';
 import { Icon } from './icons.tsx';
 import { FPS, planEnd } from './ops.ts';
 import { Inspector } from './Inspector.tsx';
@@ -44,7 +44,7 @@ function onKey(e: KeyboardEvent) {
     seek(get().time + (k === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 : 1 / FPS));
   } else if (k === 'Home') seek(0);
   else if (k === 'End') seek(planEnd(get().plan));
-  else if (k === 'Escape') set({ selected: null });
+  else if (k === 'Escape') select(null);
   else if (k === '+' || k === '=') set({ pps: Math.min(600, get().pps * 1.25) });
   else if (k === '-') set({ pps: Math.max(8, get().pps / 1.25) });
 }
