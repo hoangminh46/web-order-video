@@ -56,7 +56,7 @@ export type Item = {
   /** Letter case shown, the text itself unchanged: upper, lower or each word capitalised. */
   textCase?: 'upper' | 'lower' | 'title';
   stroke?: { color?: string; width?: number };
-  bg?: boolean | { color?: string; alpha?: number; radius?: number };
+  bg?: boolean | { color?: string; alpha?: number; radius?: number; height?: number; width?: number }; // height/width = CapCut background_height/width (default 0.14)
   shadow?: false | number | { alpha?: number; color?: string };
 };
 

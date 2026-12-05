@@ -19,6 +19,30 @@ const TEXT_RENDER_BASE = 14000;
 const PX_PER_SIZE = 6.8;
 // Average glyph width as a share of font size: only good enough to catch a line that plainly runs off the frame.
 const AVERAGE_GLYPH_WIDTH = 0.55;
+
+// CapCut sizes text by the font's OS/2 typo line (ascender - descender), while the demo renderer and the
+// skills' Pillow layout use hhea (or typo when USE_TYPO_METRICS is set). Fonts where the two differ
+// (UTM-Bebas: hhea 1.254 em, typo 0.700 em) come out 1.79x too big in CapCut unless the size is scaled.
+const fontScaleCache = new Map();
+export const capcutFontScale = (fontPath) => {
+  if (!fontScaleCache.has(fontPath)) {
+    let k = 1;
+    try {
+      const b = fs.readFileSync(fontPath);
+      const at = {};
+      for (let i = 0, n = b.readUInt16BE(4); i < n; i++) at[b.toString('latin1', 12 + 16 * i, 16 + 16 * i)] = b.readUInt32BE(20 + 16 * i);
+      const hhea = b.readInt16BE(at.hhea + 4) - b.readInt16BE(at.hhea + 6);
+      const os2 = at['OS/2'];
+      const typo = b.readInt16BE(os2 + 68) - b.readInt16BE(os2 + 70);
+      const demoLine = b.readUInt16BE(os2 + 62) & 128 ? typo : hhea;
+      if (typo > 0 && demoLine > 0) k = typo / demoLine;
+    } catch {
+      // Unreadable or missing font: keep the plan size as is.
+    }
+    fontScaleCache.set(fontPath, k);
+  }
+  return fontScaleCache.get(fontPath);
+};
 const KF = { x: 'KFTypePositionX', y: 'KFTypePositionY', scale: 'KFTypeScaleX', opacity: 'KFTypeAlpha', rotate: 'KFTypeRotation' };
 const TEXT_BG_FLAG = 16;
 
@@ -432,7 +456,7 @@ export function buildDraft(plan, probe = probeMedia) {
     const runs = (item.runs ?? [{ text: item.text, color: item.color }]).map((run) => ({ ...run, text: caseOf(run.text ?? '', item.textCase) }));
     const font = (item.font ?? plan.font).replaceAll('\\', '/');
     const px = item.size ?? DEFAULT_TEXT_SIZE;
-    const size = Math.round((px / PX_PER_SIZE) * 100) / 100;
+    const size = Math.round((px * capcutFontScale(font) / PX_PER_SIZE) * 100) / 100;
     const alpha = item.opacity ?? 1;
     const bgSpec = item.bg ? (item.bg === true ? {} : item.bg) : null;
     const shadowSpec = item.shadow;
@@ -461,7 +485,7 @@ export function buildDraft(plan, probe = probeMedia) {
       const style = clone(base);
       const color = rgb(run.color ?? item.color ?? '#FFFFFF');
       const runFont = (run.font ?? font).replaceAll('\\', '/');
-      const runSize = run.size ? Math.round((run.size / PX_PER_SIZE) * 100) / 100 : size;
+      const runSize = run.size ? Math.round((run.size * capcutFontScale(runFont) / PX_PER_SIZE) * 100) / 100 : size;
       style.range = [cursor, cursor + run.text.length];
       cursor += run.text.length;
       style.size = runSize;
@@ -512,6 +536,8 @@ export function buildDraft(plan, probe = probeMedia) {
       background_color: bgSpec ? (bgSpec.color ?? '#000000') : '',
       background_alpha: bgSpec ? (bgSpec.alpha ?? 0.4) : 1.0,
       background_round_radius: bgSpec ? (bgSpec.radius ?? 0.15) : 0.0,
+      background_height: bgSpec?.height ?? 0.14,
+      background_width: bgSpec?.width ?? 0.14,
       background_fill: '',
       has_shadow: hasShadow,
       shadow_alpha: shadowAlpha,

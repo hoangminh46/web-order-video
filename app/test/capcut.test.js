@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { buildDraft, caseOf, forCapcut, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
+import { buildDraft, capcutFontScale, caseOf, forCapcut, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
 import { buildArgs, buildPrompt } from '../src/claude.js';
 import { adminStylesMap } from '../src/skills.js';
 
@@ -584,4 +584,11 @@ print(json.dumps({"plan": p, "voice_i": loudness(voice)[0], "target": VOICE_LUFS
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('text size is scaled to the font metric CapCut uses, so CapCut matches the demo', () => {
+  const fonts = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'shared', 'fonts');
+  assert.ok(Math.abs(capcutFontScale(path.join(fonts, 'UTM-Bebas.ttf')) - 0.7 / 1.254) < 0.01);
+  assert.equal(capcutFontScale(path.join(fonts, 'Montserrat-Bold.otf')), 1);
+  assert.equal(capcutFontScale(path.join(fonts, 'missing.ttf')), 1);
 });

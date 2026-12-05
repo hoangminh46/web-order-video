@@ -144,7 +144,9 @@ export const TextBlock: React.FC<{ item: Item; defaultFont?: string; chars?: Cha
   );
 
   const bg = item.bg ? (item.bg === true ? {} : item.bg) : null;
-  const bgPad = size * 0.35;
+  // shortcut: assumes CapCut scales padding linearly with background_height/width; recalibrate if a CapCut export disagrees.
+  const bgPad = size * 0.35 * ((bg?.height ?? 0.14) / 0.14);
+  const bgPadX = size * 0.3 * ((bg?.width ?? 0.14) / 0.14);
   const bgH = lines * lineH + bgPad * 2;
   const karaokeMask = anim?.karaoke
     ? `linear-gradient(90deg, #000 ${(anim.karaoke.progress * 108 - 8).toFixed(2)}%, transparent ${(anim.karaoke.progress * 108).toFixed(2)}%)`
@@ -161,8 +163,8 @@ export const TextBlock: React.FC<{ item: Item; defaultFont?: string; chars?: Cha
           style={{
             position: 'absolute',
             // CapCut pads the sides less than top/bottom; the box also covers the italic lean.
-            left: -(size * 0.3) - (item.italic ? (SLANT * lines * lineH) / 2 : 0),
-            right: -(size * 0.3) - (item.italic ? (SLANT * lines * lineH) / 2 : 0),
+            left: -bgPadX - (item.italic ? (SLANT * lines * lineH) / 2 : 0),
+            right: -bgPadX - (item.italic ? (SLANT * lines * lineH) / 2 : 0),
             top: '50%',
             height: bgH,
             marginTop: -bgH / 2,
