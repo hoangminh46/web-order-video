@@ -424,36 +424,25 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
         "",
     ]
 
-    run_edit_py = os.path.join(skill_dir, "scripts", "run_edit.py") if skill_dir else ""
-    if run_edit_py and os.path.exists(run_edit_py):
-        assets_dir = os.path.join(skill_dir, "assets")
-        stickers = list_dir_files(os.path.join(assets_dir, "stickers"))
-        sfx_files = list_dir_files(os.path.join(assets_dir, "sfx"))
-        lines += [
-            "## 5. Tài nguyên tích hợp sẵn trong skill (`planlib.py`)",
-            "- `FONTS`, `S` (SFX dùng chung), `music()` (`bgm.mp3`), `MONEY`, `LENS`, `RED_LINE` đã tự trỏ sẵn.",
-            f"- `STICKERS` có sẵn (`planlib.STICKERS['tên']`): {', '.join(os.path.splitext(s)[0] for s in stickers) or '(trống)'} ({len(sfx_files)} SFX).",
-            "",
-            "## 6. Lệnh thực thi sau khi viết `plan.py`",
-            f"- Kiểm tra & tạo ảnh preview: `python \"{run_edit_py}\" --check`",
-            f"- Xuất CapCut + render demo: `python \"{run_edit_py}\" --export --project order`",
-        ]
-    else:
-        skill_assets = list_dir_files(os.path.join(skill_dir, "assets")) if skill_dir else []
-        plan_json = os.path.join(order_dir, "capcut", "plan.json")
-        demo_mp4 = os.path.join(order_dir, "output", "demo.mp4")
-        render_mjs = os.path.normpath(os.path.join(HERE, "..", "..", "renderer", "render.mjs"))
-        lines += [
-            "## 5. Tài nguyên của chính skill đang dùng (ƯU TIÊN TUYỆT ĐỐI theo `style.md`)",
-            f"- Tài nguyên trong `{os.path.join(skill_dir, 'assets') if skill_dir else '(auto)'}`: {', '.join(skill_assets) or '(xem mô tả trong SKILL.md / draft_analysis.json)'}",
-        ]
-        lines += [
-            "",
-            "## 6. Lệnh xuất CapCut & Render Demo chuẩn (`plan.json`)",
-            f"- Viết `{plan_json}` theo đúng font, màu sắc, vị trí trong `style.md` của skill này.",
-            f"- Dựng CapCut: `node \"{capcut_tool}\" build \"{plan_json}\"`",
-            f"- Render video demo (Remotion, 1080x1920 30fps như bản xuất) kèm ảnh kiểm duyệt `work/demo_qa_*.jpg`: `node \"{render_mjs}\" \"{plan_json}\" \"{demo_mp4}\" --draft`",
-        ]
+    skill_assets = list_dir_files(os.path.join(skill_dir, "assets")) if skill_dir else []
+    plan_json = os.path.join(order_dir, "capcut", "plan.json")
+    demo_mp4 = os.path.join(order_dir, "output", "demo.mp4")
+    render_mjs = os.path.normpath(os.path.join(HERE, "..", "..", "renderer", "render.mjs"))
+    kit = os.path.normpath(os.path.join(HERE, "..", "skillkit"))
+    has_plan_py = os.path.exists(os.path.join(work_dir, "plan.py"))
+    lines += [
+        "## 5. Tài nguyên của chính skill đang dùng (ƯU TIÊN TUYỆT ĐỐI theo `style.md`)",
+        f"- Tài nguyên trong `{os.path.join(skill_dir, 'assets') if skill_dir else '(auto)'}`: {', '.join(skill_assets) or '(xem mô tả trong SKILL.md / draft_analysis.json)'}",
+        "",
+        f"## 6. Quy trình & lệnh chuẩn của hệ thống (chi tiết: `{os.path.join(kit, 'PIPELINE.md')}`)",
+        (f"- Viết `work/plan.py` rồi chạy trong `work/`: `python plan.py` (ghi `{plan_json}`), sửa hết `[WARN]`."
+         if has_plan_py else f"- Viết `{plan_json}` theo đúng font, màu sắc, vị trí trong `style.md` của skill này."),
+        f"- Đo âm lượng quanh điểm cắt: `python \"{os.path.join(kit, 'onset.py')}\" <giây_đầu> <giây_cuối> ...`",
+        f"- Kiểm tra `plan.json` (Safe-Zone, va chạm, tương phản, đè người, khoảng đen; `plan.py` tự chạy sẵn): `python \"{os.path.join(kit, 'audit.py')}\" \"{plan_json}\"`",
+        f"- Ảnh xem trước plan trên khung hình thật (chạy trong `work/`, ghi `preview_*.jpg`): `python \"{os.path.join(kit, 'preview.py')}\" \"{plan_json}\"`",
+        f"- Dựng CapCut: `node \"{capcut_tool}\" build \"{plan_json}\"`",
+        f"- Render video demo (Remotion, 1080x1920 30fps như bản xuất) kèm ảnh kiểm duyệt `work/demo_qa_*.jpg`: `node \"{render_mjs}\" \"{plan_json}\" \"{demo_mp4}\" --draft`",
+    ]
 
     open(os.path.join(work_dir, "prep_summary.md"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
 

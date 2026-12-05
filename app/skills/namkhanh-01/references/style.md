@@ -21,7 +21,7 @@ Mọi tọa độ trong `planlib` tính theo pixel trên khung `1080x1920`, gố
 - Bố cục: hook sản phẩm → câu hỏi → lý do → giá là một mạch. Mở cách khác khi lời thoại gợi ý.
 - Bố cục và cỡ tiêu đề. Cặp "nhẹ rồi nặng" là một lựa chọn. Lựa chọn khác: một từ khổng lồ, chữ đặt cạnh người nói hoặc chủ thể, nửa dưới khung, cột chữ căn trái, hai từ đặt xa nhau để so sánh, một nhịp không có chữ.
 - Thiết bị đồ hoạ: viên kính, thẻ kính, vạch gạch, sticker và ảnh sản phẩm đều có thể đổi hoặc bỏ.
-- Kiểu zoom, transition và animation chữ: bất kỳ thứ gì trong `assets/tpl.json`. `extract_motion.py` bổ sung những gì người dùng đã dùng trong các project khác. `push=(1.0, 1.1)` trên một dòng `BROLL` cho shot trôi vào hoặc ra.
+- Kiểu zoom, transition và animation chữ: bất kỳ thứ gì trong `assets/tpl.json`. `<SKILLKIT>/extract_motion.py --tpl <SKILL_DIR>/assets/tpl.json` bổ sung những gì người dùng đã dùng trong các project khác. `push=(1.0, 1.1)` trên một dòng `BROLL` cho shot trôi vào hoặc ra.
 - Độ dài shot và lượng thời gian người nói xuất hiện.
 
 `finish()` in `SAME LOOK AGAIN`, `MOULD`, `ONE ANIMATION`, `FEW ANIMATIONS` và `NO MOVEMENT` khi plan rơi vào một khuôn. Ngưỡng là ước đoán, nên coi mỗi cảnh báo là lời nhắc xem lại.
@@ -56,7 +56,7 @@ Người dùng cắt và gõ lại chữ bản dựng của skill trong CapCut r
 
 **Footage**
 - Thay shot xanh trời kết bài của skill (IMG_0405, độ nét 42) bằng một video mở hộp trên Instagram cùng màu (renzsadiwa). Đó là lựa chọn của người dùng; chưa rõ giấy phép.
-- Yêu cầu thay các shot cửa hàng ở 22.05–30.18s vì rung và mềm: IMG_7171, IMG_6518, IMG_6516, IMG_7488, rung 3–13 px mỗi 0.1s ở 540 px và độ nét 320–960. Chạy `footage_quality.py` trên các thư mục B-roll trước khi chọn. Ưu tiên shot rung dưới 1 (chân máy), như `Tháng 10/KH/` và các clip 4K chân máy của chính project, và kiểm tra đúng đoạn sẽ dùng, vì một clip có thể ổn ở đoạn này và rung ở đoạn khác.
+- Yêu cầu thay các shot cửa hàng ở 22.05–30.18s vì rung và mềm: IMG_7171, IMG_6518, IMG_6516, IMG_7488, rung 3–13 px mỗi 0.1s ở 540 px và độ nét 320–960. Xem số rung và độ nét trong `broll/quality.json` (bước tiền xử lý đã đo) trước khi chọn. Ưu tiên shot rung dưới 1 (chân máy), như `Tháng 10/KH/` và các clip 4K chân máy của chính project, và kiểm tra đúng đoạn sẽ dùng, vì một clip có thể ổn ở đoạn này và rung ở đoạn khác.
 - Trong bốn shot thay, người dùng giữ ba shot chân máy (KH/IMG_8307, IMG_7028 ở giây 4, KH/IMG_7484(1)) và đổi shot đầu — shot 4K một người xếp hộp MacBook — sang IMG_6518 ở 2.7–4.1s: nhân viên đang giải thích cho khách, rung khoảng 0.5–3. Với câu "tại Nam Khánh thì anh chị sẽ được" họ muốn nhân viên với khách, không phải hộp. Nội dung câu nói đứng trước; độ ổn định là bộ lọc trong số các shot thể hiện đúng nội dung.
 
 ---
@@ -64,12 +64,12 @@ Người dùng cắt và gõ lại chữ bản dựng của skill trong CapCut r
 ## 3. Mạch video
 | Thời gian | Phần | Người xem thấy |
 |---|---|---|
+| 0–0.10s (3 frame) | Bìa | Người nói, ảnh sản phẩm dưới logo, câu hỏi của hook và tên máy (`cover()`). Video mẫu để cảnh này ở 3.8s cuối cho người dùng tự cắt làm thumbnail; người dùng đã đổi (12/2026) sang bìa 3 frame ở đầu video như BLTK-01 để nền tảng tự lấy làm ảnh đại diện. Video vẫn kết ở CTA. |
 | 0–1.8s | Hook sản phẩm | Người nói đứng trước ảnh và tên sản phẩm, trên tiếng "pokemon ball" |
 | 1.8–7.3s | Câu hỏi | Người nói trên camera, zoom snap vào, một từ khoá gây sốc: "Chênh nhau / CẢ TRIỆU" kèm túi tiền |
 | 7.3–33s | Câu trả lời | B-roll phủ kín, giọng nói tiếp. Danh sách trong viên kính, rồi quy trình của shop, rồi lời hứa bảo hành trong thẻ kính |
 | 33–40s | Giá và CTA | Người nói quay lại sau transition sóng: hiện lại sản phẩm, "chỉ từ 18TR", "INBOX NGAY!!!" |
 | 40–43.6s | Ưu đãi | Người nói trên camera, đẩy chậm |
-| Không nằm trên timeline | Ảnh bìa | 3.8s cuối của video mẫu (người nói tắt tiếng, sản phẩm, câu hỏi của hook) là thứ người dùng cắt ra làm thumbnail. Video kết ở CTA, `thumbnail.py` làm ảnh bìa. |
 
 Mạch là câu hỏi, lý do, bằng chứng, lời hứa, giá, inbox.
 

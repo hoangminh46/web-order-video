@@ -1,6 +1,8 @@
-"""Measure audio.wav loudness in 0.05 s steps around cuts so pieces open/close tightly on speech onset.
+"""Loudness of audio.wav in 0.05 s steps around a cut, to set a piece's start just before the voice and its end just after.
+Whisper's word starts can run 0.3-0.5 s early, so a start taken from them carries the tail of the previous word.
+Run inside the order's work/ folder:
 
-    PYTHONUTF8=1 python onset.py 4.40 8.30 [12.80 17.20 ...]
+    PYTHONUTF8=1 python onset.py 4.40 8.30 [12.80 17.20 ...]      (prints second:dB, speech is about -35 dB and louder)
 """
 import sys
 import numpy as np

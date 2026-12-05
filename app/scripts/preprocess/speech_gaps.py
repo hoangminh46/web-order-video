@@ -8,8 +8,8 @@ import numpy as np
 import soundfile as sf
 
 STEP = 0.02
-# shortcut: fixed threshold — a room whose noise floor sits above -32 dB hides its pauses; switch to floor-relative then.
 THR_DB = -32.0
+SPEECH_DROP = 20.0    # a quiet recording's threshold sits this far below its loud speech (95th percentile)
 MIN_PAUSE = 0.25      # shorter gaps are normal speech rhythm
 FACE_PAUSE = 0.40     # on camera a cut is a jump cut, so only long pauses are worth suggesting
 KEEP_TAIL = 0.05      # kept after the last word so its decay is not clipped
@@ -28,6 +28,12 @@ def _db(wav):
         fr = a[:n * hop].reshape(n, hop)
         _CACHE[wav] = 20.0 * np.log10(np.maximum(1e-6, np.sqrt(np.mean(fr * fr, axis=1))))
     return _CACHE[wav]
+
+
+def speech_threshold(db):
+    """THR_DB, lowered for a quiet recording so its soft syllables still count as speech."""
+    # shortcut: assumes the noise floor sits well under p95 - SPEECH_DROP; a loud room then hides pauses.
+    return min(THR_DB, float(np.percentile(db, 95)) - SPEECH_DROP) if len(db) else THR_DB
 
 
 def find_pauses(db, a, b, thr=THR_DB, min_pause=MIN_PAUSE, blip=2, step=STEP):
@@ -77,13 +83,14 @@ def pause_warnings(aroll, covers, marks, wav="audio.wav"):
     if not aroll or not os.path.exists(wav):
         return []
     db = _db(wav)
+    thr = speech_threshold(db)
 
     def covered(t):
         return any(s - 0.02 <= t <= e + 0.02 for s, e in covers)
 
     out, gaps = [], []
     for idx, p in enumerate(aroll):
-        for r0, r1 in find_pauses(db, p["a"], p["b"]):
+        for r0, r1 in find_pauses(db, p["a"], p["b"], thr=thr):
             t0, t1 = p["t"] + r0 - p["a"], p["t"] + r1 - p["a"]
             gaps.append((t0, t1))
             split = f"({p['a']:.2f}, {r0 + KEEP_TAIL:.2f}) + ({r1 - KEEP_HEAD:.2f}, {p['b']:.2f})"
@@ -111,4 +118,7 @@ if __name__ == "__main__":
     assert got == [(0.4, 0.8)], got
     w = pause_warnings([dict(a=0.0, b=len(d) * STEP, t=0.0)], [(0.7, 2.0)], [(0.6, "B-roll cut")], wav="__none__")
     assert w == [], w  # no audio file -> silent
+    assert speech_threshold(np.array([-10.0] * 50 + [-60.0] * 50)) == THR_DB  # normal level keeps -32
+    q = d - 20  # the same take recorded 20 dB quieter finds the same pause
+    assert find_pauses(q, 0.0, len(q) * STEP, thr=speech_threshold(q)) == [(0.4, 0.8)]
     print("speech_gaps self-check ok")

@@ -1144,32 +1144,86 @@ description: {style_hint}
 
 # {skill_id}
 
-Skill được trích xuất từ project CapCut mẫu `{analysis['projectName']}` (`capcutMode: plan`). Xuất video demo xem trước và dựng project CapCut nhiều layer có thể chỉnh sửa từng phần qua `capcut.mjs` + `plan.json`.
+Skill được trích xuất từ project CapCut mẫu `{analysis['projectName']}` (`capcutMode: plan`).
 
-Trước khi dựng timeline, đọc kỹ `references/style.md` và `references/draft_analysis.json` để bám đúng nhịp cắt, font chữ, kích thước `px`, toạ độ `px`, màu sắc, hiệu ứng và âm thanh của style này.
+Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md` (đường dẫn in trong `work/prep_summary.md`): đọc dữ liệu tiền xử lý, sửa `work/plan.py` (hệ thống tự chép từ `scripts/plan_template.py`) rồi chạy `python plan.py`, `preview.py`, `capcut.mjs build`, `render.mjs --draft`, tự duyệt và bàn giao. File này chỉ ghi phần riêng của `{skill_id}`.
 
-## Tài nguyên đã có sẵn trong skill
-- `assets/tpl.json`: Template CapCut trích xuất từ project mẫu (chứa `anim`, `trans`, `grade`, `beauty`, `sfx`). Luôn khai báo `"template": "<đường_dẫn_tuyệt_đối_tới_skill>/assets/tpl.json"` ở đầu `plan.json`.
-- `assets/fonts/`: Font `.ttf`/`.otf` đã trích xuất ({len(analysis['copiedFonts'])} file). Truyền đường dẫn tuyệt đối tới file font này vào `plan.json` (tuyệt đối không để thiếu font).
-- `assets/el/`: Các file đồ hoạ/logo/overlay trích từ project mẫu ({len(analysis['copiedElements'])} file).
-- `assets/music/`: Nhạc nền đã trích xuất ({len(analysis['copiedMusic'])} file).
-- `assets/sfx/`: Các file SFX nội bộ trích từ project mẫu ({len(analysis['copiedSfx'])} file).
+Đọc kỹ `references/style.md` và `references/draft_analysis.json` để bám đúng nhịp cắt ({analysis['cutting']['avgShotS']}s/đoạn), font chữ, kích thước `px`, toạ độ `px`, màu sắc, hiệu ứng và âm thanh của style này.
 
-## Quy trình thực hiện
-0. **Đường chạy nhanh khi đã tiền xử lý:** Kiểm tra `work/prep_summary.md` trước tiên. Nếu file này tồn tại, hệ thống đã seed CapCut, tách `audio.wav`, chạy Whisper (kèm onset -35 dB) và quét B-roll sẵn — **bỏ qua bước 1** bên dưới, chỉ cần đọc `prep_summary.md` và xem các ảnh `sheet_*.jpg` / `broll/strip_*.jpg` để dựng ngay. Không tự tạo `.venv` mới và không đọc mã nguồn backend.
-1. **Phân tích nguồn A-roll & B-roll (chỉ khi chưa có `prep_summary.md`):** Tách âm thanh và chép lời (Whisper / ffmpeg) từ A-roll trong order, kiểm tra nội dung các file B-roll.
-2. **Viết `capcut/plan.json` theo `references/style.md`:**
-   - Chạy `node <capcut.mjs> help "<đường_dẫn_tới_skill>/assets/tpl.json"` nếu cần xem danh sách đầy đủ `in`/`out`/`loop` animation và `transition` khả dụng.
-   - Cắt bỏ khoảng lặng thừa theo đúng nhịp cắt ({analysis['cutting']['avgShotS']}s/đoạn).
-   - Đặt phụ đề/tiêu đề đúng font trong `assets/fonts/`, `size` và `x`/`y` **tính bằng px** theo `references/style.md` (không dùng nhầm đơn vị gốc của CapCut).
-   - Dùng `assets/el/`, `assets/music/`, `assets/sfx/` của chính skill này bằng đường dẫn tuyệt đối; chỉ dùng kho dự phòng chung trong `prep_summary.md` nếu skill thiếu SFX/sticker.
-3. **Xuất project CapCut & Video demo:**
-   - Chạy `node <capcut.mjs> build "<order_dir>/capcut/plan.json"` và sửa hết lỗi (nếu có) đến khi dựng xong `capcut/project/`.
-   - Không tự ghi thẳng vào thư mục CapCut của máy, và giữ mọi asset tham chiếu trong thư mục `work/` hoặc `assets/` của skill.
-   - Render video demo (Remotion, 1080x1920 30fps như bản xuất) bằng lệnh `render.mjs --draft` được liệt kê trong `prep_summary.md` vào thư mục `output/` của order.
+## Tài nguyên riêng của skill
+- `scripts/plan_template.py`: khung `plan.py` dùng `plancore.Plan` của hệ thống, đã khai báo sẵn `tpl.json`, font, nhạc và SFX của skill này.
+- `assets/tpl.json`: Template CapCut trích xuất từ project mẫu (`anim`, `trans`, `grade`, `beauty`, `sfx`).
+- `assets/fonts/`: Font `.ttf`/`.otf` riêng ({len(analysis['copiedFonts'])} file).
+- `assets/el/`: Đồ hoạ/logo/overlay riêng ({len(analysis['copiedElements'])} file).
+- `assets/music/`: Nhạc nền riêng ({len(analysis['copiedMusic'])} file).
+- `assets/sfx/`: SFX riêng ({len(analysis['copiedSfx'])} file).
+
+## Lưu ý dựng theo style `{skill_id}`
+- Bước tiền xử lý tự tạo `work/prep_summary.md` và chép `scripts/plan_template.py` thành `work/plan.py`.
+- Chạy `node <capcut.mjs> help "<đường_dẫn_tới_skill>/assets/tpl.json"` để xem tên `in`/`out`/`loop` animation và `transition` có sẵn.
+- Dùng `p.aroll(...)`, `p.broll(...)`, `p.text(...)`, `p.image(...)`, `p.sfx(...)`, `p.music(...)`, `p.finish()` (trong `work/plan.py`) để tự hưởng đầy đủ `pause_audit`, kiểm tra Safe-Zone/va chạm/tương phản và chuẩn hoá âm thanh; sau đó chạy `capcut.mjs build` và `render.mjs --draft` như `PIPELINE.md`.
 """
     with open(os.path.join(out_dir, "SKILL.md"), "w", encoding="utf-8") as f:
         f.write(skill_md)
+
+    # Generate a minimal plan_template.py powered by skillkit/plancore.Plan so learned skills share the exact same pipeline.
+    scripts_dir = os.path.join(out_dir, "scripts")
+    os.makedirs(scripts_dir, exist_ok=True)
+    primary_font_cand = None
+    for cf in analysis["copiedFonts"]:
+        primary_font_cand = cf[7:] if cf.startswith("shared/") else (cf[7:] if cf.startswith("assets/") else cf)
+        break
+    bgm_entries = {}
+    for idx_m, cm in enumerate(analysis["copiedMusic"]):
+        rel = cm[7:] if cm.startswith(("shared/", "assets/")) else cm
+        key = "default" if idx_m == 0 else os.path.splitext(os.path.basename(rel))[0]
+        bgm_entries[key] = rel
+    sfx_entries = {}
+    for sname, sinfo in list(analysis["sfxDetails"].items())[:25]:
+        ap_rel = sinfo.get("assetPath") or ""
+        if ap_rel:
+            rel = ap_rel[7:] if ap_rel.startswith(("shared/", "assets/")) else ap_rel
+            sfx_entries[sname] = rel
+    grade_val = analysis["grade"] if analysis["grade"] else False
+    has_beauty = analysis["beautyCount"] > 0
+    skill_dir_norm = os.path.abspath(out_dir).replace("\\", "/")
+
+    plan_tpl = f'''"""Plan template for {skill_id} (built on skillkit/plancore.Plan).
+
+Replace the placeholder rows with this order's clips, B-roll and texts from work/prep_summary.md, then run inside work/:
+    Windows : $env:PYTHONUTF8=1; python plan.py
+    macOS   : PYTHONUTF8=1 python3 plan.py
+"""
+import os
+import sys
+
+SKILL_DIR = {json.dumps(skill_dir_norm, ensure_ascii=False)}
+sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or os.path.abspath(os.path.join(SKILL_DIR, "..", "..", "scripts", "skillkit")))
+from plancore import *  # noqa: E402,F401,F403
+
+ROOTS = asset_roots(f"{{SKILL_DIR}}/assets")
+TPL = f"{{SKILL_DIR}}/assets/tpl.json"
+FONT = find_font([{json.dumps(os.path.basename(primary_font_cand) if primary_font_cand else "SVN-Product Sans Bold.otf", ensure_ascii=False)}, "SVN-Product Sans Bold.otf", "arial.ttf"], ROOTS)
+BGM = {{{", ".join(f"{json.dumps(k, ensure_ascii=False)}: find_asset(ROOTS, {json.dumps(v, ensure_ascii=False)})" for k, v in bgm_entries.items())}}}
+SFX = {{{", ".join(f"{json.dumps(k, ensure_ascii=False)}: find_asset(ROOTS, {json.dumps(v, ensure_ascii=False)})" for k, v in sfx_entries.items())}}}
+
+p = Plan(template=TPL, font=FONT, grade={json.dumps(grade_val, ensure_ascii=False)}, sfx_map=SFX, bgm_map=BGM, beauty={repr(has_beauty)})
+
+A = CLIPS[0]["name"]  # main clip from clips.json
+# 1) Kept speech / voice cuts: use C(clip, sec) for raw time, T(raw) for timeline time.
+p.aroll([
+    (C(A, 0.0), C(A, 3.0)),
+])
+
+# 2) B-roll shots, text overlays, images, SFX (follow references/style.md)
+# p.broll("<full path from broll/catalog.json>", src=0.0, a=0.0, b=1.5)
+# p.text("TIÊU ĐỀ", a=0.2, b=2.5, x=540, y=420, size=88, color="#FFFFFF", max_w=900)
+# if BGM: p.music("default", vol=0.25)
+
+p.finish("../capcut/plan.json")
+'''
+    with open(os.path.join(scripts_dir, "plan_template.py"), "w", encoding="utf-8") as f:
+        f.write(plan_tpl)
 
     print(json.dumps({"ok": True, "skillId": skill_id, "outDir": out_dir, "analysis": analysis}, ensure_ascii=False))
 

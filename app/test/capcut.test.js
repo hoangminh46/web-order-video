@@ -619,7 +619,7 @@ finish()`;
     assert.equal(byName['A-roll'].items[0].volume, 0, 'camera sound is replaced by the processed voice');
     assert.ok(byName['Giọng A-roll'].items[0].file.endsWith('_voice.wav'));
     assert.match(res.stdout, /\[AUDIO\] Nhạc nền: .* → -26\.5 LUFS/, 'the music bed is set 12 dB under the voice');
-    assert.ok(byName['B-roll'].items[0].scale > 3, 'a landscape B-roll fills the portrait frame');
+    assert.equal(byName['B-roll'].items[0].scale, 1, 'plan scale 1 fills the frame, as the renderer and web editor draw it');
     assert.ok(byName['Đồ hoạ'].items.some((it) => it.keyframes?.y?.length > 2), 'the glass pill floats');
     assert.ok(byName['Phụ đề'].items[0].bg, 'subtitles keep the caption box');
     assert.equal(byName['Tách nền'].hidden, true);
@@ -627,6 +627,10 @@ finish()`;
     const draft = buildDraft(forCapcut(plan).plan);
     const cutout = draft.tracks.find((tr) => tr.name === 'Tách nền');
     assert.equal(cutout.segments[0].visible, false, 'the cut-out copy reaches CapCut switched off');
+    const bseg = draft.tracks.find((tr) => tr.name === 'B-roll').segments[0];
+    assert.ok(Math.abs(bseg.clip.scale.x - (16 / 9) ** 2) < 0.01, `a landscape B-roll fills the portrait frame in CapCut too (${bseg.clip.scale.x})`);
+    const push = bseg.common_keyframes.find((k) => k.property_type === 'KFTypeScaleX').keyframe_list.map((k) => k.values[0]);
+    assert.ok(Math.abs(push[1] / push[0] - 1.1) < 1e-6, 'the push keeps its ratio after the conversion');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -394,11 +394,13 @@ export function buildDraft(plan, probe = probeMedia) {
     segment.last_nonzero_volume = 1;
     segment.render_index = render;
     segment.visible = true;
-    // Scale 1 means "fits the canvas", so a small PNG needs scaling down to show at its own pixel size.
+    // CapCut's scale 1 fits the material inside the canvas, so a small PNG needs scaling down to show at its own pixel size.
+    // A plan video's scale 1 fills the canvas (as the renderer and web editor draw it), so a landscape clip scales up.
     const fit = Math.min(W / material.width, H / material.height) || 1;
+    const cover = Math.max(W / material.width, H / material.height) || 1;
     const scaleOf = kind === 'image'
       ? (value) => (value * (item.width || material.width)) / (material.width * fit)
-      : (value) => value;
+      : (value) => (value * cover) / fit;
     const first = (prop, fallback) => item.keyframes?.[prop]?.[0]?.[1] ?? fallback;
     const scale = scaleOf(first('scale', item.scale ?? 1));
     segment.clip = {

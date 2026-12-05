@@ -3,7 +3,7 @@
 Can be run standalone inside an order's `work/` folder:
     python scan_zones.py
 
-Or imported by `bltk2lib.py` for automated contrast, person-overlap, and smart `best_y()` placement.
+Or imported by a skill lib (bltk01lib.py) for automated contrast, person-overlap, and smart `best_y()` placement.
 
 Speaker detection uses OpenCV face detection (head + body region below the face). Skin colour alone is only a
 fallback together with motion, because wood, cotto/terracotta tiles and beige marble sit inside the skin range
@@ -41,10 +41,9 @@ TITLE_X0, TITLE_X1 = 240, 840  # central title column (full-res px)
 def _resolve_yunet_model():
     here = os.path.dirname(os.path.abspath(__file__))
     candidates = [
-        os.path.join(here, "..", "assets", "models", "face_detection_yunet_2023mar.onnx"),
         os.path.join(os.environ.get("SHARED_ASSETS_DIR", ""), "models", "face_detection_yunet_2023mar.onnx")
         if os.environ.get("SHARED_ASSETS_DIR") else "",
-        os.path.join(here, "..", "..", "..", "assets", "shared", "models", "face_detection_yunet_2023mar.onnx"),
+        os.path.join(here, "..", "..", "assets", "shared", "models", "face_detection_yunet_2023mar.onnx"),
     ]
     for cand in candidates:
         if cand and os.path.exists(cand):

@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder, wantsCapcut } from './claude.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, wantsCapcut } from './claude.js';
 import { loadSkills } from './skills.js';
 import { editSummary } from './editor.js';
 import { outputFingerprint, saveVersion } from './versions.js';
@@ -398,6 +398,7 @@ export function createWorker(db, config, { renders } = {}) {
           ...childEnv(),
           CAPCUT_DRAFTS: path.join(dir, 'capcut'),
           ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
+          SKILLKIT_DIR,
           ...(config.pythonBin ? { PYTHON_BIN: config.pythonBin } : {}),
         },
         windowsHide: true,
@@ -575,6 +576,7 @@ export function createWorker(db, config, { renders } = {}) {
           ...childEnv(),
           CAPCUT_DRAFTS: path.join(dir, 'capcut'),
           ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
+          SKILLKIT_DIR,
           PYTHONUTF8: '1',
         },
         windowsHide: true,

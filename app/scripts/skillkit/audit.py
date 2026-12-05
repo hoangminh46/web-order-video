@@ -1,0 +1,313 @@
+"""Shared visual, layout, contrast, face-overlap, and timing audit directly on capcut/plan.json.
+
+Works identically for every skill (built-in, handcrafted, or learned from CapCut) and after web editor edits.
+
+    PYTHONUTF8=1 python audit.py [../capcut/plan.json] [--no-frames]
+"""
+import argparse
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+from plancore import (  # noqa: E402
+    SAFE_BOT,
+    SAFE_RIGHT_X,
+    SAFE_RIGHT_Y,
+    SAFE_TOP,
+    image_box,
+    text_box,
+)
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+
+def _clean_text(item):
+    txt = item.get("text") or "".join(str(r.get("text", "")) for r in item.get("runs", []))
+    return " ".join(str(txt).split())
+
+
+def _text_luma(item):
+    color = item.get("color")
+    if not color and item.get("runs"):
+        color = item["runs"][0].get("color")
+    h = str(color or "#FFFFFF").lstrip("#")
+    if len(h) != 6:
+        return 255.0
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        return 0.299 * r + 0.587 * g + 0.114 * b
+    except ValueError:
+        return 255.0
+
+
+def _is_cover(item):
+    return float(item.get("at", 0.0)) <= 0.01 and float(item.get("dur", 0.0)) <= 0.12
+
+
+def _is_backdrop_image(item, track_name, cw):
+    if item.get("backdrop"):
+        return True
+    w = float(item.get("width") or 0.0)
+    if w >= cw * 0.90:
+        return True
+    fpath = str(item.get("file") or "").replace("\\", "/").lower()
+    tname = str(track_name or "").lower()
+    return "/assets/glass/" in fpath or "red_line" in os.path.basename(fpath) or "vạch gạch" in tname or "shade" in tname
+
+
+def _boxes_overlap(b1, b2, pad=0.0):
+    return not (b1[2] + pad <= b2[0] or b2[2] + pad <= b1[0] or b1[3] + pad <= b2[1] or b2[3] + pad <= b1[1])
+
+
+def _point_in_box(x, y, box):
+    return box[0] <= x <= box[2] and box[1] <= y <= box[3]
+
+
+def _visible_video_at(v_tracks, t):
+    for tr in reversed(v_tracks):
+        for it in tr.get("items", []):
+            a = float(it.get("at", 0.0))
+            d = float(it.get("dur", 0.0))
+            if a <= t < a + d:
+                src = float(it.get("from", 0.0)) + (t - a) * float(it.get("speed", 1.0))
+                return it.get("file"), src
+    return None, 0.0
+
+
+def _covered_by_hidden_video(hidden_v_tracks, t):
+    for tr in hidden_v_tracks:
+        for it in tr.get("items", []):
+            a = float(it.get("at", 0.0))
+            d = float(it.get("dur", 0.0))
+            if a <= t < a + d:
+                return True
+    return False
+
+
+def audit_plan(plan, check_frames=True, skip_cover=True):
+    """Run all generic visual, layout, contrast, face-overlap, and pacing checks on a plan.json dict.
+
+    Returns a list of dicts: {"kind", "at", "detail", "warn"}.
+    """
+    cw, ch = plan.get("canvas", [1080, 1920])
+    default_font = plan.get("font")
+    tracks = plan.get("tracks", [])
+    issues = []
+
+    def add(kind, at, detail, warn=None):
+        issues.append({"kind": kind, "at": round(float(at), 2), "detail": detail, "warn": warn or detail})
+
+    shown = [tr for tr in tracks if not tr.get("hidden")]
+    v_tracks = [tr for tr in shown if tr.get("type") == "video"]
+    hidden_v_tracks = [tr for tr in tracks if tr.get("hidden") and tr.get("type") == "video"]
+    i_tracks = [tr for tr in shown if tr.get("type") == "image"]
+    t_tracks = [tr for tr in shown if tr.get("type") == "text"]
+    a_tracks = [tr for tr in shown if tr.get("type") == "audio"]
+
+    total = max(
+        (float(it.get("at", 0.0)) + float(it.get("dur", 0.0)) for tr in tracks for it in tr.get("items", [])),
+        default=0.0,
+    )
+
+    # 1. Video gaps (black frames) & same-track overlaps
+    vspans = []
+    for tr in v_tracks:
+        track_items = sorted(tr.get("items", []), key=lambda i: float(i.get("at", 0.0)))
+        for prev, cur in zip(track_items, track_items[1:]):
+            p_end = float(prev.get("at", 0.0)) + float(prev.get("dur", 0.0))
+            c_at = float(cur.get("at", 0.0))
+            if c_at < p_end - 0.04:
+                name = os.path.basename(str(cur.get("file", "")))
+                add("video-overlap", c_at, f"Hai clip chồng nhau trên track '{tr.get('name', 'video')}' tại {c_at:.2f}s ({name})",
+                    f"PICTURE OVERLAP at {c_at:.2f}s ({name}).")
+        for it in track_items:
+            a = float(it.get("at", 0.0))
+            d = float(it.get("dur", 0.0))
+            if d > 0:
+                vspans.append((a, a + d))
+
+    if vspans:
+        vspans.sort()
+        cur_end = vspans[0][1]
+        if vspans[0][0] > 0.05:
+            add("video-gap", 0.0, f"Khoảng đen đầu video: 0.00s → {vspans[0][0]:.2f}s",
+                f"PICTURE GAP 0.00-{vspans[0][0]:.2f}s — cover with video/broll.")
+        for s, e in vspans[1:]:
+            if s - cur_end > 0.04:
+                add("video-gap", cur_end, f"Khoảng đen giữa clip: {cur_end:.2f}s → {s:.2f}s",
+                    f"PICTURE GAP {cur_end:.2f}-{s:.2f}s — cover with video/broll.")
+            cur_end = max(cur_end, e)
+        if total > 0 and cur_end < total - 0.05:
+            add("video-gap", cur_end, f"Hình kết thúc sớm tại {cur_end:.2f}s < {total:.2f}s",
+                f"PICTURE ENDS at {cur_end:.2f}s < {total:.2f}s.")
+
+    # Scale safe-zone bounds proportionally for non-1080x1920 canvases
+    safe_top = ch * (SAFE_TOP / 1920.0)
+    safe_bot = ch * (SAFE_BOT / 1920.0)
+    safe_rx = cw * (SAFE_RIGHT_X / 1080.0)
+    safe_ry = ch * (SAFE_RIGHT_Y / 1920.0)
+
+    # 2. Collect boxes for texts and images, checking width, safe-zone, reading speed
+    entries = []
+    backdrop_images = []
+
+    for tr in i_tracks:
+        tname = tr.get("name", "")
+        for it in tr.get("items", []):
+            a = float(it.get("at", 0.0))
+            d = float(it.get("dur", 0.0))
+            if d <= 0:
+                continue
+            box = image_box(it)
+            w = box[2] - box[0]
+            if w >= cw * 0.90:
+                continue  # full-frame shade / vignette overlay
+            is_bg = _is_backdrop_image(it, tname, cw)
+            entry = {
+                "kind": "image",
+                "label": os.path.basename(str(it.get("file", "image"))),
+                "a": a,
+                "b": a + d,
+                "box": box,
+                "backdrop": is_bg,
+                "cover": _is_cover(it),
+                "item": it,
+            }
+            entries.append(entry)
+            if is_bg:
+                backdrop_images.append(entry)
+
+    text_entries = []
+    for tr in t_tracks:
+        for it in tr.get("items", []):
+            a = float(it.get("at", 0.0))
+            d = float(it.get("dur", 0.0))
+            label = _clean_text(it)
+            box = text_box(it, default_font)
+            x0, y0, x1, y1 = box
+            cov = _is_cover(it)
+
+            if x0 < 10 or x1 > cw - 10:
+                add("too-wide", a, f'Chữ "{label[:28]}" tràn mép ngang ({x0:.0f}..{x1:.0f}px)',
+                    f"TOO WIDE ({x1 - x0:.0f}px at x={it.get('x', cw / 2):.0f}, {a:.2f}s): {label[:40]}")
+
+            if not (skip_cover and cov):
+                if y0 < safe_top or y1 > safe_bot:
+                    add("safe-zone", a, f'Chữ "{label[:24]}" vượt Safe-Zone dọc (y={y0:.0f}-{y1:.0f})',
+                        f"SAFE_ZONE y={y0:.0f}-{y1:.0f} at {a:.2f}s: {label[:40]}")
+                elif x1 > safe_rx and y1 > safe_ry:
+                    add("safe-zone", a, f'Chữ "{label[:24]}" đè cột nút phải HUD (x1={x1:.0f}, y1={y1:.0f})',
+                        f"SAFE_ZONE RIGHT-UI at {a:.2f}s: {label[:40]}")
+
+                if label and d > 0:
+                    if d < 0.45:
+                        add("too-short", a, f'Chữ "{label[:24]}" chỉ hiện {d:.2f}s (<0.45s)',
+                            f"TOO_SHORT ({d:.2f}s at {a:.2f}s): {label[:40]}")
+                    elif len(label) >= 10 and (len(label) / d) > 26:
+                        add("fast-read", a, f'Chữ "{label[:24]}" đọc nhanh ({len(label) / d:.0f} ký tự/s)',
+                            f"FAST_READ ({len(label) / d:.0f} ch/s at {a:.2f}s): {label[:40]}")
+
+            entry = {
+                "kind": "text",
+                "label": label or "(empty)",
+                "a": a,
+                "b": a + d,
+                "box": box,
+                "backdrop": False,
+                "cover": cov,
+                "item": it,
+            }
+            entries.append(entry)
+            text_entries.append(entry)
+
+    # 3. Pairwise collisions: Text<->Text, Image<->Image, and Text<->non-backdrop Image
+    for i, e1 in enumerate(entries):
+        for e2 in entries[i + 1:]:
+            if min(e1["b"], e2["b"]) - max(e1["a"], e2["a"]) <= 0.02:
+                continue
+            if e1["kind"] != e2["kind"] and (e1["backdrop"] or e2["backdrop"]):
+                continue
+            if _boxes_overlap(e1["box"], e2["box"], pad=0.0):
+                t_hit = max(e1["a"], e2["a"])
+                add("collision", t_hit, f"Hai lớp chồng lên nhau: '{e1['label'][:24]}' <-> '{e2['label'][:24]}'",
+                    f"COLLISION at {t_hit:.2f}s: '{e1['label'][:32]}' <-> '{e2['label'][:32]}'")
+
+    # 4. Contrast & speaker face-overlap checks on real video frames
+    if check_frames and v_tracks and text_entries:
+        try:
+            from scan_zones import analyze_crop
+        except ImportError:
+            analyze_crop = None
+        if analyze_crop is not None:
+            for e in text_entries:
+                it = e["item"]
+                if it.get("bg") or (skip_cover and e["cover"]) or e["b"] <= e["a"]:
+                    continue
+                sample_t = min(e["a"] + 0.35, (e["a"] + e["b"]) / 2.0)
+                cx = (e["box"][0] + e["box"][2]) / 2.0
+                cy = (e["box"][1] + e["box"][3]) / 2.0
+                on_backdrop = any(
+                    bg["a"] <= sample_t < bg["b"] and _point_in_box(cx, cy, bg["box"])
+                    for bg in backdrop_images
+                )
+                vp, vs = _visible_video_at(v_tracks, sample_t)
+                if not vp or not os.path.exists(vp):
+                    continue
+                st = analyze_crop(vp, vs, *e["box"])
+                if not st:
+                    continue
+                if not on_backdrop:
+                    tluma = _text_luma(it)
+                    if tluma >= 170 and (st["luma"] > 180 or st["bright_pct"] > 0.55):
+                        add("low-contrast", e["a"], f'Chữ sáng "{e["label"][:24]}" chìm trên nền sáng (luma={st["luma"]:.0f})',
+                            f"LOW_CONTRAST LIGHT at {e['a']:.2f}s (luma={st['luma']:.0f}): '{e['label'][:36]}' — use dark text, bg box, or darker zone.")
+                    elif tluma <= 85 and st["luma"] < 105:
+                        add("low-contrast", e["a"], f'Chữ tối "{e["label"][:24]}" chìm trên nền tối (luma={st["luma"]:.0f})',
+                            f"LOW_CONTRAST DARK at {e['a']:.2f}s (luma={st['luma']:.0f}): '{e['label'][:36]}' — use light text or bg box.")
+                share = st.get("person_pct")
+                if share is not None and share > 0.12 and not _covered_by_hidden_video(hidden_v_tracks, sample_t):
+                    add("person-overlap", e["a"], f'Chữ "{e["label"][:24]}" đè lên người nói ({share * 100:.0f}%)',
+                        f"PERSON_OVERLAP at {e['a']:.2f}s ({share * 100:.0f}%): '{e['label'][:36]}' — move to clean side or upper zone.")
+
+    # 5. SFX stacking (< 0.10s apart on non-music, non-voice audio tracks)
+    sfx_stamps = []
+    for tr in a_tracks:
+        if tr.get("music"):
+            continue
+        tname = str(tr.get("name") or "").lower()
+        if tname.startswith(("giọng", "voice")):
+            continue
+        for it in tr.get("items", []):
+            sfx_stamps.append(float(it.get("at", 0.0)))
+    sfx_stamps.sort()
+    for p, q in zip(sfx_stamps, sfx_stamps[1:]):
+        if q - p < 0.10:
+            add("sfx-stack", q, f"Hai SFX chồng sát nhau tại {q:.2f}s",
+                f"SFX STACK at {q:.2f}s — two sounds overlap; drop one.")
+
+    return issues
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Audit capcut/plan.json for Safe-Zone, collisions, contrast, face overlap, and gaps.")
+    ap.add_argument("plan", nargs="?", default="../capcut/plan.json")
+    ap.add_argument("--no-frames", action="store_true", help="Skip frame decoding (contrast and face-overlap checks)")
+    ap.add_argument("--include-cover", action="store_true", help="Do not skip 3-frame cover cards at t=0")
+    args = ap.parse_args()
+
+    plan = json.load(open(args.plan, encoding="utf-8"))
+    issues = audit_plan(plan, check_frames=not args.no_frames, skip_cover=not args.include_cover)
+    if not issues:
+        print("AUDIT OK (0 warnings)")
+        return
+    print(f"AUDIT: {len(issues)} warning(s)")
+    for iss in issues:
+        print(f"  [WARN] {iss['warn']}")
+
+
+if __name__ == "__main__":
+    main()

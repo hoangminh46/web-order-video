@@ -3,7 +3,7 @@ Replace every clip name, file, time and word with the new video's rows (prep_sum
 then run inside work/ and fix what it prints:
     Windows : $env:PYTHONUTF8=1; python plan.py
     macOS   : PYTHONUTF8=1 python3 plan.py
-Learn the calls from it; do not copy its layout, order or rhythm. The video ends on the CTA, and thumbnail.py makes the cover.
+Learn the calls from it; do not copy its layout, order or rhythm. The video opens on a 3-frame cover() and ends on the CTA.
 Fonts (references/style.md): title/pill/strike/product name default to SFU Futura Bold ("F"); font="P" is SVN-Product Sans Bold.
 """
 import sys
@@ -38,6 +38,9 @@ set_aroll([
     (C(D, 11.167), C(D, 11.333), [(0, 1.01), (0.167, 1.0)]),
     (C(D, 11.383), C(D, 15.0), [(0, 1.0), (3.617, 1.1)]),
 ])
+
+# --- 3-frame cover (0.00-0.10 s): a frame of the speaker holding the product (raw time), product photo, hook question, name
+cover(C(D, 12.0), PRODUCT_IMG, "Tại sao giá mỗi nơi một khác?", "15 PRO MAX")
 
 # --- B-roll covers the whole body: (file, source second, timeline start, timeline end)
 SHOT = BR + "product_commercial.mp4"

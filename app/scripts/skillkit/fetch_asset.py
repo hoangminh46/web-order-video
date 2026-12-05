@@ -1,7 +1,7 @@
 """Download one product photo or element from the internet into assets/web/ of the work folder, and record where it came from.
-Saves it only if it really is an image and large enough, as a PNG the draft can point at. Run from the work folder.
+Saves it only if it really is an image and large enough, as a PNG the plan can point at. Run from the work folder.
 
-    PYTHONUTF8=1 python fetch_asset.py URL NAME [--note "licence or page URL"] [--min 500]
+    PYTHONUTF8=1 python fetch_asset.py URL NAME [--note "licence or page URL"] [--min 500] [--upscale 480]
 """
 import argparse
 import csv

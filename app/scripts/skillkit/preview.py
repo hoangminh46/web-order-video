@@ -1,6 +1,8 @@
-"""Fast still-frame contact sheet preview from ../capcut/plan.json (respects sharp radius=0 boxes & 3-frame Cover).
+"""Rough stills of capcut/plan.json over the real footage, for every skill (animations, blur and grade are not drawn).
+Writes preview_N.jpg in the current folder with the Safe-Zone lines: catch text on a face, layers colliding, text lost on
+a bright wall, a black frame. Reads plan.json, so it also shows the edits the user made on the web editor.
 
-    PYTHONUTF8=1 python preview.py [../capcut/plan.json] [t1 t2 ...]
+    PYTHONUTF8=1 python preview.py [../capcut/plan.json] [t1 t2 ...]      (no times: t=0.05 and each text entrance and cut)
 """
 import argparse
 import json
@@ -12,6 +14,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image, ImageDraw, ImageFont
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from plancore import CAPCUT_LINE, SAFE_BOT, SAFE_RIGHT_X, SAFE_RIGHT_Y, SAFE_TOP, capcut_font as _capcut_font  # noqa: E402
+
 sys.stdout.reconfigure(encoding="utf-8")
 
 ap = argparse.ArgumentParser()
@@ -21,9 +28,10 @@ args = ap.parse_args()
 
 plan = json.load(open(args.plan, encoding="utf-8"))
 W, H = plan["canvas"]
-v_tracks = [t for t in plan["tracks"] if t.get("type") == "video"]
-i_tracks = [t for t in plan["tracks"] if t.get("type") == "image"]
-t_tracks = [t for t in plan["tracks"] if t.get("type") == "text"]
+shown = [t for t in plan["tracks"] if not t.get("hidden")]
+v_tracks = [t for t in shown if t.get("type") == "video"]
+i_tracks = [t for t in shown if t.get("type") == "image"]
+t_tracks = [t for t in shown if t.get("type") == "text"]
 total = max((it["at"] + it["dur"] for tr in plan["tracks"] for it in tr.get("items", [])), default=1.0)
 tmp = tempfile.mkdtemp()
 
@@ -54,8 +62,7 @@ def hex_rgba(h, a=255):
 
 
 def capcut_font(fp, size):
-    a, d = ImageFont.truetype(fp, 100).getmetrics()
-    return ImageFont.truetype(fp, max(8.0, size * 0.922 * 100 / (a + d)))
+    return _capcut_font(fp, size) or ImageFont.load_default(size=max(8, int(size)))
 
 
 def draw_text(bg, it, default_font):
@@ -74,7 +81,7 @@ def draw_text(bg, it, default_font):
             if part:
                 lines[-1].append((part, rs, rf, rc))
     max_sz = max((rs for ln in lines for _, rs, _, _ in ln), default=sz0)
-    line_h = max_sz * 0.922
+    line_h = max_sz * CAPCUT_LINE
     tr_ratio = float(it.get("tracking") or 0.0)
     widths = []
     for ln in lines:
@@ -125,10 +132,16 @@ def still(i_t):
     else:
         src = chosen.get("from", 0.0) + (t - chosen["at"]) * chosen.get("speed", 1.0)
         bg = grab(chosen["file"], src, os.path.join(tmp, f"f{i}.png"))
-        sc = interp(chosen.get("keyframes", {}).get("scale"), t - chosen["at"], chosen.get("scale", 1.0))
-        if abs(sc - 1.0) > 1e-3:
+        # Same as the demo renderer: fill the frame, then scale and move by the item's scale and x/y.
+        kf, lt = chosen.get("keyframes", {}), t - chosen["at"]
+        sc = interp(kf.get("scale"), lt, chosen.get("scale", 1.0))
+        dx = interp(kf.get("x"), lt, chosen.get("x", W / 2)) - W / 2
+        dy = interp(kf.get("y"), lt, chosen.get("y", H / 2)) - H / 2
+        if abs(sc - 1.0) > 1e-3 or abs(dx) > 0.5 or abs(dy) > 0.5:
             nw, nh = int(W * sc), int(H * sc)
-            bg = bg.resize((nw, nh), Image.LANCZOS).crop(((nw - W) // 2, (nh - H) // 2, (nw + W) // 2, (nh + H) // 2))
+            layer = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+            layer.paste(bg.resize((nw, nh), Image.LANCZOS), (int((W - nw) / 2 + dx), int((H - nh) / 2 + dy)))
+            bg = layer
 
     for tr in i_tracks:
         for it in tr.get("items", []):
@@ -150,9 +163,9 @@ def still(i_t):
                 draw_text(bg, it, plan.get("font"))
 
     d = ImageDraw.Draw(bg)
-    d.line([(0, 210), (W, 210)], fill=(0, 255, 160, 140), width=3)
-    d.line([(0, 1620), (W, 1620)], fill=(0, 255, 160, 140), width=3)
-    d.rectangle((945, 880, W - 2, 1620), outline=(255, 220, 0, 140), width=3)
+    d.line([(0, SAFE_TOP), (W, SAFE_TOP)], fill=(0, 255, 160, 140), width=3)
+    d.line([(0, SAFE_BOT), (W, SAFE_BOT)], fill=(0, 255, 160, 140), width=3)
+    d.rectangle((SAFE_RIGHT_X, SAFE_RIGHT_Y, W - 2, SAFE_BOT), outline=(255, 220, 0, 140), width=3)
     d.rectangle((8, 8, 175, 58), fill=(0, 0, 0, 190))
     d.text((18, 16), f"{t:.2f}s", fill=(255, 255, 255, 255), font=ImageFont.load_default(size=30))
     return bg.convert("RGB").resize((270, 480), Image.LANCZOS)

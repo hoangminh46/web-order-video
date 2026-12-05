@@ -198,18 +198,33 @@ export function styleHintsMap(skillsDir) {
   return out;
 }
 
-export function syncSkillsToHomes(skillsDir) {
-  const roots = [
+const SYNC_MANIFEST = '.web-order-video-synced.json';
+
+export function syncSkillsToHomes(skillsDir, targetRoots = null) {
+  const roots = targetRoots ?? [
     path.join(os.homedir(), '.gemini', 'config', 'skills'),
     path.join(os.homedir(), '.claude', 'skills'),
   ];
   const skills = loadSkills(skillsDir).filter((s) => s.enabled);
+  const activeIds = new Set(skills.map((s) => s.id));
   const synced = [];
   for (const root of roots) {
     try {
       fs.mkdirSync(root, { recursive: true });
     } catch {
       continue;
+    }
+    const manifestPath = path.join(root, SYNC_MANIFEST);
+    const prevIds = Array.isArray(readJsonSafe(manifestPath)) ? readJsonSafe(manifestPath) : [];
+    for (const oldId of prevIds) {
+      if (isValidSkillId(oldId) && !activeIds.has(oldId)) {
+        try {
+          const oldDir = path.join(root, oldId);
+          if (fs.existsSync(oldDir)) fs.rmSync(oldDir, { recursive: true, force: true });
+        } catch {
+          // Ignore permission errors in restricted environments.
+        }
+      }
     }
     for (const skill of skills) {
       const dest = path.join(root, skill.id);
@@ -220,6 +235,11 @@ export function syncSkillsToHomes(skillsDir) {
       } catch {
         // Ignore permission errors in restricted environments.
       }
+    }
+    try {
+      fs.writeFileSync(manifestPath, JSON.stringify([...activeIds].sort(), null, 2) + '\n', 'utf8');
+    } catch {
+      // Ignore permission errors in restricted environments.
     }
   }
   return synced;

@@ -31,7 +31,7 @@ plan.json (thời gian tính bằng giây, x y và size tính bằng px trên kh
 Track: { "type": "video|image|text|audio", "name": "Tên hiện trên timeline", "items": [ ... ] }
 Các item trong một track không được chồng thời gian; chồng thì tách sang track khác.
 
-video: { "file", "at", "dur", "from": giây trong file nguồn, "speed", "volume", "x", "y", "scale": 1 là vừa khung, "opacity", "keyframes",
+video: { "file", "at", "dur", "from": giây trong file nguồn, "speed", "volume", "x", "y", "scale": 1 là phủ kín khung (video ngang cũng vậy; CapCut được tự đổi), "opacity", "keyframes",
          "transition": "Tên transition" hoặc { "name", "dur" }, "grade": true|{...}, "beauty": true }
 image: { "file": PNG nền trong, "at", "dur", "x", "y", "width": px khi scale 1, "scale", "opacity", "keyframes" }
 text:  { "text", "at", "dur", "x", "y", "size": px, "color": "#RRGGBB", "font": đường dẫn .ttf, "align": "left|center|right",

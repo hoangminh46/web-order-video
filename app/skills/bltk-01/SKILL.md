@@ -7,6 +7,8 @@ description: Edit video ngắn showroom / gạch khổ lớn / vật liệu xây
 
 Skill dựng video ngắn showroom theo phong cách **Editorial Đỏ–Trắng–Đen tối giản**, chạy ở chế độ **`capcutMode: "plan"`** (`capcut.mjs build` + renderer).
 
+Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md` (đường dẫn in trong `work/prep_summary.md`): đọc dữ liệu tiền xử lý, chạy `plan.py`, `preview.py`, `capcut.mjs build`, `render.mjs --draft`, tự duyệt, bàn giao. File này chỉ ghi phần riêng của BLTK-01.
+
 Đọc [references/style.md](references/style.md) và xem `references/reference_sheet.jpg` trước khi viết `work/plan.py`. File `style.md` phân rõ phần **Cố định** (font UTM-Bebas, bảng 3 màu, hộp đỏ góc vuông, bìa tĩnh 3 frame, nhịp cắt, Light Leak, SFX sạch) và phần **Linh hoạt** (6 mẫu bố cục chữ theo nội dung).
 
 ---
@@ -17,31 +19,24 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 
 - `scripts/bltk01lib.py`: thư viện dựng `capcut/plan.json` chuẩn BLTK-01 — có sẵn `cover()` 3 frame, tự khử ký tự lỗi bảng mã của UTM-Bebas (`²`→`2`, `₫`→`Đ`, `°`→` DO`), tự đổi màu chữ đen/trắng theo độ sáng nền (`tone="auto"`), tự chia track và tự kiểm tra phong cách (`WARN`).
 - `scripts/plan_template.py`: khung `plan.py` mẫu. Bước tiền xử lý tự chép thành `work/plan.py`.
-- `scripts/onset.py`: đo âm lượng `work/audio.wav` bước `0.05s` để cắt sát hơi thở và chốt mốc đổi ý.
-- `scripts/scan_zones.py`: quét độ sáng và khuôn mặt trên khung hình thật để chọn vùng đặt chữ.
-- `scripts/preview.py`: xuất `work/preview_*.jpg` kèm Safe-Zone (`y=210..1620`, cột UI phải `x>945`), luôn chụp `t=0.05s` đầu tiên để kiểm tra bìa tĩnh 3 frame và hộp đỏ góc vuông.
+- Dùng chung của hệ thống (`<SKILLKIT>`): `plancore.py`, `audit.py` (kiểm tra Safe-Zone, va chạm, tương phản, đè người, khoảng đen, SFX chồng), `onset.py`, `preview.py` (luôn chụp `t=0.05s` để kiểm tra bìa), `scan_zones.py` (`tone="auto"`, `best_y()`) — xem `PIPELINE.md`.
 - `assets/tpl.json`: animation chữ, transition (`Blissful Flare`, `Glare II`), color grade và beauty cho CapCut.
 - `assets/el/logo_cover.png`: logo ngang trong suốt (xe đẩy đỏ `#FF3000` + chữ trắng `BANLETAIKHO.vn`) cho bìa tĩnh 3 frame đầu.
 - Font chính tại `SHARED_ASSETS_DIR/fonts/UTM-Bebas.ttf` (đứng thẳng, ALL-CAPS).
 - Nhạc nền tại `SHARED_ASSETS_DIR/music/bltk/`: mặc định `"corporate"` (`upbeat_corporate_funk.mp3`), kèm `"fashion"`, `"happy"`, `"sunshine"`.
 - Bộ SFX sạch tại `SHARED_ASSETS_DIR/sfx/bltk/`: chỉ dùng 8 khóa trong `bltk01lib.S` (`TAP`, `CLICK`, `TING`, `DING`, `CASH`, `KIRARIN`, `TWINKLE`, `SWIPE`).
 
-Chạy Python theo môi trường của order (`app/.venv`), bật UTF-8:
-- **PowerShell (Windows):** `$env:PYTHONUTF8=1; python "<SKILL_DIR>/scripts/onset.py" 0.0 5.0`
-- **bash/zsh (macOS):** `PYTHONUTF8=1 python3 "<SKILL_DIR>/scripts/onset.py" 0.0 5.0`
-
 ---
 
 ## Quy trình
 
-### Bước 0: Đọc dữ liệu tiền xử lý
-1. Đọc `work/prep_summary.md`, `references/style.md`, `references/reference_sheet.jpg` và `work/plan.py`.
-2. Xem toàn bộ `sheet_*.jpg`, `broll/sheet_*.jpg`, `broll/strip_*.jpg` và nghe `work/audio.wav`. Chọn ra:
+### Bước 0: Chọn chất liệu
+1. Sau bước 0 của `PIPELINE.md`, đọc thêm `references/reference_sheet.jpg` và nghe `work/audio.wav`. Chọn ra:
    - **1 khung hình đẹp, sáng, rõ chủ thể/showroom nhất** làm ảnh nền cho `cover()`.
    - **2–3 shot mặt tiền / biển hiệu / toàn cảnh showroom** (nếu có trong B-roll) dành cho `outro_shots()`.
    - Các góc rộng/trung/cận sạch nét để cắt nhịp nhanh thân bài.
-3. Chạy `onset.py` quanh các ranh giới câu để cắt sạch khoảng lặng chết (chừa nghỉ tự nhiên `0.10–0.25s`).
-4. Xem dòng **"Dạng video"** ở đầu `prep_summary.md`:
+2. Cắt sạch khoảng lặng chết quanh các ranh giới câu (chừa nghỉ tự nhiên `0.10–0.25s`), theo `onset.py`.
+3. Xem dòng **"Dạng video"** ở đầu `prep_summary.md`:
    - **Chỉ B-roll + giọng đọc (dạng chuẩn của BLTK-01):** `set_aroll()` chứa các đoạn giọng đọc sạch; toàn bộ hình dùng `cover()` + `broll()`/`montage()` + `outro_shots()`.
    - **A-roll + B-roll + giọng đọc:** `set_aroll()` chọn giọng sạch (ưu tiên giọng đọc hoặc tiếng A-roll sạch vấp). Cảnh người dẫn chỉ hiện ở những đoạn minh họa hành động đẹp (`face()` hoặc `broll()` tắt tiếng), thân bài vẫn phủ B-roll là chủ đạo.
 
@@ -75,26 +70,8 @@ Chạy Python theo môi trường của order (`app/.venv`), bật UTF-8:
 3. **Kỷ luật 1 font, 3 màu, 1 kiểu hộp vuông:** Chỉ UTM-Bebas đứng thẳng (không nghiêng), màu `#FFFFFF`, `#000000`, `#FF3000`, hộp đỏ góc vuông `radius=0`. Ưu tiên `tone="auto"` (hoặc `tone="dark"` trên gạch trắng sạch) để chữ luôn nổi sắc nét.
 4. **Transition & SFX tối giản, hiện đại:** ~90% cắt thẳng; chỉ đặt `transition="light-leak"` ở **3–4 mốc chuyển hồi** (`Hook → Body`, 1–2 lần chuyển mục lớn trong Body, và **bắt buộc ở `CTA → Outro`**). SFX khoảng 1 tiếng mỗi `2.5–3.5s`, chỉ đặt lúc đổi cụm chữ và chuyển hồi — không dùng âm thanh hoạt hình/boxing/glitch.
 5. **Outro mặt tiền sạch chữ:** Phần đọc tên thương hiệu + địa chỉ cuối bài dùng `outro_shots()` với 2–3 cảnh mặt tiền/biển hiệu/showroom, **không chèn chữ đè lên**.
-6. **Chạy `plan.py` và xử lý sạch `[WARN]`:**
-   ```powershell
-   Set-Location "<order_dir>/work"
-   $env:PYTHONUTF8=1; python plan.py
-   ```
-   Sửa hết mọi cảnh báo (`NO COVER`, `PICTURE GAP`, `LONG SHOT`, `TEXT ON OUTRO`, `NO TRANSITION`, `TOO MANY TRANSITIONS`, `FEW SFX`, `TOO MANY SFX`, `SFX STACK`, `SAFE_ZONE`, `COLLISION`, `LOW_CONTRAST`, `PERSON_OVERLAP`, `OFF-STYLE ...`).
+6. **Cảnh báo riêng của BLTK-01** khi chạy `plan.py` (sửa hết): `NO COVER`, `LONG SHOT`, `TEXT ON OUTRO`, `NO TRANSITION`, `TOO MANY TRANSITIONS`, `FEW SFX`, `TOO MANY SFX`, `OFF-STYLE ...`, cùng bộ kiểm tra chung của hệ thống (`audit.py` + `PAUSE`/`OFF-BEAT`).
 
-### Bước 2: Preview, dựng CapCut và render demo
-1. Xuất ảnh kiểm tra bìa tĩnh + bố cục + Safe-Zone:
-   ```powershell
-   $env:PYTHONUTF8=1; python "<SKILL_DIR>/scripts/preview.py" ../capcut/plan.json
-   ```
-2. Dựng project CapCut:
-   ```powershell
-   node "<đường_dẫn_capcut.mjs>" build "<order_dir>/capcut/plan.json"
-   ```
-3. Render video demo (in ra `work/demo_qa_*.jpg` và dòng `Cảnh báo QA tự động`):
-   ```powershell
-   node "<đường_dẫn_render.mjs>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4" --draft
-   ```
-4. **Tự kiểm duyệt thành phẩm:** Đọc `work/preview_*.jpg` (kiểm tra frame bìa `0.05s`, hộp đỏ góc vuông, tương phản đen/trắng trên gạch, không đè mặt người dẫn, không tràn Safe-Zone), đọc `work/demo_qa_*.jpg`, kiểm tra dòng `[AUDIO]` và xem/nghe `output/demo.mp4`. Nếu có lỗi thì sửa `work/plan.py` và chạy lại đủ 3 bước trên.
-   - **Cảnh báo `[too-short] 0.00s` cho 2 dòng chữ của bìa là bình thường, bỏ qua:** bìa tĩnh cố ý chỉ dài 3 frame (`0.10s`) để làm ảnh thumbnail. Không kéo dài `cover()`, không thêm chữ bìa vào thân video; chỉ xử lý `too-short` khi nó rơi vào chữ sau `0.10s`.
-- **Chuẩn hoá âm thanh tự động trong `finish()`:** `audio_master.py` chuẩn hoá giọng đọc, nhạc nền và SFX theo chuẩn hệ thống; không tự nâng `vol` quá mức để bù giọng.
+### Bước 2: Kiểm tra riêng khi preview và render (theo bước 2 của `PIPELINE.md`)
+- Trong `work/preview_*.jpg`: frame bìa `0.05s`, hộp đỏ góc vuông, tương phản đen/trắng trên gạch, không đè mặt người dẫn.
+- **Cảnh báo `[too-short] 0.00s` cho 2 dòng chữ của bìa là bình thường, bỏ qua:** bìa tĩnh cố ý chỉ dài 3 frame (`0.10s`) để làm ảnh thumbnail. Không kéo dài `cover()`, không thêm chữ bìa vào thân video; chỉ xử lý `too-short` khi nó rơi vào chữ sau `0.10s`.
