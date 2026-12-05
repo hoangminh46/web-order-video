@@ -774,15 +774,15 @@ print(json.dumps({"times": times, "stagger": stagger, "sheets": r.qa_sheets(sys.
 test('installed skill SKILL.md path reaches the runner prompt without stopping', async () => {
   const styles = (await call('/api/styles')).data;
   assert.ok(styles.auto);
-  assert.ok(styles['bltk-style1']);
+  assert.ok(styles['bltk-01']);
   assert.equal(styles['video-shotcraft'], undefined, 'uninstalled hardcoded styles are no longer shown');
 
-  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'bltk-style1', brief: 'MODE_OK' } });
+  const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Quảng cáo', style: 'bltk-01', brief: 'MODE_OK' } });
   await uploadFile(order.id, 'nguon.mp4');
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   await waitForStatus(order.id, 'done');
   const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8');
-  assert.ok(prompt.includes('`bltk-style1`'));
+  assert.ok(prompt.includes('`bltk-01`'));
   assert.ok(prompt.includes('SKILL.md'));
 });
 

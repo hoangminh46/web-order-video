@@ -142,7 +142,7 @@ test('native styles start from all raw clips in order and keep their work inside
   assert.equal(seeded.duration, 15_000_000);
 
   const defaultSkillsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills');
-  assert.ok(adminStylesMap(defaultSkillsDir)['bltk-style1']);
+  assert.ok(adminStylesMap(defaultSkillsDir)['bltk-01']);
 
   const tempSkills = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-native-'));
   try {

@@ -85,7 +85,7 @@ Web chạy tại **`http://127.0.0.1:3210`**. Server chạy ngầm và tự bậ
 
 ### Skill edit video
 
-Các skill nằm trong [`app/skills/`](app/skills/) (`bltk-style1`, `bltk-style2`) và đi kèm repo, cùng với font, nhạc và SFX dùng chung ở `app/assets/shared/`. Không cần copy vào `~/.claude/skills`: server tự đưa thư mục skill cho Claude mỗi khi chạy order. Muốn thêm skill thì tạo thư mục mới trong `app/skills/` (có `SKILL.md` + `skill.json`).
+Các skill nằm trong [`app/skills/`](app/skills/) (`bltk-01`, `namkhanh-01`, ...) và đi kèm repo, cùng với font, nhạc và SFX dùng chung ở `app/assets/shared/`. Không cần copy vào `~/.claude/skills`: server tự đưa thư mục skill cho Claude mỗi khi chạy order. Muốn thêm skill thì tạo thư mục mới trong `app/skills/` (có `SKILL.md` + `skill.json`).
 
 ---
 

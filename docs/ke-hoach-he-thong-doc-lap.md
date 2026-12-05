@@ -34,7 +34,7 @@
 **Phần không phụ thuộc CapCut, giữ nguyên:**
 - tài khoản, order, phiên bản, kho source;
 - tiền xử lý: Whisper, lập chỉ mục B-roll, xử lý giọng;
-- agent và các skill bltk-style1/2;
+- agent và các skill trong `app/skills/`;
 - `plan.json`.
 
 ## 4. Sau khi làm xong
@@ -112,7 +112,6 @@ Khối lượng ghi là tương đối: **nhỏ / vừa / lớn**.
 - **Tốc độ:** order 30 (20,7 giây) render khoảng 54 giây, cộng 49 giây xử lý trước ở lần đầu.
 
 **Chưa làm hoặc còn hạn chế:**
-- Chưa thử với một plan bltk-style2 thật. Các thông số grade riêng của style2 (shadow, black, clear) mới chỉ được kiểm tra bằng ảnh test.
 - Karaoke tô màu theo độ dài dòng chữ, chưa theo thời điểm từng từ, vì plan chưa có mốc thời gian của từng từ.
 - Clip không còn hình trước điểm cắt thì cảnh mới vào sớm hơn một chút, thay vì dừng hình.
 - Kéo dài hai cảnh khi chuyển cảnh có thể lộ vài khung hình ngoài đoạn đã chọn. Với độ dài chuyển cảnh đang dùng (0,4–0,9 giây) thì không đáng kể.
@@ -120,7 +119,7 @@ Khối lượng ghi là tương đối: **nhỏ / vừa / lớn**.
 **Kế hoạch ban đầu của giai đoạn 1:**
 
 1. **Đặt tên hiệu ứng theo cách của mình**, không phụ thuộc CapCut. Plan cũ dùng tên CapCut (Mini Zoom, Glare II…) vẫn chạy nhờ một bảng đổi tên.
-2. **Viết đủ hiệu ứng cho bltk-style1 và bltk-style2:**
+2. **Viết đủ hiệu ứng cho các skill:**
    - 6 animation chữ;
    - 9 chuyển cảnh;
    - color grade;
@@ -165,7 +164,7 @@ Khối lượng ghi là tương đối: **nhỏ / vừa / lớn**.
 5. **Agent dùng Remotion:**
    - Ảnh tự kiểm duyệt (`demo_qa_*.jpg`) chụp từ Remotion, đúng hình người dùng sẽ nhận.
    - Bỏ `render_plan_demo.py`.
-   - Cập nhật `SKILL.md` của bltk-style1/2 và các hướng dẫn trong `src/claude.js`, `src/skill-learner.js`.
+   - Cập nhật `SKILL.md` của các skill và các hướng dẫn trong `src/claude.js`, `src/skill-learner.js`.
 
 ### Giai đoạn 3: trình chỉnh sửa trên web. Khối lượng: lớn. ✅ Đã xong, chờ anh duyệt
 
@@ -270,7 +269,7 @@ Người dùng đã quen edit cơ bản (quen CapCut), nên làm **một trình 
   - tên gõ sai vẫn báo lỗi như trước.
 - `capcut.mjs help` liệt kê thêm các hiệu ứng riêng của hệ thống.
 - Lúc cài đặt mà không thấy CapCut, `setup.ps1` và `Cai-dat.command` chỉ ghi chú là không bắt buộc, không còn cảnh báo.
-- Đã thử trên plan thật của order 30 (template bltk-style1) có gắn thêm `iris`, `whip`, `slice-glitch`, `blur-slide`, `karaoke` và một track ẩn: dựng được, chuyển cảnh ra đúng tên CapCut, track ẩn bị bỏ.
+- Đã thử trên plan thật của order 30 có gắn thêm `iris`, `whip`, `slice-glitch`, `blur-slide`, `karaoke` và một track ẩn: dựng được, chuyển cảnh ra đúng tên CapCut, track ẩn bị bỏ.
 - Test: app 90/90 (thêm 2 test: order không bật CapCut và nút xuất sau; đổi hiệu ứng), renderer 13/13, typecheck sạch.
 
 **Còn hạn chế:**
@@ -328,7 +327,7 @@ Người dùng đã quen edit cơ bản (quen CapCut), nên làm **một trình 
 **Đã chốt:**
 1. Sửa tiếp hệ thống hiện tại, không chuyển sang video-shotcraft.
 2. Dùng Remotion. Công ty 2 người nên miễn phí.
-3. Làm cho cả bltk-style1 và bltk-style2.
+3. Làm cho mọi skill chạy chế độ plan.
 4. Beauty dùng bản xấp xỉ (làm mịn nhẹ, chỉnh sáng).
 5. Chỉ render MP4 khi người dùng bấm nút; xem trước bằng Player.
 6. Chất lượng 1080x1920, 30fps, khoảng 10–15 Mbps.
@@ -337,7 +336,7 @@ Người dùng đã quen edit cơ bản (quen CapCut), nên làm **một trình 
 8. CapCut giữ làm tuỳ chọn xuất thêm, mặc định tắt.
 9. Phần học style mới nằm ngoài kế hoạch này: anh làm style thủ công, code học style giữ nguyên.
 10. Hiện không có máy Mac: chỉ kiểm bằng GitHub Actions.
-11. Không bắt buộc test bltk-style2; nếu cần thì em tự dựng `plan.json` mẫu.
+11. Không bắt buộc test từng skill; nếu cần thì em tự dựng `plan.json` mẫu.
 
 12. Trình chỉnh sửa làm một lần kiểu CapCut, bật đủ tính năng ngay, không chia bậc hay chia đợt.
 

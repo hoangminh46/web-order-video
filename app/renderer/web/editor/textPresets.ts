@@ -1,4 +1,4 @@
-// The shared text style library, offered in every order. Looks come from the bltk-style1/2 type system and
+// The shared text style library, offered in every order. Looks come from the BANLETAIKHO type system and
 // video-shotcraft's typography cards, kept to what the renderer draws (colour, font, italic, stroke, pill, shadow).
 // Fonts are files in assets/shared/fonts, matched by file name.
 import type { EItem } from './ops.ts';
