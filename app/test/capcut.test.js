@@ -586,6 +586,52 @@ print(json.dumps({"plan": p, "voice_i": loudness(voice)[0], "target": VOICE_LUFS
   }
 });
 
+test('namkhanh-01 finish() writes a valid plan.json: mastered voice, glass layers, the hidden cut-out copy off in CapCut', (t) => {
+  const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? 'python';
+  const ff = (...args) => spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]);
+  if (ff('-version').error) return t.skip('ffmpeg not installed');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nk-plan-'));
+  try {
+    const work = path.join(tmp, 'work');
+    fs.mkdirSync(work);
+    const [aroll, broll, sfx] = ['aroll.mp4', 'broll.mp4', 'sfx.wav'].map((f) => path.join(tmp, f).replaceAll('\\', '/'));
+    ff('-f', 'lavfi', '-i', 'color=gray:s=1080x1920:d=4', '-f', 'lavfi', '-i', 'sine=f=300:d=4,volume=0.03', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', aroll);
+    ff('-f', 'lavfi', '-i', 'color=blue:s=1920x1080:d=3', '-c:v', 'libx264', broll);
+    ff('-f', 'lavfi', '-i', 'sine=f=1000:d=0.6,volume=7', sfx);
+    fs.writeFileSync(path.join(work, 'clips.json'), JSON.stringify([{ name: 'a.mp4', path: aroll, offset: 0, src: 0, dur: 4 }]));
+    const code = `import sys
+sys.path.insert(0, sys.argv[1])
+from planlib import *
+set_aroll([(0.0, 4.0, [(0, 1.0), (0.3, 1.2), (6.0, 1.0)])])
+BROLL.append(dict(f=sys.argv[2], src=0.5, a=2.0, b=3.5, push=(1.0, 1.1)))
+product(EL + "logo.png", "iPhone 15", 0, 1.5)
+sub(0.2, 1.8, "cầm 14 triệu trong tay")
+pill("15 PLUS", 2.0, 3.8, 540, 400)
+add_sfx(1.0, sys.argv[3])
+music(0, total())
+finish()`;
+    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'skills', 'namkhanh-01', 'scripts'), broll, sfx],
+      { cwd: work, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(res.status, 0, res.stderr);
+    const plan = JSON.parse(fs.readFileSync(path.join(tmp, 'capcut', 'plan.json'), 'utf8'));
+    const byName = Object.fromEntries(plan.tracks.map((tr) => [tr.name, tr]));
+    assert.equal(byName['A-roll'].items[0].volume, 0, 'camera sound is replaced by the processed voice');
+    assert.ok(byName['Giọng A-roll'].items[0].file.endsWith('_voice.wav'));
+    assert.match(res.stdout, /\[AUDIO\] Nhạc nền: .* → -26\.5 LUFS/, 'the music bed is set 12 dB under the voice');
+    assert.ok(byName['B-roll'].items[0].scale > 3, 'a landscape B-roll fills the portrait frame');
+    assert.ok(byName['Đồ hoạ'].items.some((it) => it.keyframes?.y?.length > 2), 'the glass pill floats');
+    assert.ok(byName['Phụ đề'].items[0].bg, 'subtitles keep the caption box');
+    assert.equal(byName['Tách nền'].hidden, true);
+    assert.deepEqual(validatePlan(forCapcut(plan).plan), []);
+    const draft = buildDraft(forCapcut(plan).plan);
+    const cutout = draft.tracks.find((tr) => tr.name === 'Tách nền');
+    assert.equal(cutout.segments[0].visible, false, 'the cut-out copy reaches CapCut switched off');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('text size is scaled to the font metric CapCut uses, so CapCut matches the demo', () => {
   const fonts = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'shared', 'fonts');
   assert.ok(Math.abs(capcutFontScale(path.join(fonts, 'UTM-Bebas.ttf')) - 0.7 / 1.254) < 0.01);

@@ -20,7 +20,11 @@ def main():
     ap.add_argument("out_wav")
     args = ap.parse_args()
 
-    plan = json.load(open(args.plan_json, encoding="utf-8"))
+    mix_and_report(json.load(open(args.plan_json, encoding="utf-8")), args.out_wav)
+
+
+def mix_and_report(plan, out_wav):
+    """Mastered mix of the plan into out_wav, printing the CapCut and demo loudness against the standard."""
     total = max((it["at"] + it["dur"] for tr in plan.get("tracks", []) for it in tr.get("items", [])), default=1.0)
     with tempfile.TemporaryDirectory() as tmp:
         mixed = mix_plan(plan, total, os.path.join(tmp, "mix.wav"))
@@ -28,7 +32,7 @@ def main():
         raw_i, _, raw_pk = loudness(mixed)
         mastered = master_file(mixed, os.path.join(tmp, "master.wav"))
         out_i, _, out_pk = loudness(mastered)
-        shutil.copyfile(mastered, args.out_wav)
+        shutil.copyfile(mastered, out_wav)
 
     fmt = lambda v: "?" if v is None else f"{v:.1f}"  # noqa: E731
     print(f"Âm thanh: bản CapCut ~{fmt(raw_i)} LUFS (peak {fmt(raw_pk)} dBFS) | video {fmt(out_i)} LUFS (peak {fmt(out_pk)} dBFS), "

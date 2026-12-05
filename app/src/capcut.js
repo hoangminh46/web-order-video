@@ -358,7 +358,7 @@ export function buildDraft(plan, probe = probeMedia) {
     const spans = [];
     for (let j = trackIndex + 1; j < plan.tracks.length; j += 1) {
       const upper = plan.tracks[j];
-      if (upper.type !== 'video') continue;
+      if (upper.type !== 'video' || upper.off) continue;
       for (const up of upper.items ?? []) {
         const upScale = up.keyframes?.scale?.[0]?.[1] ?? up.scale ?? 1;
         const upOpacity = up.opacity ?? 1;
@@ -638,6 +638,7 @@ export function buildDraft(plan, probe = probeMedia) {
       const segment = track.type === 'text' ? textSegment(item, trackRender)
         : track.type === 'audio' ? audioSegment(item, audioKind)
           : visualSegment(item, item.kind ?? track.type, trackRender, isMain, trackIndex);
+      if (track.off) segment.visible = false;
       segment.track_render_index = draft.tracks.length;
       out.segments.push(segment);
       total = Math.max(total, us(item.at) + us(item.dur));
@@ -712,7 +713,8 @@ const toCapcutName = (name, resolve, table, known) => {
 };
 
 /**
- * The plan as CapCut should get it: hidden and empty tracks left out, system effects swapped for CapCut ones.
+ * The plan as CapCut should get it: empty and hidden tracks left out (a hidden video track above the main one stays,
+ * switched off), system effects swapped for CapCut ones.
  * `dropped` lists effects with no CapCut counterpart, left out of the project.
  */
 export function forCapcut(plan) {
@@ -728,9 +730,18 @@ export function forCapcut(plan) {
     if (mapped === null) dropped.add(name);
     return mapped ?? undefined;
   };
-  // shortcut: a hidden video track is dropped with its sound (the draft writer has no hidden segment); write visible=false if that sound is wanted.
-  const tracks = (plan?.tracks ?? []).filter((t) => !t.hidden && t.items?.length).map(({ hidden, muted, locked, ...track }) => ({
+  // A hidden video track above the main one goes to CapCut switched off (e.g. a copy of the speaker kept for CapCut's
+  // cut-out); any other hidden track is left out.
+  let seenVideo = false;
+  const kept = (plan?.tracks ?? []).filter((t) => {
+    if (!t.items?.length) return false;
+    if (t.hidden) return t.type === 'video' && seenVideo;
+    if (t.type === 'video') seenVideo = true;
+    return true;
+  });
+  const tracks = kept.map(({ hidden, muted, locked, ...track }) => ({
     ...track,
+    ...(hidden ? { off: true } : {}),
     items: track.items.map((raw) => {
       const item = muted ? { ...raw, volume: 0 } : raw;
       if (track.type === 'text') {

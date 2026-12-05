@@ -108,11 +108,15 @@ def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640, safe_guides=True):
 
 
 def main():
-    plan = json.load(open(sys.argv[1], encoding="utf-8"))
+    report(json.load(open(sys.argv[1], encoding="utf-8")), sys.argv[2])
+
+
+def report(plan, mp4):
+    """Write demo_qa_N.jpg for the rendered mp4 into the cwd and print their paths and the automatic QA warnings."""
     issues = audit_plan(plan)
     total = max((it["at"] + it["dur"] for tr in plan.get("tracks", []) for it in tr.get("items", [])), default=1.0)
     times = qa_times(plan, total)
-    sheets = qa_sheets(sys.argv[2], times)
+    sheets = qa_sheets(mp4, times)
     print(f"Ảnh kiểm tra thành phẩm ({len(times)} khung, TEXT = lúc chữ vào, CUT = nhịp cắt): "
           + ", ".join(os.path.abspath(s) for s in sheets))
     if issues:
