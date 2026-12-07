@@ -1,13 +1,22 @@
 """The glass pill and card PNGs: clear on transparency, grey frost, bright rim lit from the top-left, soft shadow."""
+import os
 import numpy as np
 import cv2
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 SS, MARGIN = 3, 46
 
 
 def glass_png(w, h, r, path):
     """Draw a w x h glass piece (plus MARGIN of shadow on every side) and return the PNG's size."""
+    spec = f"{int(w)}x{int(h)}r{int(r)}"
+    if os.path.exists(path):
+        try:
+            with Image.open(path) as existing:
+                if existing.info.get("glass_spec") == spec:
+                    return existing.size
+        except OSError:
+            pass
     bw, bh = (w + 2 * MARGIN) * SS, (h + 2 * MARGIN) * SS
     yy, xx = np.mgrid[0:bh, 0:bw].astype(np.float32)
     cx, cy, R = bw / 2, bh / 2, r * SS
@@ -29,5 +38,7 @@ def glass_png(w, h, r, path):
     lum = np.where(a > 1e-4, (white + smoke * 0.5) / np.maximum(a, 1e-4), 0)
     im = Image.fromarray(np.dstack([np.clip(lum * 255, 0, 255)] * 3 + [np.clip(a * 255, 0, 255)]).astype(np.uint8), "RGBA")
     im = im.resize((w + 2 * MARGIN, h + 2 * MARGIN), Image.LANCZOS)
-    im.save(path)
+    meta = PngImagePlugin.PngInfo()
+    meta.add_text("glass_spec", spec)
+    im.save(path, pnginfo=meta)
     return im.size

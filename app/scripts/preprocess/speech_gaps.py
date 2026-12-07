@@ -9,8 +9,8 @@ import soundfile as sf
 
 STEP = 0.02
 THR_DB = -32.0
-SPEECH_DROP = 20.0    # a quiet recording's threshold sits this far below its loud speech (95th percentile)
-MIN_PAUSE = 0.25      # shorter gaps are normal speech rhythm
+SPEECH_DROP = 22.0    # a quiet recording's threshold sits this far below its loud speech (95th percentile)
+MIN_PAUSE = 0.35      # shorter gaps (0.25-0.34s) are natural Vietnamese breath/clause rhythm
 FACE_PAUSE = 0.40     # on camera a cut is a jump cut, so only long pauses are worth suggesting
 KEEP_TAIL = 0.05      # kept after the last word so its decay is not clipped
 KEEP_HEAD = 0.08      # kept before the next word so soft initials (H, Th, X, S) survive

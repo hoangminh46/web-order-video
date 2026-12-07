@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image, ImageDraw
 
@@ -57,16 +58,27 @@ def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640, safe_guides=True):
             os.remove(old)
     paths = []
     with tempfile.TemporaryDirectory() as sdir:
+        vf = f"scale={fw}:{fh}:force_original_aspect_ratio=decrease,pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2"
+
+        def _grab(idx_ts):
+            idx, (ts, _kind) = idx_ts
+            tmp_jpg = os.path.join(sdir, f"{idx}.jpg")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{ts:.2f}", "-i", mp4, "-frames:v", "1", "-vf",
+                            vf, tmp_jpg], check=True)
+            return tmp_jpg
+
+        workers = min(8, max(2, os.cpu_count() or 4))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            frame_paths = list(pool.map(_grab, enumerate(times)))
+
         for n in range(0, len(times), per):
             part = times[n:n + per]
             sheet = Image.new("RGB", (cols * fw, ((len(part) + cols - 1) // cols) * fh))
             draw = ImageDraw.Draw(sheet)
             for k, (ts, kind) in enumerate(part):
-                tmp_jpg = os.path.join(sdir, f"{n + k}.jpg")
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{ts:.2f}", "-i", mp4, "-frames:v", "1", "-vf",
-                                f"scale={fw}:{fh}:force_original_aspect_ratio=decrease,pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2", tmp_jpg], check=True)
                 x, y = (k % cols) * fw, (k // cols) * fh
-                sheet.paste(Image.open(tmp_jpg), (x, y))
+                with Image.open(frame_paths[n + k]) as im:
+                    sheet.paste(im, (x, y))
                 if safe_guides:
                     draw.rectangle((x + int(fw * 0.08), y + int(fh * 0.08), x + int(fw * 0.90), y + int(fh * 0.86)), outline=(0, 220, 255), width=1)
                 draw.rectangle((x, y, x + 108, y + 20), fill="black")
@@ -76,18 +88,42 @@ def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640, safe_guides=True):
     return paths
 
 
+def make_qa_video(mp4, out_name="demo_qa.mp4"):
+    """Compact 480p 15fps copy (with full audio mix) so multimodal QA stays fast and under a few MB."""
+    tmp = out_name + ".tmp.mp4"
+    res = subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-i", mp4,
+        "-vf", "fps=15,scale='if(gte(ih,iw),min(480,iw),min(854,iw))':'if(gte(ih,iw),min(854,ih),min(480,ih))':force_original_aspect_ratio=decrease:force_divisible_by=2",
+        "-c:v", "libx264", "-preset", "superfast", "-crf", "30", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-movflags", "+faststart",
+        tmp,
+    ], capture_output=True, text=True)
+    if res.returncode == 0 and os.path.exists(tmp) and os.path.getsize(tmp) > 1024:
+        os.replace(tmp, out_name)
+        return os.path.abspath(out_name)
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    return None
+
+
 def main():
     report(json.load(open(sys.argv[1], encoding="utf-8")), sys.argv[2])
 
 
 def report(plan, mp4):
-    """Write demo_qa_N.jpg for the rendered mp4 into the cwd and print their paths and the automatic QA warnings."""
+    """Write demo_qa_N.jpg and lightweight demo_qa.mp4 into the cwd and print paths and automatic QA warnings."""
     issues = audit_plan(plan)
     total = max((it["at"] + it["dur"] for tr in plan.get("tracks", []) for it in tr.get("items", [])), default=1.0)
     times = qa_times(plan, total)
-    sheets = qa_sheets(mp4, times)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_vid = pool.submit(make_qa_video, mp4)
+        sheets = qa_sheets(mp4, times)
+        qa_vid = f_vid.result()
     print(f"Ảnh kiểm tra thành phẩm ({len(times)} khung, TEXT = lúc chữ vào, CUT = nhịp cắt): "
           + ", ".join(os.path.abspath(s) for s in sheets))
+    if qa_vid:
+        mb = os.path.getsize(qa_vid) / (1024 * 1024)
+        print(f"Video kiểm tra nhẹ (dùng để xem/nghe QA thay cho demo.mp4): {qa_vid} ({mb:.1f} MB)")
     if issues:
         print(f"Cảnh báo QA tự động ({len(issues)}):")
         for iss in issues:

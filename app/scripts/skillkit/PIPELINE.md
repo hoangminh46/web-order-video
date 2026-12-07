@@ -13,7 +13,7 @@ Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ
   - lớp `Plan`: khung dựng gọn cho skill mới hoặc skill học từ CapCut (không cần tự viết thư viện riêng);
   - kiểm tra khoảng lặng (`pause_audit()`), kiểm tra `plan.json` (`run_plan_audit()`), `write_plan()` (kiểm tra → chuẩn hoá âm thanh → ghi `capcut/plan.json`), và `report()` (in tóm tắt + `[WARN]`).
 - `audit.py`: bộ kiểm tra chuẩn chung chạy trực tiếp trên `capcut/plan.json` cho mọi skill (và được `write_plan()` cùng `qa_frames.py` gọi tự động): hở khung hình (`video-gap`), chữ tràn ngang (`too-wide`), Safe-Zone hộp chữ (`y=210..1620`, cột nút phải `x>945, y>880`), chữ quá ngắn/đọc nhanh, va chạm lớp (`collision`), tương phản nền sáng/tối (`low-contrast`), chữ đè người (`person-overlap`), và SFX chồng nhau (`sfx-stack`).
-- `onset.py`: in âm lượng của `work/audio.wav` theo bước 0.05s quanh điểm cắt (giọng nói khoảng -35 dB trở lên). Mốc từ của Whisper có thể sớm 0.3–0.5s, nên đặt điểm đầu và cuối theo `onset_s`/`onset_e` trong `transcript.json` hoặc theo `onset.py`.
+- `onset.py`: in âm lượng của `work/audio.wav` theo bước 0.05s quanh điểm cắt (giọng nói khoảng -35 dB trở lên). Mốc từ của Whisper có thể sớm 0.3–0.5s, nên đặt điểm đầu và cuối theo `onset_s`/`onset_e` trong `transcript.json` hoặc theo `onset.py`. **Gộp toàn bộ các mốc cần kiểm tra vào 1 lệnh `onset.py` duy nhất** thay vì gọi lẻ từng mốc.
 - `preview.py`: vẽ ảnh tĩnh `preview_*.jpg` của `capcut/plan.json` trên khung hình thật, kèm vạch Safe-Zone (`y=210..1620`, cột nút bấm bên phải `x>945`). Vì đọc `plan.json`, ảnh này cũng thấy các chỗ người dùng đã sửa trên web.
 - `scan_zones.py`: đo độ sáng, vùng trống và vị trí người nói trên khung hình thật, để chọn chỗ đặt chữ và kiểm tra độ tương phản.
 - `fetch_asset.py`: tải ảnh sản phẩm / sticker từ internet qua `https` vào `work/assets/web/` và ghi nguồn vào `sources.csv` (dùng cho skill bật `allowWebImages: true`).
@@ -21,12 +21,13 @@ Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ
 
 ## Bước 0: Đọc dữ liệu tiền xử lý
 Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip nối liền, là đồng hồ gốc của cả bản dựng), `transcript.json` (Whisper, kèm `onset_s → onset_e` ở ngưỡng -35 dB), `sheet_*.jpg`, `broll/catalog.json`, `broll/quality.json`, `broll/sheet_*.jpg` và `broll/strip_*.jpg`. Nếu skill có `scripts/plan_template.py` thì hệ thống cũng đã chép nó thành `work/plan.py`.
-- Đọc `work/prep_summary.md`, rồi xem hết các ảnh sheet và strip được liệt kê.
+- Đọc `work/prep_summary.md`, rồi xem các ảnh được liệt kê. Nếu đã có `broll/grids/clip_NNN.jpg` thì **không** đọc thêm `broll/sheet_*.jpg` / `broll/strip_*.jpg`; nếu đã có `work/plan.py` thì **không** đọc thêm `scripts/plan_template.py`; khi cần mốc từng từ thì đọc thẳng `work/words.txt` thay vì viết script lọc `transcript.json`.
 - **Không** chạy lại tiền xử lý, không tạo `.venv`, không `pip install`, không quét ổ đĩa tìm font, SFX hay nhạc.
 - Bỏ shot bị đánh dấu `[SHAKY]` hoặc `[SOFT]`, trừ khi nhìn sheet hay strip thấy vẫn đạt. Dùng đường dẫn đầy đủ lấy từ `catalog.json`.
 
 ## Bước 1: Viết `work/plan.py` và chạy
-- Viết lại toàn bộ các dòng trong `plan.py` theo order này. Thời gian gốc viết bằng `C(clip, giây)`; giây trên timeline viết bằng `T(raw)`.
+- Viết lại toàn bộ các dòng trong `plan.py` theo order này (lần đầu). Thời gian gốc viết bằng `C(clip, giây)`; giây trên timeline viết bằng `T(raw)`.
+- Khi sửa `plan.py` ở các vòng sau (sửa `[WARN]`, preview, QA), **dùng `edit_file` sửa đúng đoạn cần đổi và gọi luôn `python plan.py` trong cùng lượt** (không `write_file` ghi đè cả file, không tách thành 2 lượt riêng, và không nối chung `preview.py` / `capcut.mjs` vào cùng lệnh khi đang sửa audit).
 - Chạy Python của hệ thống, bật UTF-8, đứng trong `<order_dir>/work`:
   - **PowerShell (Windows):** `$env:PYTHONUTF8=1; python plan.py`
   - **bash/zsh (macOS):** `PYTHONUTF8=1 python3 plan.py`
@@ -47,9 +48,9 @@ Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip
    - chữ tràn ra ngoài Safe-Zone;
    - khung hình bị đen;
    - thông tin riêng tư lộ trong khung (tên, số điện thoại).
-2. Dựng project CapCut: `node "<capcut.mjs>" build "<order_dir>/capcut/plan.json"`. Báo lỗi thì sửa `plan.py` rồi chạy lại.
-3. Render demo: `node "<render.mjs>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4" --draft`. Lệnh in ra dòng `Âm thanh:`, các ảnh `work/demo_qa_*.jpg` và dòng `Cảnh báo QA tự động`.
-4. Tự duyệt: đọc `demo_qa_*.jpg` (chụp lúc mỗi chữ vào = TEXT và mỗi nhịp cắt = CUT, có ghi giây), dòng `Âm thanh:`, các `[WARN]`, rồi xem và nghe `demo.mp4`. Có lỗi thì sửa và chạy lại từ bước 1.
+2. Render demo: `node "<render.mjs>" "<order_dir>/capcut/plan.json" "<order_dir>/output/demo.mp4" --draft`. (`render.mjs` đọc thẳng `plan.json`, chưa cần build CapCut ở bước này.) Lệnh in ra dòng `Âm thanh:`, các ảnh `work/demo_qa_*.jpg`, bản video xem duyệt nhẹ `work/demo_qa.mp4` và dòng `Cảnh báo QA tự động`.
+3. Tự duyệt: đọc `demo_qa_*.jpg` (chụp lúc mỗi chữ vào = TEXT và mỗi nhịp cắt = CUT, có ghi giây), dòng `Âm thanh:`, các `[WARN]`, rồi xem và nghe bản nhẹ `work/demo_qa.mp4` (480p 15fps, giữ nguyên âm thanh mix — không mở trực tiếp `output/demo.mp4` nặng). Có lỗi thì sửa bằng `edit_file` và chạy lại từ bước 1; vòng kiểm tra lại chỉ cần xem các `demo_qa_*.jpg` ở vùng vừa sửa (chỉ mở lại `demo_qa.mp4` nếu sửa âm thanh hoặc chuyển động/nhịp cắt).
+4. Dựng project CapCut (**1 lần duy nhất sau khi QA đạt**): `node "<capcut.mjs>" build "<order_dir>/capcut/plan.json"`. Báo lỗi thì sửa `plan.py` rồi chạy lại.
    - Renderer chưa có một số animation riêng của CapCut. Khi đó nó báo `Animation chưa có` và demo dùng hiệu ứng mờ dần thay thế. Đây là bình thường: project CapCut vẫn nhận đúng animation.
 
 ## Bước 3: Sửa sau khi người dùng đã chỉnh

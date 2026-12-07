@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -164,8 +165,6 @@ def audit_plan(plan, check_frames=True, skip_cover=True):
                 continue
             box = image_box(it)
             w = box[2] - box[0]
-            if w >= cw * 0.90:
-                continue  # full-frame shade / vignette overlay
             is_bg = _is_backdrop_image(it, tname, cw)
             entry = {
                 "kind": "image",
@@ -177,9 +176,11 @@ def audit_plan(plan, check_frames=True, skip_cover=True):
                 "cover": _is_cover(it),
                 "item": it,
             }
-            entries.append(entry)
             if is_bg:
                 backdrop_images.append(entry)
+            if w >= cw * 0.90:
+                continue  # full-frame shade / vignette / wide glass card: keep as backdrop, skip collision
+            entries.append(entry)
 
     text_entries = []
     for tr in t_tracks:
@@ -239,24 +240,36 @@ def audit_plan(plan, check_frames=True, skip_cover=True):
     # 4. Contrast & speaker face-overlap checks on real video frames
     if check_frames and v_tracks and text_entries:
         try:
-            from scan_zones import analyze_crop
+            from scan_zones import analyze_crop, grab_frame
         except ImportError:
-            analyze_crop = None
+            analyze_crop = grab_frame = None
         if analyze_crop is not None:
+            to_check = []
+            unique_frames = {}
             for e in text_entries:
                 it = e["item"]
                 if it.get("bg") or (skip_cover and e["cover"]) or e["b"] <= e["a"]:
                     continue
                 sample_t = min(e["a"] + 0.35, (e["a"] + e["b"]) / 2.0)
+                vp, vs = _visible_video_at(v_tracks, sample_t)
+                if not vp or not os.path.exists(vp):
+                    continue
+                to_check.append((e, sample_t, vp, vs))
+                unique_frames.setdefault((os.path.abspath(vp), round(float(vs) * 5) / 5.0), (vp, vs))
+
+            if len(unique_frames) > 1:
+                workers = min(8, max(2, os.cpu_count() or 4))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    list(pool.map(lambda args: grab_frame(*args), unique_frames.values()))
+
+            for e, sample_t, vp, vs in to_check:
+                it = e["item"]
                 cx = (e["box"][0] + e["box"][2]) / 2.0
                 cy = (e["box"][1] + e["box"][3]) / 2.0
                 on_backdrop = any(
                     bg["a"] <= sample_t < bg["b"] and _point_in_box(cx, cy, bg["box"])
                     for bg in backdrop_images
                 )
-                vp, vs = _visible_video_at(v_tracks, sample_t)
-                if not vp or not os.path.exists(vp):
-                    continue
                 st = analyze_crop(vp, vs, *e["box"])
                 if not st:
                     continue

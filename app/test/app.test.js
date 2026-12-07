@@ -1025,6 +1025,12 @@ test('per-order AI runner supports claude and gemini (agy) on the same server', 
     assert.equal(gemLost.session_id, null);
 
     // 1b. Gemini exits 0 with empty response / missing demo video
+    const gemProg = await createWithSource({ title: 'Gemini Progress Drop', runner: 'gemini', brief: 'MODE_PROGRESS_ONLY' });
+    await reqJson(`/orders/${gemProg.id}/approve`, 'POST', {});
+    const gemProgDone = await wait(gemProg.id, 'done');
+    assert.equal(gemProgDone.outputs[0].path, 'ket-qua.mp4');
+    assert.match(gemProgDone.log, /tự động tiếp tục/);
+
     const gemEmpty = await createWithSource({ title: 'Gemini Empty', runner: 'gemini', brief: 'MODE_EMPTY' });
     await reqJson(`/orders/${gemEmpty.id}/approve`, 'POST', {});
     const gemEmptyFailed = await wait(gemEmpty.id, 'failed');

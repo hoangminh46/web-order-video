@@ -148,9 +148,11 @@ def transcode_to_edit_mp4(src_path, out_path, use_nvenc):
         return out_path
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     tmp_path = out_path + ".tmp.mp4"
+    cpu_workers = min(6, max(2, (os.cpu_count() or 4) // 2))
+    cpu_threads = max(2, (os.cpu_count() or 4) // cpu_workers + 1)
     encoders = (
         [["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"]] if use_nvenc else []
-    ) + [["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]]
+    ) + [["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-threads", str(cpu_threads)]]
     vf = (
         f"fps=30,"
         f"scale='if(gte(ih,iw),min({MAX_SHORT_SIDE},iw),min({MAX_LONG_SIDE},iw))':"
@@ -202,7 +204,9 @@ def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None):
             broll_items.append((p, [p] if os.path.isfile(p) else []))
 
     candidates = list(dict.fromkeys([*a_roll, *(f for _, fs in broll_items for f in fs)]))
-    specs = {p: probe_video_spec(p) for p in candidates}
+    probe_workers = min(8, max(2, os.cpu_count() or 4))
+    with ThreadPoolExecutor(max_workers=probe_workers) as pool:
+        specs = dict(zip(candidates, pool.map(probe_video_spec, candidates)))
     heavy = [p for p, sp in specs.items() if needs_edit_proxy(sp)]
     if not heavy:
         return a_roll, b_roll, 0
@@ -217,7 +221,8 @@ def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None):
         targets[src] = os.path.join(edit_dir, f"{tag}-{stem}.mp4")
 
     mapped = {}
-    with ThreadPoolExecutor(max_workers=2 if use_nvenc else 4) as pool:
+    workers = 3 if use_nvenc else min(6, max(2, (os.cpu_count() or 4) // 2))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         futs = {src: pool.submit(transcode_to_edit_mp4, src, dst, use_nvenc) for src, dst in targets.items()}
         for src, fut in futs.items():
             mapped[src] = fut.result()
@@ -382,7 +387,18 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
     if not transcript:
         lines.append("- *(Không phát hiện lời thoại hoặc video không có giọng nói — nếu style chỉ dùng hình + nhạc thì giữ nguyên A-roll theo nhịp hình.)*")
     else:
-        lines.append("_`onset_s -> onset_e` đã căn tự động theo ngưỡng -35dB. Khoảng lặng >= 0.35s đánh dấu `[NGẮT]` để lọc take lặp._")
+        word_lines = []
+        for seg in transcript:
+            ws = seg.get("w") or []
+            if ws:
+                os_s = seg.get("onset_s", seg["s"])
+                os_e = seg.get("onset_e", seg["e"])
+                toks = " ".join(f"{w['w']}({w['s']:.2f}-{w['e']:.2f})" for w in ws)
+                word_lines.append(f"[{os_s:.2f}->{os_e:.2f}] {toks}")
+        if word_lines:
+            open(os.path.join(work_dir, "words.txt"), "w", encoding="utf-8").write("\n".join(word_lines) + "\n")
+        lines.append("_`onset_s -> onset_e` đã căn tự động theo ngưỡng -35dB. Khoảng lặng >= 0.35s đánh dấu `[NGẮT]` để lọc take lặp._"
+                     + (" _Mốc từng từ chi tiết có sẵn trong `work/words.txt` — đọc trực tiếp thay vì viết script lọc `transcript.json`._" if word_lines else ""))
         prev_end = 0.0
         for seg in transcript:
             os_s = seg.get("onset_s", seg["s"])
@@ -414,13 +430,13 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
                 flag = "SOFT"
             lines.append(f"- `#{c['i']}` `{c['path']}` | {c['dur']}s | {c['dw']}x{c['dh']} | sharp={sharp}, shake={shake} [{flag}]")
 
+    has_grids = os.path.isdir(os.path.join(broll_dir, "grids"))
     lines += [
         "",
         "## 4. Ảnh cần xem (Contact Sheets)",
         f"- A-roll sheets: {', '.join(aroll_sheets) or '(không có)'}",
-        f"- B-roll sheets/strips: {', '.join(broll_sheets) or '(không có)'}",
-        *( ["- Ảnh lưới từng clip B-roll (8 khung có ghi giây, dùng để lập `broll_index.json`): `broll/grids/clip_NNN.jpg` (NNN = số `#` ở mục 3)."]
-           if os.path.isdir(os.path.join(broll_dir, "grids")) else [] ),
+        *( ["- Ảnh lưới từng clip B-roll (8 khung có ghi giây, dùng để lập `broll_index.json` — KHÔNG cần đọc thêm `broll/sheet_*.jpg` / `broll/strip_*.jpg` để tránh trùng lặp): `broll/grids/clip_NNN.jpg` (NNN = số `#` ở mục 3)."]
+           if has_grids else [f"- B-roll sheets/strips: {', '.join(broll_sheets) or '(không có)'}"] ),
         "",
     ]
 

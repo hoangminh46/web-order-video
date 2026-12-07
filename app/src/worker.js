@@ -376,20 +376,26 @@ export function createWorker(db, config, { renders } = {}) {
     };
 
     const bin = resolveRunnerBin(config, runner);
-    const launchAgent = () => {
-      if (state.cancelled || state.timedOut || stopped) return done(null, 1);
-      saveStep.run(kind === 'revision' ? 'Đọc góp ý và sửa'
-        : kind === 'build' ? 'Dựng theo kịch bản đã duyệt'
-          : stopsAtStoryboard ? 'Viết kịch bản dựng'
-            : 'Đọc yêu cầu và lên kế hoạch', order.id);
+    const MAX_AGY_AUTO_RESUMES = 3;
+    let agyResumeCount = 0;
 
-      if (!isRevision) {
-        const staged = stagedDraftFile(stageOf(order.id));
-        const seedHash = fs.existsSync(staged) ? sha256File(staged) : null;
-        saveCapcutSeed.run(seedHash && seedHash !== order.capcut_stage_hash ? seedHash : null, order.id);
+    const launchAgent = (autoResumePrompt = null) => {
+      if (state.cancelled || state.timedOut || stopped) return done(null, 1);
+      if (!autoResumePrompt) {
+        saveStep.run(kind === 'revision' ? 'Đọc góp ý và sửa'
+          : kind === 'build' ? 'Dựng theo kịch bản đã duyệt'
+            : stopsAtStoryboard ? 'Viết kịch bản dựng'
+              : 'Đọc yêu cầu và lên kế hoạch', order.id);
+
+        if (!isRevision) {
+          const staged = stagedDraftFile(stageOf(order.id));
+          const seedHash = fs.existsSync(staged) ? sha256File(staged) : null;
+          saveCapcutSeed.run(seedHash && seedHash !== order.capcut_stage_hash ? seedHash : null, order.id);
+        }
       }
 
-      const args = buildArgs(order, files, config, dir, isRevision, runner);
+      const runOrder = autoResumePrompt ? { ...order, session_id: state.sessionId } : order;
+      const args = buildArgs(runOrder, files, config, dir, Boolean(autoResumePrompt) || isRevision, runner);
       const isScript = bin.endsWith('.js');
       const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
       const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : args, {
@@ -408,17 +414,31 @@ export function createWorker(db, config, { renders } = {}) {
 
       const planEdits = kind === 'revision' && order.plan_edited_at ? handEdits(dir) : null;
       const promptOptions = { skillsDir: config.skillsDir, pythonBin: config.pythonBin, runner, planEdits };
-      const promptText = kind === 'first' ? buildPrompt(order, files, outputDir, promptOptions)
+      const promptText = autoResumePrompt || (kind === 'first' ? buildPrompt(order, files, outputDir, promptOptions)
         : kind === 'revision' ? buildRevisionPrompt(order, files, outputDir, revision, promptOptions)
-          : buildStoryboardPrompt(order, files, outputDir, revision, promptOptions);
+          : buildStoryboardPrompt(order, files, outputDir, revision, promptOptions));
+      let agyStoppedOnProgress = false;
       child.on('error', (err) => done(err));
-      child.on('close', (code) => done(null, code));
+      child.on('close', (code) => {
+        if (
+          runner === 'gemini' && code === 0 && agyStoppedOnProgress
+          && !state.cancelled && !state.timedOut && !stopped && !state.resultError && !state.sessionLost
+          && state.sessionId && agyResumeCount < MAX_AGY_AUTO_RESUMES
+        ) {
+          agyResumeCount += 1;
+          log.write(`[Hệ thống] Gemini dừng sớm sau dòng báo tiến độ (lần ${agyResumeCount}/${MAX_AGY_AUTO_RESUMES}), tự động tiếp tục...\n`);
+          launchAgent('Bạn vừa chỉ in dòng [TIEN_DO ...] mà chưa gọi tool nên phiên bị dừng giữa chừng. Hãy tiếp tục thực hiện ngay bước tiếp theo bằng tool cho đến khi hoàn tất toàn bộ yêu cầu và trả báo cáo cuối.');
+          return;
+        }
+        done(null, code);
+      });
       child.stdin.on('error', () => {});
       child.stdin.end(formatRunnerInput(promptText, config, runner));
 
       let agyStepIndex = null;
       let agyStepText = '';
       let agyLastStep = '';
+      let agyLastStepRaw = '';
       let agyStarted = false;
       let stderrText = '';
 
@@ -456,6 +476,7 @@ export function createWorker(db, config, { renders } = {}) {
                 recordProgressMarks(agyStepText);
               }
               if (update.state === 'DONE') {
+                agyLastStepRaw = agyStepText;
                 const cleaned = agyStepText.replace(PROGRESS_MARK, '').trim();
                 if (cleaned) {
                   log.write(`${cleaned}\n`);
@@ -482,6 +503,10 @@ export function createWorker(db, config, { renders } = {}) {
               state.resultError = result.error || result.response || 'Gemini báo lỗi.';
             } else {
               state.resultText = result.response == null ? null : geminiReport(result.response, agyLastStep);
+              const tail = agyLastStepRaw || String(result.response ?? '');
+              const progressOnlyTail = Boolean(tail.match(PROGRESS_MARK)) && !tail.replace(PROGRESS_MARK, '').trim();
+              const missingVideo = (kind === 'build' || (kind === 'first' && !stopsAtStoryboard)) && !hasOutputVideo(outputDir);
+              agyStoppedOnProgress = progressOnlyTail && (!state.resultText || missingVideo);
             }
             return;
           }

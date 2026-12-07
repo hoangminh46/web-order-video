@@ -30,15 +30,15 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 
 ## Quy trình
 
-### Bước 0: Chọn chất liệu
-1. Sau bước 0 của `PIPELINE.md`, đọc thêm `references/reference_sheet.jpg` và nghe `work/audio.wav`. Chọn ra:
+### Bước 0: Chọn chất liệu & lọc take thoại
+1. Sau bước 0 của `PIPELINE.md`, đọc thêm `references/reference_sheet.jpg` và nghe kỹ `work/audio.wav` (đối chiếu `work/words.txt`). Chọn ra:
    - **1 khung hình đẹp, sáng, rõ chủ thể/showroom nhất** làm ảnh nền cho `cover()`.
-   - **2–3 shot mặt tiền / biển hiệu / toàn cảnh showroom** (nếu có trong B-roll) dành cho `outro_shots()`.
+   - **2–3 shot mặt tiền / biển hiệu / toàn cảnh showroom** (nếu có trong B-roll) dành cho `outro_shots()` — **bắt buộc chọn đoạn đường thoáng, né xe máy chạy ngang và né biển số xe** (dịch điểm `src` sang đoạn sạch hoặc crop nhẹ).
    - Các góc rộng/trung/cận sạch nét để cắt nhịp nhanh thân bài.
-2. Cắt sạch khoảng lặng chết quanh các ranh giới câu (chừa nghỉ tự nhiên `0.10–0.25s`), theo `onset.py`.
+2. **Lọc take vấp kỹ:** tách rõ các lượt quay hai bên khoảng lặng `> 0.4s`; câu quay lại nhiều lần thì ưu tiên take trôi chảy, chắc giọng nhất (thường là take cuối cùng sạch vấp), bỏ hẳn câu ngập ngừng, nói lặp hoặc tiếng hậu trường. Cắt sát hơi thở theo `onset.py` (chừa nghỉ tự nhiên `0.10–0.25s` ở ranh giới câu).
 3. Xem dòng **"Dạng video"** ở đầu `prep_summary.md`:
-   - **Chỉ B-roll + giọng đọc (dạng chuẩn của BLTK-01):** `set_aroll()` chứa các đoạn giọng đọc sạch; toàn bộ hình dùng `cover()` + `broll()`/`montage()` + `outro_shots()`.
-   - **A-roll + B-roll + giọng đọc:** `set_aroll()` chọn giọng sạch (ưu tiên giọng đọc hoặc tiếng A-roll sạch vấp). Cảnh người dẫn chỉ hiện ở những đoạn minh họa hành động đẹp (`face()` hoặc `broll()` tắt tiếng), thân bài vẫn phủ B-roll là chủ đạo.
+   - **Chỉ B-roll + giọng đọc (dạng voice-off):** `set_aroll()` chứa các đoạn giọng đọc sạch; toàn bộ hình dùng `cover()` + `broll()`/`montage()` + `outro_shots()`.
+   - **A-roll + B-roll (có người dẫn):** `set_aroll()` chọn giọng sạch. **Đan xen `face()` 2–3 nhịp tự nhiên** (mở đầu Hook + lúc trả lời ý chính + lúc chốt giới thiệu showroom) để tạo cảm giác có MC dẫn chuyện thay vì chỉ hiện 2 giây đầu; phần còn lại vẫn phủ B-roll là chủ đạo. Có thể dùng punch-in nhẹ `zoom=1.08–1.12` trên `face()` ở nhịp nhấn (không snap zoom giật mạnh, không tạo lớp tách nền).
 
 ### Bước 1: Viết `work/plan.py`
 
@@ -46,10 +46,10 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 - `C(name, sec)`, `T(raw)`, `total()`, `set_aroll([(raw_a, raw_b), ...])`: đồng hồ thời gian và cắt giọng gọn.
 - **Lớp hình (phủ kín từ `0.0` tới `total()`, không hở, không chồng):**
   - `cover(file, src, top_line, red_line, show_logo=True, dark_top=False)`: **Bắt buộc** ở đầu video (`0.00–0.10s`, đúng 3 frame). `finish()` tự động đẩy shot đầu tiên và chữ Hook bắt đầu từ `0.10s` để không va chạm bìa.
-  - `broll(file, src, a, b, push=None, amount=1.06, transition=None, speed=None)`: mỗi shot thân bài **`0.85–1.25s`** (chỉ nới `1.5–2.2s` ở shot chốt/MC). Mặc định `push=None` để giữ chuyển động máy quay tự nhiên; chỉ bật `push="out"`/`"in"` cho cảnh máy tĩnh. `transition="light-leak"` chạy ở ranh giới **vào** shot này và tự thêm SFX gió nhẹ.
+  - `broll(file, src, a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None, speed=None)`: mỗi shot thân bài **`0.85–1.25s`** (chỉ nới `1.5–2.2s` ở shot chốt/MC). Giữ `push=None` cho cảnh đang lia máy để tránh chóng mặt; **chủ động bật `push="in"`/`"out"` (`amount=1.05–1.06`) cho cảnh đặt máy tĩnh** (tường gạch đứng yên). Dùng `zoom`, `ox`, `oy` (`oy > 0` đẩy khung lên) khi cần crop vào chi tiết đẹp hoặc bỏ tem nhãn/rìa thừa. `transition="light-leak"` chạy ở ranh giới **vào** shot này và tự thêm SFX gió nhẹ.
   - `montage([(file, src), ...], a, b)`: cắt dồn nhịp siêu nhanh (`~0.43s/shot` × 4–5 shot) cho Hook dồn nhịp.
-  - `face(a, b, push=None, transition=None, beauty=True)`: hiện người dẫn khi có A-roll hình phù hợp.
-  - `outro_shots([(file, src), ...], a, b=None, transition="light-leak")`: 2–3 shot mặt tiền / biển hiệu showroom kết bài (mặc định `~3.5–4.1s` cuối, tự vào bằng `light-leak`, **tuyệt đối không đặt chữ đè lên**).
+  - `face(a, b, push=None, zoom=1.0, ox=0.0, oy=0.0, transition=None, beauty=True)`: hiện người dẫn khi có A-roll hình phù hợp (nên đan xen 2–3 nhịp trong bài; có thể dùng punch-in nhẹ `zoom=1.08–1.12` ở câu nhấn).
+  - `outro_shots([(file, src), ...], a, b=None, transition="light-leak", push=None, amount=1.05)`: 2–3 shot mặt tiền / biển hiệu showroom kết bài (mặc định `~3.5–4.1s` cuối, tự vào bằng `light-leak`, chọn `src` né xe máy chạy ngang & biển số xe, có thể bật `push="in"` nhẹ cho mặt tiền máy tĩnh, **tuyệt đối không đặt chữ đè lên**).
 - **Chữ (100% UTM-Bebas đứng thẳng, VIẾT HOA, hộp đỏ `#FF3000` góc vuông `radius=0`):**
   - `stack(top, red_text, a, b, y=370, tone="auto", anim="fade", stagger=0.0, sfx="TAP")`: 2 tầng chồng dọc (dòng trắng/đen trên + hộp đỏ dưới). Dùng `stagger=0.6–0.9` khi muốn hộp đỏ bật trễ theo nhịp chốt câu hỏi.
   - `inline(left_text, red_text, a, b, y=360, tone="auto", anim="fade", sfx="TAP")`: ghép đôi 1 hàng (`ĐA DẠNG` `[KHỔ GẠCH]`, `LÁT NỀN` `[PHÒNG KHÁCH]`).
@@ -69,7 +69,7 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 2. **Nhịp cắt sắc, chữ đi theo Ý:** Cắt B-roll nhanh `0.85–1.25s/shot` (xen kẽ rộng → cận → trung, bỏ cảnh mờ/bẩn/lặp góc liền kề). Mỗi cụm chữ chỉ **2–6 từ** và **giữ bền xuyên qua 2–4 shot (2–4s)** cho đến khi dứt ý; không nhồi phụ đề chạy từng câu.
 3. **Kỷ luật 1 font, 3 màu, 1 kiểu hộp vuông:** Chỉ UTM-Bebas đứng thẳng (không nghiêng), màu `#FFFFFF`, `#000000`, `#FF3000`, hộp đỏ góc vuông `radius=0`. Ưu tiên `tone="auto"` (hoặc `tone="dark"` trên gạch trắng sạch) để chữ luôn nổi sắc nét.
 4. **Transition & SFX tối giản, hiện đại:** ~90% cắt thẳng; chỉ đặt `transition="light-leak"` ở **3–4 mốc chuyển hồi** (`Hook → Body`, 1–2 lần chuyển mục lớn trong Body, và **bắt buộc ở `CTA → Outro`**). SFX khoảng 1 tiếng mỗi `2.5–3.5s`, chỉ đặt lúc đổi cụm chữ và chuyển hồi — không dùng âm thanh hoạt hình/boxing/glitch.
-5. **Outro mặt tiền sạch chữ:** Phần đọc tên thương hiệu + địa chỉ cuối bài dùng `outro_shots()` với 2–3 cảnh mặt tiền/biển hiệu/showroom, **không chèn chữ đè lên**.
+5. **Outro mặt tiền sạch chữ, sạch xe & riêng tư:** Phần đọc tên thương hiệu + địa chỉ cuối bài dùng `outro_shots()` với 2–3 cảnh mặt tiền/biển hiệu/showroom, **không chèn chữ đè lên**, và chủ động chọn `src` né xe máy chạy ngang lẫn biển số xe.
 6. **Cảnh báo riêng của BLTK-01** khi chạy `plan.py` (sửa hết): `NO COVER`, `LONG SHOT`, `TEXT ON OUTRO`, `NO TRANSITION`, `TOO MANY TRANSITIONS`, `FEW SFX`, `TOO MANY SFX`, `OFF-STYLE ...`, cùng bộ kiểm tra chung của hệ thống (`audit.py` + `PAUSE`/`OFF-BEAT`).
 
 ### Bước 2: Kiểm tra riêng khi preview và render (theo bước 2 của `PIPELINE.md`)

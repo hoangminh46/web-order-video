@@ -118,9 +118,28 @@ def cover(file, src, top_line, red_line, show_logo=True, logo_path=None, dark_to
     return COVER_DUR
 
 
-def broll(file, src, a, b, push=None, amount=1.06, transition=None, speed=None, volume=0.0, kind="broll"):
-    """One B-roll shot over timeline [a, b]. Target 0.85-1.25 s/shot in body."""
-    item = make_broll_item(file, src, a, b, push=push, amount=amount, speed=speed, volume=volume)
+def _scaled_push(push, zoom, amount):
+    """Combine static zoom with optional push ('in'/'out'/tuple) cleanly."""
+    if not push:
+        return None
+    if abs(float(zoom) - 1.0) > 1e-4:
+        if push == "in":
+            return (1.0, float(amount))
+        if push == "out":
+            return (float(amount), 1.0)
+    return push
+
+
+def broll(file, src, a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None, speed=None, volume=0.0, kind="broll"):
+    """One B-roll shot over timeline [a, b]. Target 0.85-1.25 s/shot in body.
+    Use zoom/ox/oy sparingly to crop cleanly into tile texture or away from edge labels/plates.
+    Use push='in'/'out' (amount=1.05-1.06) only for static-camera shots."""
+    x = (W / 2 + float(ox) * W / 2) if abs(float(ox)) > 1e-4 else None
+    y = (H / 2 - float(oy) * H / 2) if abs(float(oy)) > 1e-4 else None
+    item = make_broll_item(
+        file, src, a, b, scale=zoom, x=x, y=y,
+        push=_scaled_push(push, zoom, amount), amount=amount, speed=speed, volume=volume,
+    )
     item["_kind"] = kind
     if transition:
         _set_transition(item, transition)
@@ -141,9 +160,13 @@ def montage(clips, a, b, transition=None):
     return made
 
 
-def face(a, b, push=None, amount=1.06, transition=None, beauty=True):
-    """Show the speaker on the picture layer (muted; voice track carries audio)."""
+def face(a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None, beauty=True):
+    """Show the speaker on the picture layer (muted; voice track carries audio).
+    Subtle punch-in zoom (e.g. zoom=1.08-1.12) works cleanly on emphasis beats."""
     made = []
+    x = (W / 2 + float(ox) * W / 2) if abs(float(ox)) > 1e-4 else None
+    y = (H / 2 - float(oy) * H / 2) if abs(float(oy)) > 1e-4 else None
+    eff_push = _scaled_push(push, zoom, amount)
     for p in AROLL:
         s0, s1 = max(a, p["t"]), min(b, p["t"] + p["d"])
         if s1 - s0 < 0.04:
@@ -152,7 +175,7 @@ def face(a, b, push=None, amount=1.06, transition=None, beauty=True):
             WARN.append(f"FACE ON VOICE-OVER {s0:.2f}-{s1:.2f}s: voice-over has no picture — cover with broll().")
             continue
         path, src = source_of(p["a"] + (s0 - p["t"]))
-        it = make_broll_item(path, src, s0, s1, push=push, amount=amount, volume=0.0)
+        it = make_broll_item(path, src, s0, s1, scale=zoom, x=x, y=y, push=eff_push, amount=amount, volume=0.0)
         it["beauty"] = bool(beauty)
         it["_kind"] = "face"
         made.append(it)
@@ -165,7 +188,7 @@ def face(a, b, push=None, amount=1.06, transition=None, beauty=True):
     return made
 
 
-def outro_shots(clips, a, b=None, transition="light-leak"):
+def outro_shots(clips, a, b=None, transition="light-leak", push=None, amount=1.05):
     """Branded real-footage Outro (3.5-4.1 s storefront/signboard shots, NO text overlay)."""
     end_t = total() if b is None else float(b)
     if not clips or end_t <= a:
@@ -178,7 +201,7 @@ def outro_shots(clips, a, b=None, transition="light-leak"):
     for i, c in enumerate(clips):
         fp, src = c[0], c[1]
         nxt = end_t if i == len(clips) - 1 else round(cur + (end_t - a) * (weights[i] / wsum), 4)
-        made.append(broll(fp, src, cur, nxt, push=None, transition=(transition if i == 0 else None), kind="outro"))
+        made.append(broll(fp, src, cur, nxt, push=push, amount=amount, transition=(transition if i == 0 else None), kind="outro"))
         cur = nxt
     return made
 

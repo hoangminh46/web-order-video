@@ -13,9 +13,9 @@ Mọi tọa độ tính theo pixel trên khung dọc `1080x1920`, gốc `(0, 0)`
 | Bìa tĩnh đầu video | Đúng **3 frame (`0.00–0.10s`)**: logo ngang trong suốt ở top (`y≈130`) + tiêu đề 2 tầng trắng & hộp đỏ | `cover()` — tự đẩy shot đầu & chữ Hook sang `0.10s` |
 | Thời lượng tổng | `19–24s` (ngắn gọn, cô đặc) | Cắt sát hơi thở `0.10–0.25s` giữa các câu |
 | Nhịp cắt thân bài | **0.85–1.25s/shot**; Hook có thể montage nhanh `0.43s/shot` × 4–5 shot | `broll()` cảnh báo `LONG SHOT` nếu `> 2.6s`; `montage()` cho Hook dồn nhịp |
-| Chuyển động hình | Chủ yếu giữ chuyển động máy quay/gimbal tự nhiên; không zoom giật, không rung giả | `broll(push=None)` mặc định; chỉ dùng `push="out"/"in"` (`amount=1.06`) cho cảnh máy tĩnh |
+| Chuyển động hình | Giữ chuyển động máy quay/gimbal tự nhiên cho cảnh lia; **chủ động dùng `push="in"/"out"` nhẹ (`1.05–1.06`) cho cảnh máy tĩnh**; cho phép `zoom`/`ox`/`oy` để crop chi tiết đẹp hoặc bỏ rìa thừa/tem nhãn; khi có A-roll MC thì đan xen `face()` 2–3 nhịp và có thể punch-in nhẹ `zoom=1.08–1.12` (không snap zoom giật, không lớp tách nền) | `broll(push=..., zoom=..., ox=..., oy=...)`, `face(zoom=...)` |
 | Chuyển cảnh | **~90% cắt thẳng (Hard Cut)**; chỉ **3–4 lần/video** dùng **Light Leak cam–vàng–trắng** (`0.40–0.55s`) ở mốc chuyển hồi (`Hook→Body`, 1–2 lần đổi mục lớn, **bắt buộc ở `CTA→Outro`**) | `transition="light-leak"` (CapCut tự ánh xạ sang `Blissful Flare`) |
-| Outro | **3.5–4.1s cuối**: 2–3 shot mặt tiền / biển hiệu / toàn cảnh showroom thật (`1.25–1.8s/shot`), **KHÔNG có chữ đè lên** | `outro_shots(..., transition="light-leak")` |
+| Outro | **3.5–4.1s cuối**: 2–3 shot mặt tiền / biển hiệu / toàn cảnh showroom thật (`1.25–1.8s/shot`), **KHÔNG có chữ đè lên**, chủ động chọn `src` né xe máy chạy ngang & biển số xe | `outro_shots(..., transition="light-leak", push="in")` |
 
 ### 1.2. Hệ chữ (1 font chính, 3 màu, hộp đỏ góc vuông)
 | Thành phần | Quy chuẩn | Hàm |
