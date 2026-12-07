@@ -11,8 +11,11 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SNAP = path.join(HERE, 'snapshots');
 const FONTS = path.resolve(HERE, '..', '..', 'assets', 'shared', 'fonts').replaceAll('\\', '/');
-// Fonts antialias differently on Windows and Mac; real breakage scores far lower than this.
+// Fonts antialias and Metal/D3D round ±1/255 differently on Windows and Mac.
+// Compare SSIM in yuv420p (RGB SSIM collapses on ±1 LSB noise in flat zero-value color bars)
+// plus RGB PSNR to catch any color/grade drift; real breakage scores far lower than either.
 const MIN_SSIM = 0.95;
+const MIN_PSNR = 26;
 
 const run = (cmd, args) => {
   const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true });
@@ -52,6 +55,8 @@ test('renders transitions, text animations and grade like the snapshots', { time
 
     const frames = { 'letter-drop': 0.4, 'iris-mid': 2.0, 'pill-in': 2.35, 'settled': 3.5 };
     fs.mkdirSync(SNAP, { recursive: true });
+    const failures = [];
+    const scores = [];
     for (const [name, t] of Object.entries(frames)) {
       const got = path.join(dir, `${name}.png`);
       run('ffmpeg', ['-v', 'error', '-y', '-ss', String(t), '-i', out, '-frames:v', '1', '-vf', 'scale=270:480', got]);
@@ -60,10 +65,20 @@ test('renders transitions, text animations and grade like the snapshots', { time
         fs.copyFileSync(got, want);
         continue;
       }
-      const r = run('ffmpeg', ['-v', 'info', '-i', got, '-i', want, '-lavfi', 'ssim', '-f', 'null', '-']);
+      const r = run('ffmpeg', [
+        '-v', 'info', '-i', got, '-i', want,
+        '-lavfi', '[0:v]split[r0][y0];[1:v]split[r1][y1];[y0]format=yuv420p[ya];[y1]format=yuv420p[yb];[ya][yb]ssim;[r0][r1]psnr',
+        '-f', 'null', '-',
+      ]);
       const ssim = Number(/All:([\d.]+)/.exec(r.stderr)?.[1]);
-      assert.ok(ssim >= MIN_SSIM, `${name}: SSIM ${ssim} < ${MIN_SSIM} (got ${got})`);
+      const psnrRaw = /average:([\d.]+|inf)/.exec(r.stderr)?.[1];
+      const psnr = psnrRaw === 'inf' ? Infinity : Number(psnrRaw);
+      scores.push(`${name}=ssim:${ssim.toFixed(4)}/psnr:${psnrRaw}`);
+      if (!(ssim >= MIN_SSIM) || !(psnr >= MIN_PSNR)) {
+        failures.push(`${name}: SSIM ${ssim} (< ${MIN_SSIM}) / PSNR ${psnrRaw} (< ${MIN_PSNR}) (got ${got})`);
+      }
     }
+    assert.equal(failures.length, 0, `${failures.join('; ')} | all: ${scores.join(', ')}`);
   } finally {
     if (!process.env.KEEP_TEST_OUTPUT) fs.rmSync(dir, { recursive: true, force: true });
   }
