@@ -38,7 +38,8 @@ SHARED_ASSETS = SHARED_DIRS[0] if SHARED_DIRS else _REPO_SHARED
 W, H = 1080, 1920
 CAPCUT_LINE = 0.922
 PX_PER_SIZE = 6.8  # capcut.js: one CapCut size unit at scale 1 on a 1080 px canvas
-SAFE_TOP, SAFE_BOT = 210, 1620
+# Vertical Safe-Zone matches the centered 4:5 (1080x1350) feed frame at top (285px) with a tighter 1620px bottom margin.
+SAFE_TOP, SAFE_BOT = 285, 1620
 SAFE_RIGHT_X, SAFE_RIGHT_Y = 945, 880
 
 WARN = []

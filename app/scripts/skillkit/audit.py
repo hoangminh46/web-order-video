@@ -196,14 +196,14 @@ def audit_plan(plan, check_frames=True, skip_cover=True):
                 add("too-wide", a, f'Chữ "{label[:28]}" tràn mép ngang ({x0:.0f}..{x1:.0f}px)',
                     f"TOO WIDE ({x1 - x0:.0f}px at x={it.get('x', cw / 2):.0f}, {a:.2f}s): {label[:40]}")
 
-            if not (skip_cover and cov):
-                if y0 < safe_top or y1 > safe_bot:
-                    add("safe-zone", a, f'Chữ "{label[:24]}" vượt Safe-Zone dọc (y={y0:.0f}-{y1:.0f})',
-                        f"SAFE_ZONE y={y0:.0f}-{y1:.0f} at {a:.2f}s: {label[:40]}")
-                elif x1 > safe_rx and y1 > safe_ry:
-                    add("safe-zone", a, f'Chữ "{label[:24]}" đè cột nút phải HUD (x1={x1:.0f}, y1={y1:.0f})',
-                        f"SAFE_ZONE RIGHT-UI at {a:.2f}s: {label[:40]}")
+            if y0 < safe_top or y1 > safe_bot:
+                add("safe-zone", a, f'Chữ "{label[:24]}" vượt Safe-Zone dọc (y={y0:.0f}-{y1:.0f})',
+                    f"SAFE_ZONE y={y0:.0f}-{y1:.0f} at {a:.2f}s: {label[:40]}")
+            elif not (skip_cover and cov) and x1 > safe_rx and y1 > safe_ry:
+                add("safe-zone", a, f'Chữ "{label[:24]}" đè cột nút phải HUD (x1={x1:.0f}, y1={y1:.0f})',
+                    f"SAFE_ZONE RIGHT-UI at {a:.2f}s: {label[:40]}")
 
+            if not (skip_cover and cov):
                 if label and d > 0:
                     if d < 0.45:
                         add("too-short", a, f'Chữ "{label[:24]}" chỉ hiện {d:.2f}s (<0.45s)',

@@ -95,7 +95,7 @@ def _set_transition(item, name):
         add_sfx(item["at"] - lead, snd, _auto=True)
 
 
-def cover(file, src, top_line, red_line, show_logo=True, logo_path=None, dark_top=False, y_top=270):
+def cover(file, src, top_line, red_line, show_logo=True, logo_path=None, dark_top=False, y_top=345):
     """3-frame (0.00-0.10 s) static TikTok/Reels Cover card for BLTK-01."""
     if _COVER["used"]:
         WARN.append("DUPLICATE COVER: call cover() only once at the start of the video.")

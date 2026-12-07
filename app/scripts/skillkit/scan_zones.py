@@ -30,7 +30,7 @@ _MASK_CACHE = {}
 
 # Full-res px bands. "Upper" is the main kinetic title zone (y 460-680) used by pair()/compare_hook().
 BANDS = [
-    ("Top",    220, 460),
+    ("Top",    285, 460),
     ("Upper",  460, 680),
     ("Center", 680, 1080),
     ("Lower",  1080, 1360),
@@ -229,7 +229,7 @@ def best_y_for(path, sec, region="above_head", with_motion=True):
     if not bands:
         return 570, False
     if region == "above_head":
-        # Prefer Upper (460-680) right above the speaker over Top (220-460) so text sits clear of ceiling lights & top UI
+        # Prefer Upper (460-680) right above the speaker over Top (285-460) so text sits clear of ceiling lights & top UI
         cands = [b for b in bands if b["y1"] <= 680 and not b["person"]]
         if not cands:
             cands = [b for b in bands if b["y1"] <= 680]

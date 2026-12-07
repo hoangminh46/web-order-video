@@ -28,6 +28,7 @@ Mọi tọa độ tính theo pixel trên khung dọc `1080x1920`, gốc `(0, 0)`
 | Phụ đề thân bài | **Không dùng phụ đề chạy**. Chỉ hãn hữu 1–2 câu dẫn giải dài không có từ khóa mới dùng hộp đen mờ `55%` chữ thường ở `y≈1260` | `note_sub()` (cảnh báo nếu > 3 câu) |
 
 ### 1.3. Vị trí & Nhịp chữ
+- **Safe-Zone chữ bắt buộc:** Toàn bộ hộp chữ — kể cả **chữ trên bìa 3 frame (`cover`)** — phải nằm gọn trong **`y = 285..1620px`** (mép trên khớp khung feed 4:5 `1080x1350`, mép dưới giữ an toàn `1620px`; riêng logo `BANLETAIKHO.vn` vẫn đặt trên cùng ở `y≈130px`).
 - **Vùng đặt chữ chính:** 1/4 – 1/3 trên khung hình (**`y = 350–680px`**, tương đương `18–35%` chiều cao), chừa trọn giữa–dưới khung khoe gạch, không gian và thao tác tay.
 - **Vùng lệch trái trên mảng sáng:** Khi MC đứng bên phải khung hình (ví dụ đo hoặc chỉ vào tấm gạch sáng), đặt cột chữ ở `x ≈ 220–280px` ngay trên mảng gạch trắng bên trái.
 - **Giữ chữ theo Ý (Idea-based):** Mỗi cụm chữ chỉ **2–6 từ**, giữ nguyên **2–4 giây xuyên qua 2–4 shot liên tiếp** cho tới khi đổi ý.

@@ -53,6 +53,12 @@ def audit_plan(plan):
 
 def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640, safe_guides=True):
     """Contact sheets of the rendered demo (4x2 frames) saved as demo_qa_N.jpg in the cwd."""
+    kit_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skillkit"))
+    if kit_dir not in sys.path:
+        sys.path.insert(0, kit_dir)
+    from plancore import SAFE_BOT, SAFE_RIGHT_X, SAFE_RIGHT_Y, SAFE_TOP
+    sy0, sy1 = int(round(fh * SAFE_TOP / 1920)), int(round(fh * SAFE_BOT / 1920))
+    srx, sry = int(round(fw * SAFE_RIGHT_X / 1080)), int(round(fh * SAFE_RIGHT_Y / 1920))
     for old in os.listdir("."):
         if old.startswith("demo_qa_") and old.endswith(".jpg"):
             os.remove(old)
@@ -80,7 +86,9 @@ def qa_sheets(mp4, times, per=8, cols=4, fw=360, fh=640, safe_guides=True):
                 with Image.open(frame_paths[n + k]) as im:
                     sheet.paste(im, (x, y))
                 if safe_guides:
-                    draw.rectangle((x + int(fw * 0.08), y + int(fh * 0.08), x + int(fw * 0.90), y + int(fh * 0.86)), outline=(0, 220, 255), width=1)
+                    draw.line([(x, y + sy0), (x + fw - 1, y + sy0)], fill=(0, 255, 160), width=1)
+                    draw.line([(x, y + sy1), (x + fw - 1, y + sy1)], fill=(0, 255, 160), width=1)
+                    draw.rectangle((x + srx, y + sry, x + fw - 1, y + sy1), outline=(255, 220, 0), width=1)
                 draw.rectangle((x, y, x + 108, y + 20), fill="black")
                 draw.text((x + 4, y + 4), f"{ts:.2f}s {kind}", fill="yellow")
             paths.append(f"demo_qa_{n // per}.jpg")

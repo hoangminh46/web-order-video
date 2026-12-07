@@ -236,13 +236,21 @@ def cover(raw, image, small, big, img_w=700, img_y=None):
     sticker(image, 0.0, COVER_DUR, W / 2, img_y, img_w, anim=None, backdrop=True)
     PHOTO[-1]["cover"] = True
     y = 1250
+    made = []
     for text, font, widest in ((small, "P", 640), (big, "F", 980)):
         scale = min(widest / measure(_runs(text), font, 1.0)[0], 200 / (10 * UNIT))  # thumbnail.py: fit, at most 200 px
         px = 10 * UNIT * scale
         if font == "F":
             y += px * 0.66  # below the small line's box (audit's text box is about 1.2 x letter size tall)
         t = _text(text, 0.0, COVER_DUR, W / 2, round(y, 1), font, scale, kind="cover", shadow=0.8)
+        made.append(t)
         y += t["px"] * 0.66
+    # Keep cover text inside the vertical Safe-Zone (y = 285..1620) even when short lines scale up to 200 px.
+    bot = max(text_box(_text_item(t), FONTS["P"])[3] for t in made)
+    if bot > SAFE_BOT - 8:
+        shift = bot - (SAFE_BOT - 8)
+        for t in made:
+            t["y"] = round(t["y"] - shift, 1)
 
 
 def _apply_cover_offset():

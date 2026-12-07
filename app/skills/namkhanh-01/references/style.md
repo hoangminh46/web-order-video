@@ -88,6 +88,7 @@ Mạch là câu hỏi, lý do, bằng chứng, lời hứa, giá, inbox.
 
 ## 6. Chữ
 Mọi chữ giãn -0.05 và có bóng đen mềm từ template, alpha 0.45 (0.9 ở dòng kết).
+- **Safe-Zone chữ bắt buộc:** Toàn bộ hộp chữ — kể cả **chữ trên bìa 3 frame (`cover`)** — phải nằm gọn trong **`y = 285..1620px`** (mép trên khớp khung feed 4:5 `1080x1350`, mép dưới giữ `1620px`; riêng logo `assets/el/logo.png` vẫn đặt trên cùng).
 - **Nền chữ:** chỉ phụ đề có nền chữ CapCut (đen, alpha 0.4). Tiêu đề, viên kính và dòng trong thẻ tắt nền (người dùng sửa trên V10.06), dù giá trị lưu trong video mẫu đang bật.
 - **Phụ đề:** SVN-Product Sans Bold, cỡ 10, scale 1, trắng, y -0.46 (cách trên 1402 px), một dòng, tối đa 10 từ, chỉ lời đã nói. Câu mà tiêu đề đã nói trên màn hình thì không có phụ đề, như các từ trong danh sách và "INBOX NGAY".
 - **Từ khoá nhấn:** SFU Futura Bold viết hoa (người dùng dùng lại từ 2026-12-05), scale 2–3, ở nửa trên: y 0.4–0.5. "CẢ TRIỆU", "TRƯỚC KHI LÊN KỆ", "INBOX NGAY!!!".

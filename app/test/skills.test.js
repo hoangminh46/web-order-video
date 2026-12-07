@@ -634,8 +634,9 @@ test('shared skillkit/audit.py catches Safe-Zone, collisions, gaps, SFX stack an
         type: 'text',
         name: 'Text',
         items: [
-          { text: 'COVER', at: 0.0, dur: 0.1, x: 540, y: 120, size: 80, color: '#FFFFFF' }, // skipped cover card
-          { text: 'TOO HIGH', at: 0.2, dur: 1.0, x: 540, y: 150, size: 80, color: '#FFFFFF' }, // safe-zone + low-contrast
+          { text: 'COVER OK', at: 0.0, dur: 0.1, x: 540, y: 450, size: 80, color: '#FFFFFF' }, // cover inside Safe-Zone: skip too-short & low-contrast
+          { text: 'COVER HIGH', at: 0.0, dur: 0.1, x: 540, y: 270, size: 86, color: '#FFFFFF' }, // cover above SAFE_TOP (285): must catch safe-zone
+          { text: 'TOO HIGH', at: 0.2, dur: 1.0, x: 540, y: 250, size: 80, color: '#FFFFFF' }, // safe-zone (<285) + low-contrast
           { text: 'ON GLASS', at: 0.2, dur: 1.0, x: 540, y: 700, size: 70, color: '#FFFFFF' }, // inside backdrop: no collision or low-contrast
           { text: 'HIT A', at: 2.1, dur: 1.0, x: 540, y: 500, size: 80, color: '#000000' },
           { text: 'HIT B', at: 2.2, dur: 1.0, x: 540, y: 510, size: 80, color: '#000000' }, // collides with HIT A
@@ -658,7 +659,9 @@ print(json.dumps(issues, ensure_ascii=False))`;
   assert.ok(kinds.has('low-contrast'), 'should catch white text on white frame');
   assert.ok(kinds.has('collision'), 'should catch HIT A <-> HIT B text collision');
   assert.ok(kinds.has('sfx-stack'), 'should catch SFX stack at 1.05s');
-  assert.ok(!issues.some((i) => i.detail.includes('COVER')), 'should skip 3-frame cover card');
+  assert.ok(!issues.some((i) => i.detail.includes('COVER OK')), 'should skip too-short/low-contrast on cover text inside Safe-Zone');
+  assert.ok(issues.some((i) => i.detail.includes('COVER HIGH') && i.kind === 'safe-zone'), 'should catch cover text above SAFE_TOP=285');
+  assert.ok(!issues.some((i) => i.detail.includes('COVER HIGH') && i.kind !== 'safe-zone'), 'cover text should only trigger vertical safe-zone, not too-short/low-contrast');
   assert.ok(!issues.some((i) => i.detail.includes('ON GLASS') && i.kind === 'collision'), 'backdrop image should not collide with text');
   assert.ok(!issues.some((i) => i.detail.includes('ON GLASS') && i.kind === 'low-contrast'), 'text on backdrop should skip raw frame contrast');
 
