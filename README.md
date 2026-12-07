@@ -1,6 +1,43 @@
 # Web Order Video
 
-Hệ thống web cá nhân / nội bộ phục vụ quy trình đặt hàng và tự động hóa biên tập video với **Claude Code**, tích hợp xuất project **CapCut** nhiều layer và tương tác feedback trực tiếp trên timeline demo.
+Hệ thống web tự động biên tập video bằng **Claude Code**, có trình xem/chỉnh sửa demo trực tiếp và xuất project **CapCut** nhiều layer (hỗ trợ đầy đủ **Windows 10/11** và **macOS**).
+
+---
+
+## ⚡ Bắt đầu nhanh (3 bước — không cần biết lập trình)
+
+### Bước 1: Tải dự án về máy
+- **Cách dễ nhất:** Trên GitHub bấm nút xanh **`<> Code`** → **`Download ZIP`** → giải nén ra một thư mục (ví dụ trên Desktop hoặc ổ `D:\`).
+- **Hoặc dùng Git (khuyên dùng trên Mac):** mở Terminal và chạy `git clone <link-repo> web-order-video`.
+
+### Bước 2: Cài đặt một lần duy nhất
+Mở thư mục vừa tải và **nhấp đúp**:
+
+| Máy tính của bạn | Nhấp đúp file | Lưu ý |
+|---|---|---|
+| **Windows 10 / 11** | **`Cai-dat.bat`** | Tự cài mọi thứ còn thiếu (Node.js, Python, ffmpeg, Whisper, Claude Code, bộ render video). |
+| **macOS (M1/M2/M3/M4 hoặc Intel)** | **`Cai-dat.command`** | Nếu tải bản ZIP, lần đầu **chuột phải vào file → chọn Open** (nếu máy vẫn chặn, mở Terminal kéo file vào sau chữ `bash ` rồi nhấn Enter). Máy có thể hỏi mật khẩu Mac để cài Homebrew. |
+
+Chờ chạy xong (lần đầu mất khoảng 5–10 phút để tải các công cụ). Khi màn hình hiện:
+
+> **`HỆ THỐNG ĐÃ CÀI ĐẶT ĐẦY ĐỦ VÀ SẴN SÀNG SỬ DỤNG!`**
+
+là xong! Trình duyệt sẽ tự mở trang web kèm **tài khoản `admin` và mật khẩu** in ngay trên màn hình.
+- Nếu chưa từng đăng nhập Claude: ngay cuối màn hình cài đặt, gõ **`Y`** rồi nhấn **Enter** để đăng nhập Claude 1 lần (không cần tự mở Terminal).
+- Nếu bị rớt mạng giữa chừng, chỉ cần **nhấp đúp lại file cài đặt** — phần nào cài rồi sẽ tự động bỏ qua.
+
+### Bước 3: Sử dụng hằng ngày
+
+| Việc cần làm | Windows | macOS |
+|---|---|---|
+| **Bật server & mở web** | Nhấp đúp **`Bat-server.bat`** | Nhấp đúp **`Bat-server.command`** |
+| **Tắt server an toàn** *(cảnh báo nếu còn đơn đang chạy)* | Nhấp đúp **`Tat-server.bat`** | Nhấp đúp **`Tat-server.command`** |
+
+- Địa chỉ web mặc định: **`http://127.0.0.1:3210`** (mật khẩu lưu trong `app/.env`).
+- **CapCut (tuỳ chọn):** Không cần CapCut vẫn edit, xem demo và xuất MP4 đầy đủ. Nếu muốn xuất thêm project CapCut, chỉ cần cài **CapCut PC / CapCut for Mac**, mở CapCut lên 1 lần rồi tắt/bật lại server.
+
+> [!NOTE]
+> Lần đầu chạy đơn hàng AI, Whisper tự tải model nhận diện giọng nói (~3 GB). Máy cấu hình thấp có thể đặt `WHISPER_MODEL=large-v3-turbo` hoặc `medium` trong `app/.env`. Muốn dùng Gemini thay Claude, đặt `RUNNER=gemini` trong `app/.env`.
 
 ---
 
@@ -45,47 +82,11 @@ web-order-video-main/
 
 ---
 
-## 🚀 Cài đặt trên máy mới (Windows & macOS)
-
-Chỉ cần **Git** để tải dự án về. Mọi thứ còn lại (Node.js 24+, Python 3.10+, ffmpeg, Claude Code, thư viện Whisper) script cài đặt sẽ tự kiểm tra và cài cái còn thiếu.
-
-### 1. Tải dự án
-
-```bash
-git clone <link-repo> web-order-video
-```
-
-> [!IMPORTANT]
-> Nên dùng `git clone` thay vì tải file ZIP. Bản ZIP trên macOS mất quyền chạy của các file `.command`. Nếu lỡ tải ZIP, chạy bằng `bash Cai-dat.command` trong Terminal.
-
-### 2. Chạy cài đặt (một lần)
-
-| | Windows 10/11 | macOS (Apple Silicon hoặc Intel) |
-|---|---|---|
-| Cài đặt | Nhấp đúp **`Cai-dat.bat`** | Nhấp đúp **`Cai-dat.command`** |
-| Cài bằng | `winget` | Homebrew (tự cài nếu chưa có, máy sẽ hỏi mật khẩu) |
-
-Script sẽ: cài các phần còn thiếu → `npm install` → tạo `app/.venv` và cài Whisper, tự chọn GPU (NVIDIA CUDA trên Windows, MLX trên Mac M-series, CPU nếu không có) → bật server → in ra **mật khẩu admin**. Chạy lại script bao nhiêu lần cũng được, phần nào có rồi sẽ được bỏ qua.
-
-Sau khi cài xong, làm thêm:
-1. **Đăng nhập Claude một lần**: mở terminal, gõ `claude` và đăng nhập. Muốn dùng Gemini thì đặt `RUNNER=gemini` trong `app/.env`.
-2. **Cài CapCut PC / CapCut for Mac và mở nó một lần** để có thư mục project, rồi tắt và bật lại server. Không có CapCut thì vẫn edit và xem demo được, chỉ thiếu bước xuất project CapCut.
-
-> [!NOTE]
-> Lần đầu chạy order, Whisper `large-v3` tự tải model về (khoảng 3 GB). Máy yếu có thể đặt `WHISPER_MODEL=large-v3-turbo` hoặc `medium` trong `app/.env`.
-
-### 3. Bật / tắt hằng ngày
-
-| | Windows | macOS |
-|---|---|---|
-| Bật server và mở web | `Bat-server.bat` | `Bat-server.command` |
-| Tắt (cảnh báo nếu còn order đang chạy) | `Tat-server.bat` | `Tat-server.command` |
-
-Web chạy tại **`http://127.0.0.1:3210`**. Server chạy ngầm và tự bật lại nếu bị dừng. Log ghi tại `app/data/server.log`. Muốn chạy tay không qua script: `cd app && npm start`.
-
 ### Skill edit video
 
 Các skill nằm trong [`app/skills/`](app/skills/) (`bltk-01`, `namkhanh-01`, ...) và đi kèm repo, cùng với font, nhạc và SFX dùng chung ở `app/assets/shared/`. Không cần copy vào `~/.claude/skills`: server tự đưa thư mục skill cho Claude mỗi khi chạy order. Muốn thêm skill thì tạo thư mục mới trong `app/skills/` (có `SKILL.md` + `skill.json`).
+
+Muốn chạy server thủ công không qua file `.bat`/`.command`: `cd app && npm start`. Log server ghi tại `app/data/server.log`.
 
 ---
 
