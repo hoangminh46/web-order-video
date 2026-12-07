@@ -67,15 +67,25 @@ BASIC_EXTRAS = (
 )
 
 
+def find_draft_json(project_dir):
+    # CapCut on macOS uses draft_info.json; Windows uses draft_content.json.
+    names = ("draft_info.json", "draft_content.json") if sys.platform == "darwin" else ("draft_content.json", "draft_info.json")
+    for name in names:
+        cand = os.path.join(project_dir, name)
+        if os.path.isfile(cand):
+            return cand
+    return os.path.join(project_dir, names[0])
+
+
 def read_draft_json(draft_file):
     if not os.path.exists(draft_file):
-        raise ValueError(f"Không tìm thấy draft_content.json tại: {draft_file}")
+        raise ValueError(f"Không tìm thấy draft_content.json / draft_info.json tại: {os.path.dirname(draft_file)}")
     with open(draft_file, "r", encoding="utf-8", errors="replace") as f:
         raw = f.read()
     stripped = raw.lstrip()
     if not stripped.startswith("{"):
         raise ValueError(
-            "Project này đã bị CapCut mã hoá (draft_content.json không phải JSON thuần). "
+            "Project này đã bị CapCut mã hoá (file draft JSON không phải JSON thuần). "
             "Hãy dùng bản sao chưa mã hoá hoặc mở project bằng phiên bản CapCut chưa bật mã hoá."
         )
     return json.loads(raw)
@@ -92,7 +102,7 @@ def list_projects(drafts_root):
         norm = os.path.normpath(folder)
         if norm in seen_dirs or not os.path.isdir(folder):
             return
-        draft_file = os.path.join(folder, "draft_content.json")
+        draft_file = find_draft_json(folder)
         if not os.path.isfile(draft_file):
             return
         seen_dirs.add(norm)
@@ -506,7 +516,7 @@ def build_reference_sheet(video_path, timeline_clips, refs_dir):
 
 
 def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path="", notes="", fixed_rules=""):
-    draft_file = os.path.join(project_dir, "draft_content.json")
+    draft_file = find_draft_json(project_dir)
     d = read_draft_json(draft_file)
 
     assets_dir = os.path.join(out_dir, "assets")

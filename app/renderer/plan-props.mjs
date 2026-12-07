@@ -119,8 +119,9 @@ export async function runJobs(jobs, parallel = 3) {
 /** Mixes and masters every sound of the plan into one WAV with the app's Python. Resolves to its report lines. */
 export function mixAudio(planPath, wav) {
   const python = path.join(APP, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const fallbackPy = process.platform === 'win32' ? 'python' : 'python3';
   return new Promise((ok, fail) => {
-    const p = spawn(fs.existsSync(python) ? python : 'python', [path.join(APP, 'scripts', 'preprocess', 'mix_audio.py'), planPath, wav], {
+    const p = spawn(fs.existsSync(python) ? python : fallbackPy, [path.join(APP, 'scripts', 'preprocess', 'mix_audio.py'), planPath, wav], {
       env: { ...process.env, PYTHONUTF8: '1' }, windowsHide: true,
     });
     let out = '';

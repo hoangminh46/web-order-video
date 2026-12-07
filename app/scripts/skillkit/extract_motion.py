@@ -56,7 +56,13 @@ def main():
             if isinstance(c.get("draft"), dict):
                 walk(c["draft"])
 
-    for p in glob.glob(os.path.join(drafts, "*", "draft_content.json")):
+    names = ("draft_info.json", "draft_content.json") if sys.platform == "darwin" else ("draft_content.json", "draft_info.json")
+    for proj in glob.glob(os.path.join(drafts, "*")):
+        if not os.path.isdir(proj):
+            continue
+        p = next((os.path.join(proj, n) for n in names if os.path.isfile(os.path.join(proj, n))), None)
+        if not p:
+            continue
         try:
             walk(json.load(open(p, encoding="utf-8")))
         except (ValueError, UnicodeDecodeError):

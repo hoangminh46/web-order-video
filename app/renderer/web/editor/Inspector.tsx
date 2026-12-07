@@ -503,19 +503,22 @@ function interp(pts: Points, t: number) {
   return pts[pts.length - 1][1];
 }
 
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+const MOD = IS_MAC ? '⌘' : 'Ctrl+';
+
 function Keys() {
   return (
     <dl className="ed-keys">
       <dt>Space</dt><dd>Phát / dừng</dd>
       <dt>S</dt><dd>Tách tại đầu phát</dd>
       <dt>Delete</dt><dd>Xoá clip đang chọn</dd>
-      <dt>Ctrl+D</dt><dd>Nhân bản</dd>
-      <dt>Ctrl+Z / Ctrl+Y</dt><dd>Hoàn tác / làm lại</dd>
-      <dt>Ctrl+S</dt><dd>Lưu</dd>
+      <dt>{MOD}D</dt><dd>Nhân bản</dd>
+      <dt>{MOD}Z / {IS_MAC ? '⇧⌘Z' : 'Ctrl+Y'}</dt><dd>Hoàn tác / làm lại</dd>
+      <dt>{MOD}S</dt><dd>Lưu</dd>
       <dt>← →</dt><dd>Lùi / tiến 1 khung (Shift: 1 giây)</dd>
-      <dt>Ctrl+cuộn</dt><dd>Phóng to / thu nhỏ timeline</dd>
-      <dt>Alt khi kéo</dt><dd>Tắt hít vào điểm cắt</dd>
-      <dt>Ctrl+bấm</dt><dd>Chọn thêm / bỏ chọn item</dd>
+      <dt>{MOD}cuộn</dt><dd>Phóng to / thu nhỏ timeline</dd>
+      <dt>{IS_MAC ? 'Option' : 'Alt'} khi kéo</dt><dd>Tắt hít vào điểm cắt</dd>
+      <dt>{MOD}bấm</dt><dd>Chọn thêm / bỏ chọn item</dd>
       <dt>Kéo chỗ trống</dt><dd>Khoanh vùng chọn nhiều item</dd>
     </dl>
   );

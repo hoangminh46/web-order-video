@@ -6,24 +6,25 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { buildDraft, capcutFontScale, caseOf, forCapcut, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
+import { buildDraft, capcutFontScale, caseOf, draftFileName, forCapcut, installedDraftFile, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
 import { buildArgs, buildPrompt } from '../src/claude.js';
 import { adminStylesMap } from '../src/skills.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
 const probe = () => ({ duration: 60, width: 1080, height: 1920, hasAudio: true });
-const anyFile = 'C:/nguon/a.mp4';
+const ROOT = process.platform === 'win32' ? 'C:' : '';
+const anyFile = `${ROOT}/nguon/a.mp4`;
 const exists = () => true;
 
 const samplePlan = () => ({
   canvas: [1080, 1920],
-  font: 'C:/fonts/Demo Bold.ttf',
+  font: `${ROOT}/fonts/Demo Bold.ttf`,
   tracks: [
     { type: 'video', name: 'A-roll', items: [{ file: anyFile, at: 0, dur: 3, from: 10 }, { file: anyFile, at: 3, dur: 2, from: 20 }] },
-    { type: 'image', name: 'Đồ hoạ', items: [{ file: 'C:/nguon/sticker.png', at: 1, dur: 2, x: 540, y: 960, width: 540, keyframes: { opacity: [[0, 0], [0.5, 1]], scale: [[0, 1], [2, 1.2]] } }] },
+    { type: 'image', name: 'Đồ hoạ', items: [{ file: `${ROOT}/nguon/sticker.png`, at: 1, dur: 2, x: 540, y: 960, width: 540, keyframes: { opacity: [[0, 0], [0.5, 1]], scale: [[0, 1], [2, 1.2]] } }] },
     { type: 'text', name: 'Phụ đề', items: [{ runs: [{ text: 'chữ ', color: '#FFFFFF' }, { text: 'vàng', color: '#FFEE00' }], at: 0, dur: 2, x: 540, y: 1500, size: 136, in: 'Bật lên' }] },
-    { type: 'audio', name: 'SFX', items: [{ file: 'C:/nguon/pop.mp3', at: 1, dur: 0.5, volume: 0.5 }] },
-    { type: 'audio', name: 'Nhạc', music: true, items: [{ file: 'C:/nguon/nhac.mp3', at: 0, dur: 5, fadeOut: 1, volume: 0.2 }] },
+    { type: 'audio', name: 'SFX', items: [{ file: `${ROOT}/nguon/pop.mp3`, at: 1, dur: 0.5, volume: 0.5 }] },
+    { type: 'audio', name: 'Nhạc', music: true, items: [{ file: `${ROOT}/nguon/nhac.mp3`, at: 0, dur: 5, fadeOut: 1, volume: 0.2 }] },
   ],
 });
 
@@ -53,7 +54,7 @@ test('every plan item becomes its own segment in CapCut draft format', () => {
   // Half the canvas wide on a 1080 canvas, whatever the PNG's own size.
   const sticker = draft.tracks[1].segments[0];
   const picture = draft.materials.videos.find((m) => m.type === 'photo');
-  assert.equal(picture.path, 'C:/nguon/sticker.png');
+  assert.equal(picture.path, `${ROOT}/nguon/sticker.png`);
   assert.equal(sticker.clip.scale.x, 0.5);
   assert.equal(sticker.uniform_scale.value, 1, 'CapCut squashes the picture under scale keyframes otherwise');
   assert.equal(sticker.clip.alpha, 0);
@@ -65,8 +66,8 @@ test('every plan item becomes its own segment in CapCut draft format', () => {
   assert.equal(content.text, 'chữ vàng');
   assert.deepEqual(content.styles.map((s) => s.range), [[0, 4], [4, 8]]);
   assert.equal(content.styles[0].size, 20);
-  assert.equal(content.styles[0].font.path, 'C:/fonts/Demo Bold.ttf');
-  assert.equal(text.font_path, 'C:/fonts/Demo Bold.ttf');
+  assert.equal(content.styles[0].font.path, `${ROOT}/fonts/Demo Bold.ttf`);
+  assert.equal(text.font_path, `${ROOT}/fonts/Demo Bold.ttf`);
   assert.ok(textSegment.render_index > sticker.render_index, 'text stacks above the layers before it');
   assert.equal(textSegment.clip.transform.y, (960 - 1500) / 960);
   assert.equal(draft.materials.material_animations.length, 1);
@@ -121,8 +122,8 @@ test('text must name the font the demo used, and a line too wide for the frame i
     return validatePlan(plan, probe, exists).join('\n');
   };
   assert.match(textError((plan) => { delete plan.font; }), /thiếu font/);
-  assert.match(textError((plan) => { plan.font = 'C:/fonts/Demo.woff2'; }), /ttf hoặc \.otf/);
-  assert.equal(textError((plan, item) => { delete plan.font; item.font = 'C:/fonts/Rieng.otf'; }), '');
+  assert.match(textError((plan) => { plan.font = `${ROOT}/fonts/Demo.woff2`; }), /ttf hoặc \.otf/);
+  assert.equal(textError((plan, item) => { delete plan.font; item.font = `${ROOT}/fonts/Rieng.otf`; }), '');
   const noFile = samplePlan();
   assert.match(validatePlan(noFile, probe, (file) => !file.endsWith('.ttf')).join(), /không thấy font/);
 
@@ -135,7 +136,7 @@ test('text must name the font the demo used, and a line too wide for the frame i
 });
 
 test('native styles start from all raw clips in order and keep their work inside the order', () => {
-  const plan = seedPlan(['C:/nguon/1.mp4', 'C:/nguon/2.mp4'], null, (file) => ({ duration: file.endsWith('1.mp4') ? 10 : 5, width: 1080, height: 1920 }));
+  const plan = seedPlan([`${ROOT}/nguon/1.mp4`, `${ROOT}/nguon/2.mp4`], null, (file) => ({ duration: file.endsWith('1.mp4') ? 10 : 5, width: 1080, height: 1920 }));
   assert.deepEqual(plan.canvas, [1080, 1920]);
   const seeded = buildDraft(plan, () => ({ duration: 10, width: 1080, height: 1920, hasAudio: true }));
   assert.deepEqual(seeded.tracks[0].segments.map((s) => s.target_timerange.start), [0, 10_000_000]);
@@ -236,7 +237,7 @@ test('installing registers the project, keeps other projects and backs up what i
 
   const draft = buildDraft(samplePlan(), probe);
   stageDraft(stage, draft);
-  for (const copy of ['draft_content.json', 'draft_content.json.bak', 'template-2.tmp', `Timelines/${draft.id}/draft_content.json`]) {
+  for (const copy of ['draft_content.json', 'draft_content.json.bak', 'draft_info.json', 'draft_info.json.bak', 'template-2.tmp', `Timelines/${draft.id}/draft_content.json`, `Timelines/${draft.id}/draft_info.json`]) {
     assert.ok(fs.existsSync(path.join(stage, 'project', copy)), copy);
   }
 
@@ -352,7 +353,7 @@ test('the project waits for CapCut to close, and a hand-edited project is never 
   const waiting = await waitUntil(order.id, (o) => o.capcut_status === 'waiting');
   assert.equal(waiting.status, 'done');
   const name = `Order ${order.id} - Clip thử`;
-  const installedFile = path.join(drafts, name, 'draft_content.json');
+  const installedFile = installedDraftFile(drafts, name);
   assert.ok(!fs.existsSync(installedFile), 'nothing is written while CapCut is open');
 
   capcut.open = false;
@@ -487,7 +488,7 @@ test('text background sets check_flag bit 16, writes style shadows, clears missi
       canvas: [1080, 1920],
       template: tplPath,
       grade: true,
-      font: 'C:/fonts/Demo Bold.ttf',
+      font: `${ROOT}/fonts/Demo Bold.ttf`,
       tracks: [
         {
           type: 'video',
@@ -501,7 +502,7 @@ test('text background sets check_flag bit 16, writes style shadows, clears missi
           type: 'video',
           name: 'B-roll',
           items: [
-            { file: 'C:/nguon/b.mp4', at: 0, dur: 2, from: 0 },
+            { file: `${ROOT}/nguon/b.mp4`, at: 0, dur: 2, from: 0 },
           ],
         },
         {
@@ -551,7 +552,7 @@ test('text background sets check_flag bit 16, writes style shadows, clears missi
 
 test('audio_master levels a quiet A-roll voice, the music bed and an SFX over speech to the house standard', (t) => {
   const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? 'python';
+  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? (process.platform === 'win32' ? 'python' : 'python3');
   const ff = (...args) => spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]);
   if (ff('-version').error) return t.skip('ffmpeg not installed');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-master-'));
@@ -588,7 +589,7 @@ print(json.dumps({"plan": p, "voice_i": loudness(voice)[0], "target": VOICE_LUFS
 
 test('namkhanh-01 finish() writes a valid plan.json: mastered voice, glass layers, the hidden cut-out copy off in CapCut', (t) => {
   const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? 'python';
+  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? (process.platform === 'win32' ? 'python' : 'python3');
   const ff = (...args) => spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]);
   if (ff('-version').error) return t.skip('ffmpeg not installed');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nk-plan-'));
@@ -641,4 +642,31 @@ test('text size is scaled to the font metric CapCut uses, so CapCut matches the 
   assert.ok(Math.abs(capcutFontScale(path.join(fonts, 'UTM-Bebas.ttf')) - 0.7 / 1.254) < 0.01);
   assert.equal(capcutFontScale(path.join(fonts, 'Montserrat-Bold.otf')), 1);
   assert.equal(capcutFontScale(path.join(fonts, 'missing.ttf')), 1);
+});
+
+test('macOS CapCut drafts set platform.os to mac and index draft_info.json', () => {
+  assert.equal(draftFileName('darwin'), 'draft_info.json');
+  assert.equal(draftFileName('win32'), 'draft_content.json');
+  const macDraft = buildDraft(samplePlan(), probe, 'darwin');
+  assert.equal(macDraft.platform.os, 'mac');
+  assert.equal(macDraft.last_modified_platform.os, 'mac');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-mac-'));
+  try {
+    const stage = path.join(tmp, 'stage');
+    const macDrafts = path.join(tmp, 'drafts');
+    fs.mkdirSync(stage);
+    fs.mkdirSync(macDrafts);
+    stageDraft(stage, macDraft, 'darwin');
+    const stagedRoot = JSON.parse(fs.readFileSync(path.join(stage, 'root_meta_info.json'), 'utf8'));
+    assert.ok(stagedRoot.all_draft_store[0].draft_json_file.endsWith('/draft_info.json'));
+
+    installStage(stage, macDrafts, 'Mac Order', path.join(tmp, 'backups'), 'darwin');
+    const root = JSON.parse(fs.readFileSync(path.join(macDrafts, 'root_meta_info.json'), 'utf8'));
+    assert.ok(root.all_draft_store[0].draft_json_file.endsWith('/draft_info.json'));
+    assert.ok(fs.existsSync(path.join(macDrafts, 'Mac Order', 'draft_info.json')));
+    assert.ok(fs.existsSync(path.join(macDrafts, 'Mac Order', 'draft_content.json')));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

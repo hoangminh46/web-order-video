@@ -25,8 +25,8 @@ function Install-WingetPackage([string]$id, [string]$label) {
 }
 
 function Test-NodeOk { Test-Native 'node' @('-e', 'process.exit(+process.versions.node.split(".")[0] >= 24 ? 0 : 1)') }
-$pyCheck = 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'
-function Test-PythonOk { (Test-Native 'py' @('-3', '-c', $pyCheck)) -or (Test-Native 'python' @('-c', $pyCheck)) }
+$pyCheck = 'import sys; sys.exit(0 if (3, 10) <= sys.version_info < (3, 14) else 1)'
+function Test-PythonOk { (Test-Native 'python' @('-c', $pyCheck)) -or (Test-Native 'py' @('-3.12', '-c', $pyCheck)) -or (Test-Native 'py' @('-3.11', '-c', $pyCheck)) -or (Test-Native 'py' @('-3.13', '-c', $pyCheck)) -or (Test-Native 'py' @('-3', '-c', $pyCheck)) }
 
 Update-SessionPath
 
@@ -92,9 +92,11 @@ try {
 
 $envFile = Join-Path $AppDir '.env'
 $password = if (Test-Path $envFile) { ((Select-String -Path $envFile -Pattern '^APP_PASSWORD=(.*)$').Matches | Select-Object -First 1).Groups[1].Value }
+$port = if (Test-Path $envFile) { ((Select-String -Path $envFile -Pattern '^PORT=(\d+)').Matches | Select-Object -First 1).Groups[1].Value }
+if (-not $port) { $port = '3210' }
 Write-Host ''
 Write-Host '==================== CAI DAT XONG ====================' -ForegroundColor Green
-Write-Host 'Web:       http://127.0.0.1:3210'
+Write-Host "Web:       http://127.0.0.1:$port"
 Write-Host 'Tai khoan: admin'
 Write-Host "Mat khau:  $password   (luu trong app\.env)"
 Write-Host 'Neu chua dang nhap Claude: mo terminal, go  claude  va dang nhap 1 lan.'

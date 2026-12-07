@@ -49,7 +49,8 @@ def draft_clips(drafts_dir, project):
         raise SystemExit(f'No CapCut project named "{project}" in {drafts_dir}')
     target = hits[0]
 
-    base = json.load(open(os.path.join(target, "draft_content.json"), encoding="utf-8"))
+    draft_file = next((os.path.join(target, n) for n in ("draft_content.json", "draft_info.json") if os.path.isfile(os.path.join(target, n))), os.path.join(target, "draft_content.json"))
+    base = json.load(open(draft_file, encoding="utf-8"))
     if len(base["tracks"]) != 1 or base["tracks"][0]["type"] != "video":
         raise SystemExit("This project is already edited: it holds more than one raw video track.")
 
@@ -107,7 +108,19 @@ def run_prepare(drafts_dir, project="order", plan_template=None, scripts_dir=Non
         subprocess.run(conc + ["-an", "-vf", "fps=1/2,scale=200:-2", "frames/%04d.jpg"], check=True)
     fs = sorted(f for f in os.listdir("frames") if f.endswith(".jpg"))
     if fs:
-        font = ImageFont.truetype("arial.ttf", 18)
+        font = None
+        for cand in ("arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Helvetica.ttc",
+                     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+            try:
+                font = ImageFont.truetype(cand, 18)
+                break
+            except OSError:
+                continue
+        if font is None:
+            try:
+                font = ImageFont.load_default(size=18)
+            except TypeError:
+                font = ImageFont.load_default()
         per, cols = 60, 12
         for n in range(0, len(fs), per):
             part = fs[n:n + per]

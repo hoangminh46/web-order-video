@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, hoangminh]
   pull_request:
 
 jobs:
@@ -27,6 +27,9 @@ jobs:
       - name: Install ffmpeg (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg
+      - name: Install renderer dependencies
+        working-directory: app/renderer
+        run: npm ci
       - name: App tests
         working-directory: app
         run: |
@@ -35,6 +38,5 @@ jobs:
       - name: Renderer typecheck and tests
         working-directory: app/renderer
         run: |
-          npm ci
           npm run typecheck
           npm test

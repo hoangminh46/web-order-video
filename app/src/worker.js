@@ -51,11 +51,22 @@ function childEnv() {
 }
 
 function killTree(child) {
+  if (!child?.pid) return;
   if (process.platform === 'win32') {
     const res = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
     if (res.status !== 0) child.kill();
   } else {
-    child.kill('SIGTERM');
+    // Spawned detached on POSIX so -pid signals the whole process group (claude/python/ffmpeg/Chromium).
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      try { child.kill('SIGTERM'); } catch { /* already exited */ }
+    }
+    const force = setTimeout(() => {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already exited */ }
+    }, 3000);
+    force.unref();
+    child.once('close', () => clearTimeout(force));
   }
 }
 
@@ -408,6 +419,7 @@ export function createWorker(db, config, { renders } = {}) {
           ...(config.pythonBin ? { PYTHON_BIN: config.pythonBin } : {}),
         },
         windowsHide: true,
+        detached: process.platform !== 'win32',
         ...(isBatch ? { shell: true } : {}),
       });
       state.child = child;
@@ -595,7 +607,7 @@ export function createWorker(db, config, { renders } = {}) {
 
       log.write('[Hệ thống] Đang tiền xử lý media (seed, audio, Whisper, B-roll)...\n');
       saveStep.run('Hệ thống chuẩn bị media', order.id);
-      const prepChild = spawn(config.pythonBin || 'python', [prepScript], {
+      const prepChild = spawn(config.pythonBin || (process.platform === 'win32' ? 'python' : 'python3'), [prepScript], {
         cwd: workDir,
         env: {
           ...childEnv(),
@@ -605,6 +617,7 @@ export function createWorker(db, config, { renders } = {}) {
           PYTHONUTF8: '1',
         },
         windowsHide: true,
+        detached: process.platform !== 'win32',
       });
       state.child = prepChild;
       readline.createInterface({ input: prepChild.stdout }).on('line', (line) => {

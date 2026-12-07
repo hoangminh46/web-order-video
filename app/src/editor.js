@@ -155,12 +155,15 @@ export async function isHeavyVideo(file) {
 
 /**
  * Writes a heavy video as 1080p 30fps 8-bit H.264 with a keyframe every second (as preprocess does), so it scrubs
- * smoothly; NVENC first when the machine has it. Throws when no encoder could make it.
+ * smoothly; hardware encoder first (VideoToolbox on macOS, NVENC on Windows/Linux), then libx264.
  */
 export async function toEditMp4(src, out) {
   const vf = `fps=30,scale='if(gte(ih,iw),min(${MAX_SHORT_SIDE},iw),min(${MAX_LONG_SIDE},iw))':'if(gte(ih,iw),min(${MAX_LONG_SIDE},ih),min(${MAX_SHORT_SIDE},ih))':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`;
+  const hw = process.platform === 'darwin'
+    ? ['-c:v', 'h264_videotoolbox', '-b:v', '8M']
+    : ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '21'];
   let last;
-  for (const vcodec of [['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '21'], ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20']]) {
+  for (const vcodec of [hw, ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20']]) {
     try {
       await run(['-i', src, '-vf', vf, '-pix_fmt', 'yuv420p', ...vcodec, '-g', '30', '-keyint_min', '30', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', out], { timeout: 0 });
       return;

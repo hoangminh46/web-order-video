@@ -2786,7 +2786,7 @@ function sampleVideoInput() {
     },
   }, fileInput, icon('upload'), 'Kéo video mẫu hoặc bấm để chọn');
 
-  const pathInput = h('input', { placeholder: 'D:\\Video\\thanh-pham-mau.mp4' });
+  const pathInput = h('input', { placeholder: '/Users/.../mau.mp4 hoặc D:\\Video\\thanh-pham-mau.mp4' });
   const section = h('section', { class: 'roll' },
     h('h3', {},
       'Video thành phẩm mẫu',
@@ -2820,7 +2820,7 @@ function renderLearnCard(projectsData, onLearned) {
       `${p.name} (${p.durationSeconds}s${p.width ? `, ${p.width}x${p.height}` : ''})${p.encrypted ? ' [Đã mã hoá]' : ''}`)));
   const projectDir = h('input', {
     required: true,
-    placeholder: 'Dán đường dẫn thư mục project CapCut (có draft_content.json)',
+    placeholder: 'Dán đường dẫn thư mục project CapCut (có draft_content.json hoặc draft_info.json)',
   });
   const skillId = h('input', { placeholder: 'Ví dụ: editshopabc (để trống sẽ tự tạo từ tên)' });
   const label = h('input', { placeholder: 'Ví dụ: Shop ABC (review nhanh)' });

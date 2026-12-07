@@ -72,11 +72,11 @@ export function Timeline() {
   const aroll = arollIndex(plan);
   const voices = voiceIndexes(plan);
 
-  // Ctrl + wheel zooms around the pointer.
+  // Ctrl/Cmd + wheel (and Mac trackpad pinch, which sets ctrlKey) zooms around the pointer.
   useEffect(() => {
     const el = scroller.current!;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return;
+      if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       const s = get();
       const x = e.clientX - el.getBoundingClientRect().left + el.scrollLeft - HEAD;

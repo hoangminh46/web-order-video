@@ -17,7 +17,7 @@ const PASSWORD = 'test-password';
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STORYBOARD_PY = path.join(APP_ROOT, 'scripts', 'storyboard.py');
-const PYTHON_BIN = [path.join(APP_ROOT, '.venv', 'Scripts', 'python.exe'), path.join(APP_ROOT, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? 'python';
+const PYTHON_BIN = [path.join(APP_ROOT, '.venv', 'Scripts', 'python.exe'), path.join(APP_ROOT, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? (process.platform === 'win32' ? 'python' : 'python3');
 
 let dataDir;
 let base;

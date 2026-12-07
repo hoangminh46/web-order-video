@@ -68,6 +68,8 @@ def find_font(candidates, roots):
     dirs = [f"{r}/fonts" for r in roots] + [
         os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Windows\Fonts"), r"C:\Windows\Fonts",
         os.path.expanduser("~/Library/Fonts"), "/Library/Fonts",
+        "/System/Library/Fonts/Supplemental", "/System/Library/Fonts",
+        "/usr/share/fonts",
     ]
     for cand in candidates:
         if os.path.isabs(cand) and os.path.exists(cand):

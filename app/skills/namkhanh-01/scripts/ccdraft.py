@@ -127,8 +127,12 @@ def write_draft(d, target, name):
     bak = os.path.join(os.path.dirname(os.path.realpath(DRAFTS)), f"backup_{os.path.basename(target)}_{time.strftime('%Y%m%d_%H%M%S')}")
     shutil.copytree(target, bak)
     text = json.dumps(d, ensure_ascii=False)
-    for p in ("draft_content.json", "draft_content.json.bak", "template-2.tmp", os.path.join("Timelines", d["id"], "draft_content.json"),
-              os.path.join("Timelines", d["id"], "draft_content.json.bak"), os.path.join("Timelines", d["id"], "template-2.tmp"),
+    for p in ("draft_content.json", "draft_content.json.bak", "draft_info.json", "draft_info.json.bak", "template-2.tmp",
+              os.path.join("Timelines", d["id"], "draft_content.json"),
+              os.path.join("Timelines", d["id"], "draft_content.json.bak"),
+              os.path.join("Timelines", d["id"], "draft_info.json"),
+              os.path.join("Timelines", d["id"], "draft_info.json.bak"),
+              os.path.join("Timelines", d["id"], "template-2.tmp"),
               os.path.join("Timelines", d["id"], "template.tmp")):
         fp = os.path.join(target, p)
         if os.path.exists(fp):

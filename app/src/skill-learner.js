@@ -9,6 +9,8 @@ import { getSkillDetail, isValidSkillId, slugifySkillId } from './skills.js';
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const LEARN_SCRIPT = path.join(SCRIPTS_DIR, 'learn-capcut.py');
 const SHARED_ASSETS = path.resolve(SCRIPTS_DIR, '..', 'assets', 'shared');
+const VENV_BIN = path.resolve(SCRIPTS_DIR, '..', '.venv', process.platform === 'win32' ? 'Scripts' : 'bin');
+const DEFAULT_PYTHON = process.platform === 'win32' ? 'python' : 'python3';
 
 export class SkillLearnError extends Error {
   constructor(status, message) {
@@ -17,7 +19,7 @@ export class SkillLearnError extends Error {
   }
 }
 
-function runPythonJson(script, args, pythonBin = 'python') {
+function runPythonJson(script, args, pythonBin = DEFAULT_PYTHON) {
   const res = spawnSync(pythonBin, [script, ...args], {
     encoding: 'utf8',
     windowsHide: true,
@@ -37,14 +39,14 @@ function runPythonJson(script, args, pythonBin = 'python') {
   }
 }
 
-export function listCapcutProjects(capcutDraftsDir, pythonBin = 'python') {
+export function listCapcutProjects(capcutDraftsDir, pythonBin = DEFAULT_PYTHON) {
   if (!capcutDraftsDir || !fs.existsSync(capcutDraftsDir)) return [];
   return runPythonJson(LEARN_SCRIPT, ['--list', capcutDraftsDir], pythonBin);
 }
 
 export function learnSkillFromProject({
   skillsDir,
-  pythonBin = 'python',
+  pythonBin = DEFAULT_PYTHON,
   projectDir,
   skillId,
   label = '',
@@ -157,11 +159,15 @@ export function createSkillLearner(config) {
     const isScript = bin.endsWith('.js');
     const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE')));
+    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+    if (fs.existsSync(VENV_BIN)) env[pathKey] = [VENV_BIN, env[pathKey]].filter(Boolean).join(path.delimiter);
+    env.PYTHONUTF8 = '1';
 
     const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : args, {
       cwd: skill.dir,
       env,
       windowsHide: true,
+      detached: process.platform !== 'win32',
       ...(isBatch ? { shell: true } : {}),
     });
     activeChildren.add(child);
@@ -219,8 +225,11 @@ export function createSkillLearner(config) {
       stopped = true;
       for (const child of activeChildren) {
         try {
-          if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
-          else child.kill('SIGTERM');
+          if (process.platform === 'win32') {
+            spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+          } else if (child.pid) {
+            try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
+          }
         } catch { /* ignore */ }
       }
       activeChildren.clear();

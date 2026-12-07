@@ -14,7 +14,7 @@ const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claud
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PYTHON_BIN = (() => {
   const venv = path.join(APP_ROOT, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python');
-  return fs.existsSync(venv) ? venv : 'python';
+  return fs.existsSync(venv) ? venv : (process.platform === 'win32' ? 'python' : 'python3');
 })();
 
 let dataDir;
@@ -666,4 +666,62 @@ print(json.dumps(issues, ensure_ascii=False))`;
   assert.ok(!issues.some((i) => i.detail.includes('ON GLASS') && i.kind === 'low-contrast'), 'text on backdrop should skip raw frame contrast');
 
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('learn-capcut.py reads macOS draft_info.json projects and preprocess contact sheets work cross-platform', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-compat-'));
+  try {
+    // 1. macOS CapCut project with only draft_info.json (no draft_content.json)
+    const macDrafts = path.join(tmp, 'mac-drafts');
+    const proj = path.join(macDrafts, 'MacSample');
+    fs.mkdirSync(proj, { recursive: true });
+    const dummy = path.join(tmp, 'a.mp4');
+    fs.writeFileSync(dummy, 'dummy');
+    const draft = buildDraft({
+      canvas: [1080, 1920],
+      tracks: [{ type: 'video', name: 'A-roll', items: [{ file: dummy, at: 0, dur: 2, from: 0 }] }],
+    }, () => ({ duration: 10, width: 1080, height: 1920, hasAudio: true }), 'darwin');
+    fs.writeFileSync(path.join(proj, 'draft_info.json'), JSON.stringify(draft));
+
+    const learnScript = path.join(APP_ROOT, 'scripts', 'learn-capcut.py');
+    const listed = spawnSync(PYTHON_BIN, [learnScript, '--list', macDrafts], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(listed.status, 0, listed.stderr);
+    const projects = JSON.parse(listed.stdout);
+    assert.equal(projects.length, 1);
+    assert.equal(projects[0].name, 'MacSample');
+    assert.equal(projects[0].encrypted, false);
+
+    const outSkill = path.join(tmp, 'mac-skill');
+    fs.mkdirSync(outSkill);
+    const learned = spawnSync(PYTHON_BIN, [learnScript, '--learn', '--project-dir', proj, '--out-dir', outSkill, '--skill-id', 'mac-sample'], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(learned.status, 0, learned.stderr);
+    assert.ok(fs.existsSync(path.join(outSkill, 'SKILL.md')));
+
+    // 2. prepare_media.py & catalog_media.py generate contact sheets cleanly without Windows-only arial.ttf crashes
+    const vid = path.join(tmp, 'clip.mp4');
+    const ff = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=270x480:r=30:d=2', '-f', 'lavfi', '-i', 'sine=f=440:d=2', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', vid]);
+    assert.equal(ff.status, 0, String(ff.stderr));
+
+    const capcutDir = path.join(tmp, 'capcut');
+    const seed = spawnSync(process.execPath, [path.join(APP_ROOT, 'scripts', 'capcut.mjs'), 'seed', capcutDir, vid], { encoding: 'utf8' });
+    assert.equal(seed.status, 0, seed.stderr);
+
+    const workDir = path.join(tmp, 'work');
+    fs.mkdirSync(workDir);
+    const prep = spawnSync(PYTHON_BIN, [path.join(APP_ROOT, 'scripts', 'preprocess', 'prepare_media.py'), '--drafts-dir', capcutDir, '--project', 'order'], { cwd: workDir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(prep.status, 0, prep.stderr);
+    assert.ok(fs.existsSync(path.join(workDir, 'sheet_0.jpg')));
+
+    const brollDir = path.join(workDir, 'broll');
+    fs.mkdirSync(brollDir);
+    const cat = spawnSync(PYTHON_BIN, [path.join(APP_ROOT, 'scripts', 'preprocess', 'catalog_media.py'), vid], { cwd: brollDir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(cat.status, 0, cat.stderr);
+    assert.ok(fs.existsSync(path.join(brollDir, 'sheet_0.jpg')));
+
+    const grids = spawnSync(PYTHON_BIN, [path.join(APP_ROOT, 'scripts', 'preprocess', 'catalog_media.py'), '--grids'], { cwd: brollDir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(grids.status, 0, grids.stderr);
+    assert.ok(fs.existsSync(path.join(brollDir, 'grids', 'clip_000.jpg')));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

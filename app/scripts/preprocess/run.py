@@ -16,7 +16,7 @@ MAX_SHORT_SIDE = 1080
 MAX_LONG_SIDE = 1920
 MAX_FPS = 31.0
 HEAVY_BITRATE_BPS = 20_000_000
-_NVENC_AVAILABLE = None
+_HW_ENCODER = None
 
 
 def progress(pct, label):
@@ -130,19 +130,23 @@ def needs_edit_proxy(spec):
     return spec["bit_rate"] > HEAVY_BITRATE_BPS
 
 
-def has_nvenc():
-    """Probe NVIDIA NVENC H.264 encoder availability once per process."""
-    global _NVENC_AVAILABLE
-    if _NVENC_AVAILABLE is None:
+def detect_hw_encoder():
+    """Probe platform hardware H.264 encoder once per process (VideoToolbox on macOS, NVENC on Windows/Linux)."""
+    global _HW_ENCODER
+    if _HW_ENCODER is None:
+        if sys.platform == "darwin":
+            cand = ("h264_videotoolbox", ["-c:v", "h264_videotoolbox", "-b:v", "8M"])
+        else:
+            cand = ("h264_nvenc", ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"])
         res = subprocess.run(
-            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=128x128:d=0.1", "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-f", "null", "-"],
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=128x128:d=0.1", "-c:v", cand[0], "-pix_fmt", "yuv420p", "-f", "null", "-"],
             capture_output=True,
         )
-        _NVENC_AVAILABLE = res.returncode == 0
-    return _NVENC_AVAILABLE
+        _HW_ENCODER = cand[1] if res.returncode == 0 else []
+    return _HW_ENCODER
 
 
-def transcode_to_edit_mp4(src_path, out_path, use_nvenc):
+def transcode_to_edit_mp4(src_path, out_path, hw_vcodec):
     """Transcode heavy footage to 1080p 30fps 8-bit 4:2:0 H.264/AAC with 1s GOP (no upscaling)."""
     if os.path.isfile(out_path) and probe_valid_media(out_path):
         return out_path
@@ -150,9 +154,9 @@ def transcode_to_edit_mp4(src_path, out_path, use_nvenc):
     tmp_path = out_path + ".tmp.mp4"
     cpu_workers = min(6, max(2, (os.cpu_count() or 4) // 2))
     cpu_threads = max(2, (os.cpu_count() or 4) // cpu_workers + 1)
-    encoders = (
-        [["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"]] if use_nvenc else []
-    ) + [["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-threads", str(cpu_threads)]]
+    encoders = ([hw_vcodec] if hw_vcodec else []) + [
+        ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-threads", str(cpu_threads)]
+    ]
     vf = (
         f"fps=30,"
         f"scale='if(gte(ih,iw),min({MAX_SHORT_SIDE},iw),min({MAX_LONG_SIDE},iw))':"
@@ -213,7 +217,7 @@ def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None):
 
     progress(5, f"Chuẩn hoá {len(heavy)} video nặng về 1080p 30fps")
     edit_dir = os.path.join(work_dir, "edit_media")
-    use_nvenc = has_nvenc()
+    hw_vcodec = detect_hw_encoder()
     targets = {}
     for src in heavy:
         tag = hashlib.sha1(os.path.abspath(src).encode("utf-8")).hexdigest()[:8]
@@ -221,9 +225,9 @@ def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None):
         targets[src] = os.path.join(edit_dir, f"{tag}-{stem}.mp4")
 
     mapped = {}
-    workers = 3 if use_nvenc else min(6, max(2, (os.cpu_count() or 4) // 2))
+    workers = 3 if hw_vcodec else min(6, max(2, (os.cpu_count() or 4) // 2))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = {src: pool.submit(transcode_to_edit_mp4, src, dst, use_nvenc) for src, dst in targets.items()}
+        futs = {src: pool.submit(transcode_to_edit_mp4, src, dst, hw_vcodec) for src, dst in targets.items()}
         for src, fut in futs.items():
             mapped[src] = fut.result()
 

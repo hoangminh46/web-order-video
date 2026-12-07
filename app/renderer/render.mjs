@@ -111,7 +111,8 @@ try {
     const planDir = path.dirname(path.resolve(planPath));
     const workDir = path.basename(planDir) === 'capcut' ? path.join(path.dirname(planDir), 'work') : path.dirname(path.resolve(outPath));
     const python = path.join(APP, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-    const r = spawnSync(fs.existsSync(python) ? python : 'python', [path.join(APP, 'scripts', 'preprocess', 'qa_frames.py'), path.resolve(planPath), path.resolve(outPath)], {
+    const fallbackPy = process.platform === 'win32' ? 'python' : 'python3';
+    const r = spawnSync(fs.existsSync(python) ? python : fallbackPy, [path.join(APP, 'scripts', 'preprocess', 'qa_frames.py'), path.resolve(planPath), path.resolve(outPath)], {
       cwd: workDir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' }, windowsHide: true,
     });
     if (r.status !== 0) throw new Error(`Tạo ảnh kiểm duyệt lỗi: ${r.stderr?.slice(-500)}`);

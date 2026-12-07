@@ -52,19 +52,32 @@ export function resolveAcceleratorTarget({ platform = process.platform, arch = p
   };
 }
 
+function probePythonVersion(cmd, prefix) {
+  const res = spawnSync(cmd, [...prefix, '-c', 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000,
+  });
+  if (res.status !== 0) return null;
+  const m = (res.stdout || '').trim().match(/^(\d+)\.(\d+)$/);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
 function findSystemPython() {
+  // Check PATH python first (honors setup-python / active env), then explicit 3.12/3.11/3.13 before `py -3`
+  // because Windows `py -3` picks the newest installed Python (e.g. 3.15) where onnxruntime has no wheels yet.
   const candidates = process.platform === 'win32'
-    ? [['py', ['-3']], ['python', []], ['python3', []]]
-    : [['python3', []], ['python', []]];
+    ? [['python', []], ['py', ['-3.12']], ['py', ['-3.11']], ['py', ['-3.13']], ['py', ['-3.10']], ['py', ['-3']], ['python3', []]]
+    : [['python3', []], ['python3.12', []], ['python3.11', []], ['python3.13', []], ['python', []]];
+  let fallback = null;
   for (const [cmd, prefix] of candidates) {
-    const res = spawnSync(cmd, [...prefix, '-c', 'import sys; print(sys.version_info[:2])'], {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 5000,
-    });
-    if (res.status === 0) return [cmd, prefix];
+    const ver = probePythonVersion(cmd, prefix);
+    if (!ver) continue;
+    const [major, minor] = ver;
+    if (major === 3 && minor >= 10 && minor <= 13) return [cmd, prefix];
+    if (!fallback && (major > 3 || (major === 3 && minor >= 10))) fallback = [cmd, prefix];
   }
-  return null;
+  return fallback;
 }
 
 function runPy(pyCmd, pyArgs, args, { inherit = true } = {}) {
@@ -135,7 +148,7 @@ export function setupPython({ soft = false } = {}) {
     if (gpuInst.status !== 0) {
       const msg = `[setup-python] Không cài được ${target.packages.join(', ')}; hệ thống sẽ tự fallback về CPU khi chạy.`;
       console.warn(msg);
-      return { ok: soft, target };
+      return { ok: true, target, gpuFallback: true };
     }
   }
 

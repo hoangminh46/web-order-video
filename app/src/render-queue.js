@@ -30,11 +30,22 @@ export function revealFile(file) {
 }
 
 function killTree(child) {
+  if (!child?.pid) return;
   if (process.platform === 'win32') {
     const res = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
     if (res.status !== 0) child.kill();
   } else {
-    child.kill('SIGTERM');
+    // Spawned detached on POSIX so -pid kills Remotion's Chromium and ffmpeg children too.
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      try { child.kill('SIGTERM'); } catch { /* already exited */ }
+    }
+    const force = setTimeout(() => {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already exited */ }
+    }, 3000);
+    force.unref();
+    child.once('close', () => clearTimeout(force));
   }
 }
 
@@ -77,7 +88,7 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
     db.prepare(`UPDATE renders SET status = 'running', started_at = datetime('now'), progress = 0 WHERE id = ?`).run(job.id);
 
     // RENDER_CONCURRENCY in the environment reaches render.mjs as is.
-    const child = spawn(process.execPath, [script, plan, tmp], { cwd: path.dirname(script), windowsHide: true });
+    const child = spawn(process.execPath, [script, plan, tmp], { cwd: path.dirname(script), windowsHide: true, detached: process.platform !== 'win32' });
     const state = { child, cancelled: false, log: '' };
     running.set(job.id, state);
     const onData = (chunk) => {

@@ -9,6 +9,9 @@ import { Preview, seek, togglePlay } from './Preview.tsx';
 import { get, redo, set, undo, useStore } from './store.ts';
 import { Timeline } from './Timeline.tsx';
 
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+const MOD = IS_MAC ? '⌘' : 'Ctrl+';
+
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'VIDEO', 'AUDIO'].includes(el.tagName));
 
 function onKey(e: KeyboardEvent) {
@@ -203,7 +206,7 @@ export function Editor() {
           {message && <div className={`ed-msg ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}><span>{message.text}</span></div>}
         </div>
         <div className="ed-top-actions">
-          <button type="button" className="primary" onClick={save} disabled={locked || saving || !dirty} title="Lưu (Ctrl+S)">Lưu</button>
+          <button type="button" className="primary" onClick={save} disabled={locked || saving || !dirty} title={`Lưu (${MOD}S)`}>Lưu</button>
           <button type="button" onClick={exportMp4} disabled={locked || saving} title="Lưu rồi xuất video MP4 thành phẩm">Xuất MP4</button>
         </div>
       </header>
@@ -216,11 +219,11 @@ export function Editor() {
         <Splitter v="--tl" area="sh" label="Kéo để đổi chiều cao timeline" />
         <section className="ed-tl-panel">
           <div className="ed-tools">
-            <button type="button" className="ed-icon" onClick={undo} disabled={!canUndo} title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác"><Icon name="undo" /></button>
-            <button type="button" className="ed-icon" onClick={redo} disabled={!canRedo} title="Làm lại (Ctrl+Y)" aria-label="Làm lại"><Icon name="redo" /></button>
+            <button type="button" className="ed-icon" onClick={undo} disabled={!canUndo} title={`Hoàn tác (${MOD}Z)`} aria-label="Hoàn tác"><Icon name="undo" /></button>
+            <button type="button" className="ed-icon" onClick={redo} disabled={!canRedo} title={`Làm lại (${IS_MAC ? '⇧⌘Z' : 'Ctrl+Y'})`} aria-label="Làm lại"><Icon name="redo" /></button>
             <span className="ed-sep" />
             <button type="button" className="ed-icon" onClick={splitAtPlayhead} title="Tách tại đầu phát (S)" aria-label="Tách"><Icon name="split" /></button>
-            <button type="button" className="ed-icon" onClick={duplicateSelected} title="Nhân bản (Ctrl+D)" aria-label="Nhân bản"><Icon name="copy" /></button>
+            <button type="button" className="ed-icon" onClick={duplicateSelected} title={`Nhân bản (${MOD}D)`} aria-label="Nhân bản"><Icon name="copy" /></button>
             <button type="button" className="ed-icon" onClick={removeSelected} title="Xoá (Delete)" aria-label="Xoá"><Icon name="trash" /></button>
             <span className="ed-spacer" />
             <button
@@ -228,7 +231,7 @@ export function Editor() {
               className={`ed-icon${snap ? ' is-on' : ''}`}
               aria-pressed={snap}
               onClick={() => set({ snap: !snap })}
-              title="Hít: clip tự hít vào điểm cắt, đầu phát và mép clip khác khi kéo (giữ Alt để tạm tắt)"
+              title={`Hít: clip tự hít vào điểm cắt, đầu phát và mép clip khác khi kéo (giữ ${IS_MAC ? 'Option' : 'Alt'} để tạm tắt)`}
               aria-label="Hít"
             >
               <Icon name="magnet" />

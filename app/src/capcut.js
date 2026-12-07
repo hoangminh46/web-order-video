@@ -288,13 +288,19 @@ function keyframeList(prop, points, base, speed, convert) {
   };
 }
 
+export const draftFileName = (platform = process.platform) => (platform === 'darwin' ? 'draft_info.json' : 'draft_content.json');
+
 // Turns a plan into CapCut's own draft format. Every plan item becomes one segment the user can select by itself.
-export function buildDraft(plan, probe = probeMedia) {
+export function buildDraft(plan, probe = probeMedia, platform = process.platform) {
   const tpl = loadTemplate(plan.template || null);
   const [W, H] = plan.canvas;
   const nx = (x) => (x - W / 2) / (W / 2);
   const ny = (y) => (H / 2 - y) / (H / 2);
   const draft = clone(tpl.draft);
+  if (platform === 'darwin') {
+    if (draft.platform) draft.platform.os = 'mac';
+    if (draft.last_modified_platform) draft.last_modified_platform.os = 'mac';
+  }
   draft.id = newId();
   draft.canvas_config = { ...draft.canvas_config, width: W, height: H, ratio: W === H ? '1:1' : W > H ? '16:9' : '9:16' };
   draft.tracks = [];
@@ -656,19 +662,19 @@ export function buildDraft(plan, probe = probeMedia) {
   return draft;
 }
 
-// CapCut opens whichever copy it likes, so every copy of the timeline has to match.
+// CapCut opens whichever copy it likes (draft_content.json on Windows, draft_info.json on macOS), so every copy has to match.
 function writeTimeline(projectDir, draft) {
   const text = JSON.stringify(draft);
   const timeline = path.join(projectDir, 'Timelines', draft.id);
   fs.mkdirSync(timeline, { recursive: true });
-  for (const target of ['draft_content.json', 'draft_content.json.bak', 'template-2.tmp']) {
+  for (const target of ['draft_content.json', 'draft_content.json.bak', 'draft_info.json', 'draft_info.json.bak', 'template-2.tmp']) {
     fs.writeFileSync(path.join(projectDir, target), text);
     fs.writeFileSync(path.join(timeline, target), text);
   }
 }
 
 // The stage is a private copy of CapCut's project folder: nothing here can collide with a CapCut that is open.
-export function stageDraft(stageRoot, draft) {
+export function stageDraft(stageRoot, draft, platform = process.platform) {
   const tpl = loadTemplate();
   const projectDir = path.join(stageRoot, STAGE_PROJECT);
   fs.rmSync(projectDir, { recursive: true, force: true });
@@ -694,7 +700,7 @@ export function stageDraft(stageRoot, draft) {
   const identity = { draft_fold_path: projectFolder, draft_id: newId(), draft_name: STAGE_NAME, draft_root_path: rootFolder, tm_duration: draft.duration, tm_draft_create: now, tm_draft_modified: now };
   fs.writeFileSync(path.join(projectDir, 'draft_meta_info.json'), JSON.stringify({ ...tpl.meta, ...identity }));
   fs.writeFileSync(path.join(stageRoot, 'root_meta_info.json'), JSON.stringify({
-    all_draft_store: [{ ...tpl.rootEntry, ...identity, draft_json_file: `${projectFolder}/draft_content.json` }],
+    all_draft_store: [{ ...tpl.rootEntry, ...identity, draft_json_file: `${projectFolder}/${draftFileName(platform)}` }],
     draft_ids: 1,
     root_path: rootFolder,
   }));
@@ -793,10 +799,10 @@ function writeJsonAtomic(file, value) {
   fs.renameSync(temp, file);
 }
 
-export const installedDraftFile = (draftsRoot, name) => path.join(draftsRoot, name, 'draft_content.json');
+export const installedDraftFile = (draftsRoot, name, platform = process.platform) => path.join(draftsRoot, name, draftFileName(platform));
 
 // Caller must have checked CapCut is closed: it rewrites its project list on exit, and would drop this entry.
-export function installStage(stageRoot, draftsRoot, name, backupRoot) {
+export function installStage(stageRoot, draftsRoot, name, backupRoot, platform = process.platform) {
   const stageDir = path.join(stageRoot, STAGE_PROJECT);
   const target = path.join(draftsRoot, name);
   const targetFolder = target.replaceAll('\\', '/');
@@ -810,9 +816,11 @@ export function installStage(stageRoot, draftsRoot, name, backupRoot) {
   // CapCut's folder can be a junction to another drive, and Node cannot create a new folder through one.
   fs.cpSync(stageDir, path.join(fs.realpathSync(draftsRoot), name), { recursive: true });
 
+  const draftFile = draftFileName(platform);
   const metaFile = path.join(target, 'draft_meta_info.json');
   const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-  const duration = JSON.parse(fs.readFileSync(path.join(target, 'draft_content.json'), 'utf8')).duration;
+  const contentPath = fs.existsSync(path.join(target, draftFile)) ? path.join(target, draftFile) : path.join(target, 'draft_content.json');
+  const duration = JSON.parse(fs.readFileSync(contentPath, 'utf8')).duration;
   const now = Date.now() * 1000;
   const identity = { draft_fold_path: targetFolder, draft_name: name, draft_root_path: rootFolder, tm_duration: duration, tm_draft_modified: now };
   writeJsonAtomic(metaFile, { ...meta, ...identity });
@@ -824,11 +832,11 @@ export function installStage(stageRoot, draftsRoot, name, backupRoot) {
     ...loadTemplate().rootEntry,
     ...identity,
     draft_id: meta.draft_id,
-    draft_json_file: `${targetFolder}/draft_content.json`,
+    draft_json_file: `${targetFolder}/${draftFile}`,
     tm_draft_create: meta.tm_draft_create ?? now,
   };
   const others = root.all_draft_store.filter((item) => item.draft_name !== name);
   const isNew = others.length === root.all_draft_store.length;
   writeJsonAtomic(rootFile, { ...root, all_draft_store: [entry, ...others], draft_ids: root.draft_ids + (isNew ? 1 : 0) });
-  return sha256File(installedDraftFile(draftsRoot, name));
+  return sha256File(fs.existsSync(installedDraftFile(draftsRoot, name, platform)) ? installedDraftFile(draftsRoot, name, platform) : contentPath);
 }

@@ -10,7 +10,7 @@ import { loadConfig } from '../src/config.js';
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PY_WIN = path.join(APP_ROOT, '.venv', 'Scripts', 'python.exe');
 const PY_POSIX = path.join(APP_ROOT, '.venv', 'bin', 'python');
-const PYTHON_BIN = fs.existsSync(PY_WIN) ? PY_WIN : (fs.existsSync(PY_POSIX) ? PY_POSIX : 'python');
+const PYTHON_BIN = fs.existsSync(PY_WIN) ? PY_WIN : (fs.existsSync(PY_POSIX) ? PY_POSIX : (process.platform === 'win32' ? 'python' : 'python3'));
 const TRANSCRIBE_MEDIA = path.join(APP_ROOT, 'scripts', 'preprocess', 'transcribe_media.py');
 
 test('setup-python chooses platform-appropriate GPU backend', () => {

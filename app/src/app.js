@@ -183,7 +183,7 @@ export function createApp(config) {
   const effectiveConfig = {
     ...config,
     skillsDir: path.resolve(config.skillsDir || path.join(APP_ROOT, 'skills')),
-    pythonBin: config.pythonBin || 'python',
+    pythonBin: config.pythonBin || (process.platform === 'win32' ? 'python' : 'python3'),
   };
   const defaultRunner = normalizeRunner(effectiveConfig.runner, 'claude');
   const db = openDb(effectiveConfig.dataDir);
