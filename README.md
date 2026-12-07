@@ -22,7 +22,7 @@ Chờ chạy xong (lần đầu mất khoảng 5–10 phút để tải các cô
 
 > **`HỆ THỐNG ĐÃ CÀI ĐẶT ĐẦY ĐỦ VÀ SẴN SÀNG SỬ DỤNG!`**
 
-là xong! Trình duyệt sẽ tự mở trang web kèm **tài khoản `admin` và mật khẩu** in ngay trên màn hình.
+là xong! Trình duyệt sẽ tự mở trang web — đăng nhập mặc định là tài khoản **`admin`**, mật khẩu **`123456`** (có thể đổi bất cứ lúc nào trong mục **Cài đặt** ngay trên web).
 - Nếu chưa từng đăng nhập Claude: ngay cuối màn hình cài đặt, gõ **`Y`** rồi nhấn **Enter** để đăng nhập Claude 1 lần (không cần tự mở Terminal).
 - Nếu bị rớt mạng giữa chừng, chỉ cần **nhấp đúp lại file cài đặt** — phần nào cài rồi sẽ tự động bỏ qua.
 
@@ -33,7 +33,7 @@ là xong! Trình duyệt sẽ tự mở trang web kèm **tài khoản `admin` v�
 | **Bật server & mở web** | Nhấp đúp **`Bat-server.bat`** | Nhấp đúp **`Bat-server.command`** |
 | **Tắt server an toàn** *(cảnh báo nếu còn đơn đang chạy)* | Nhấp đúp **`Tat-server.bat`** | Nhấp đúp **`Tat-server.command`** |
 
-- Địa chỉ web mặc định: **`http://127.0.0.1:3210`** (mật khẩu lưu trong `app/.env`).
+- Địa chỉ web mặc định: **`http://127.0.0.1:3210`** (tài khoản `admin`, mật khẩu mặc định `123456` — đổi mật khẩu & chọn **Thư mục kho source** trực tiếp trong mục **Cài đặt** hoặc ngay trong nút **Chọn từ kho** khi tạo order).
 - **CapCut (tuỳ chọn):** Không cần CapCut vẫn edit, xem demo và xuất MP4 đầy đủ. Nếu muốn xuất thêm project CapCut, chỉ cần cài **CapCut PC / CapCut for Mac**, mở CapCut lên 1 lần rồi tắt/bật lại server.
 
 > [!NOTE]
@@ -94,7 +94,7 @@ Muốn chạy server thủ công không qua file `.bat`/`.command`: `cd app && n
 
 ### 1. Tài khoản Admin
 - **Tài khoản**: `admin`
-- **Mật khẩu**: Lấy từ biến `APP_PASSWORD` trong file `app/.env` (có thể đổi lại theo ý muốn, sau khi đổi cần khởi động lại server).
+- **Mật khẩu**: Mặc định là **`123456`** (có thể đổi trực tiếp trong mục **Cài đặt** ngay trên web, áp dụng ngay không cần khởi động lại server).
 
 ### 2. Tạo tài khoản Client
 Để tạo tài khoản riêng cho khách hoặc cộng tác viên:
@@ -112,7 +112,8 @@ node scripts/create-client.mjs <ten-dang-nhap> "<Tên hiển thị>"
 | Biến | Mặc định | Mô tả |
 |---|---|---|
 | `PORT` | `3210` | Cổng dịch vụ web lắng nghe |
-| `APP_PASSWORD` | *(Ngẫu nhiên)* | Mật khẩu tài khoản `admin` |
+| `APP_PASSWORD` | `123456` | Mật khẩu mặc định của tài khoản `admin` (khi chưa đổi trên web) |
+| `KHO_SOURCE` | *(Trống)* | Thư mục kho source mặc định (có thể chọn/đổi trực tiếp trên web) |
 | `CLAUDE_BIN` | *(Tự tìm)* | Đường dẫn đến file thực thi `claude.exe` |
 | `CLAUDE_ALLOWED_TOOLS` | Xem `src/config.js` | Danh sách công cụ cho phép Claude thực thi |
 | `ORDER_TIMEOUT_MIN` | `240` | Thời gian timeout tối đa cho một order (phút) |

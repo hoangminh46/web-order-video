@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
+import { hashPassword } from '../src/auth.js';
 import { geminiReport } from '../src/worker.js';
 import { buildPrompt, buildRevisionPrompt, REPORT_SEPARATOR } from '../src/claude.js';
 import { zaloUrl } from '../src/config.js';
@@ -1088,4 +1089,92 @@ test('worker runs up to maxConcurrent orders at once and keeps the rest queued',
   await new Promise((r) => setTimeout(r, 300));
   db.close();
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('admin can change source library and password live from settings; clients cannot', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-set-'));
+  const libDir = path.join(dir, 'kho-mau');
+  fs.mkdirSync(libDir, { recursive: true });
+  fs.writeFileSync(path.join(libDir, 'clip.mp4'), 'video');
+  const startServer = async () => {
+    const created = createApp({ password: '123456', dataDir: dir, claudeBin: FAKE, allowedTools: 'Read', orderTimeoutMs: 60_000, maxUploadBytes: 1024 });
+    const srv = await new Promise((resolve) => { const s = created.app.listen(0, '127.0.0.1', () => resolve(s)); });
+    return { created, srv, base: `http://127.0.0.1:${srv.address().port}/api` };
+  };
+  let run = await startServer();
+  try {
+    const req = async (base, p, { method = 'GET', body, cookie } = {}) => {
+      const headers = { 'x-app-request': '1', ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) };
+      const res = await fetch(`${base}${p}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+      return { status: res.status, data: await res.json(), setCookie: res.headers.getSetCookie()[0]?.split(';')[0] };
+    };
+
+    // 1. Login with default 123456
+    const login1 = await req(run.base, '/login', { method: 'POST', body: { username: 'admin', password: '123456' } });
+    assert.equal(login1.status, 200);
+    const adminCookie = login1.setCookie;
+
+    const s0 = await req(run.base, '/settings', { cookie: adminCookie });
+    assert.equal(s0.data.isAdmin, true);
+    assert.equal(s0.data.local, true);
+    assert.equal(s0.data.usingDefaultPassword, true);
+    assert.equal(s0.data.sourceLibrary, '');
+
+    // 2. Change source library live (reject invalid path, accept real dir, clear)
+    const badLib = await req(run.base, '/settings/library', { method: 'PATCH', cookie: adminCookie, body: { path: path.join(dir, 'khong-ton-tai') } });
+    assert.equal(badLib.status, 400);
+
+    const okLib = await req(run.base, '/settings/library', { method: 'PATCH', cookie: adminCookie, body: { path: libDir } });
+    assert.equal(okLib.status, 200);
+    assert.equal(okLib.data.configured, true);
+
+    const browse = await req(run.base, '/library', { cookie: adminCookie });
+    assert.equal(browse.data.configured, true);
+    assert.equal(browse.data.items.length, 1);
+    assert.equal(browse.data.items[0].name, 'clip.mp4');
+
+    const cleared = await req(run.base, '/settings/library', { method: 'PATCH', cookie: adminCookie, body: { path: '' } });
+    assert.equal(cleared.data.configured, false);
+    const browse2 = await req(run.base, '/library', { cookie: adminCookie });
+    assert.equal(browse2.data.configured, false);
+
+    // 3. Change admin password live
+    const badPw = await req(run.base, '/settings/password', { method: 'POST', cookie: adminCookie, body: { currentPassword: 'wrong', newPassword: 'newpass' } });
+    assert.equal(badPw.status, 400);
+    const shortPw = await req(run.base, '/settings/password', { method: 'POST', cookie: adminCookie, body: { currentPassword: '123456', newPassword: '123' } });
+    assert.equal(shortPw.status, 400);
+    const okPw = await req(run.base, '/settings/password', { method: 'POST', cookie: adminCookie, body: { currentPassword: '123456', newPassword: 'matkhau-moi' } });
+    assert.equal(okPw.status, 200);
+
+    // 4. Non-admin client is blocked from changing library/password
+    const db2 = openDb(dir);
+    try {
+      db2.prepare('INSERT INTO clients (username, name, password_hash) VALUES (?, ?, ?)').run('khach1', 'Khach 1', hashPassword('khachpass'));
+    } finally {
+      db2.close();
+    }
+    const clientLogin = await req(run.base, '/login', { method: 'POST', body: { username: 'khach1', password: 'khachpass' } });
+    assert.equal(clientLogin.status, 200);
+    const clientCookie = clientLogin.setCookie;
+    assert.equal((await req(run.base, '/settings/library', { method: 'PATCH', cookie: clientCookie, body: { path: libDir } })).status, 403);
+    assert.equal((await req(run.base, '/settings/pick-folder', { method: 'POST', cookie: clientCookie, body: {} })).status, 403);
+    assert.equal((await req(run.base, '/settings/password', { method: 'POST', cookie: clientCookie, body: { currentPassword: 'matkhau-moi', newPassword: 'hacked' } })).status, 403);
+
+    // 5. New password persists across server restart and replaces default 123456
+    run.created.close();
+    run.srv.closeAllConnections?.();
+    await new Promise((resolve) => run.srv.close(resolve));
+    run = await startServer();
+
+    assert.equal((await req(run.base, '/login', { method: 'POST', body: { username: 'admin', password: '123456' } })).status, 401);
+    const login2 = await req(run.base, '/login', { method: 'POST', body: { username: 'admin', password: 'matkhau-moi' } });
+    assert.equal(login2.status, 200);
+    const s1 = await req(run.base, '/settings', { cookie: login2.setCookie });
+    assert.equal(s1.data.usingDefaultPassword, false);
+  } finally {
+    run.created.close();
+    run.srv.closeAllConnections?.();
+    await new Promise((resolve) => run.srv.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
 });

@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -179,6 +180,50 @@ function markTime(value, field) {
   return seconds;
 }
 
+function pickFolderNative() {
+  return new Promise((resolve, reject) => {
+    let cmd;
+    let args;
+    if (process.platform === 'win32') {
+      cmd = 'powershell.exe';
+      args = [
+        '-NoProfile', '-STA', '-Command',
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; '
+          + 'Add-Type -AssemblyName System.Windows.Forms; '
+          + '$owner = New-Object System.Windows.Forms.Form; '
+          + '$owner.TopMost = $true; $owner.StartPosition = "Manual"; $owner.Location = New-Object System.Drawing.Point(-32000,-32000); $owner.ShowInTaskbar = $false; $owner.Show(); '
+          + '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; '
+          + '$dlg.Description = "Chon thu muc kho source"; '
+          + 'if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($dlg.SelectedPath) }; '
+          + '$owner.Close(); $owner.Dispose()',
+      ];
+    } else if (process.platform === 'darwin') {
+      cmd = 'osascript';
+      args = [
+        '-e', 'try',
+        '-e', 'POSIX path of (choose folder with prompt "Chọn thư mục kho source")',
+        '-e', 'on error number -128',
+        '-e', 'return ""',
+        '-e', 'end try',
+      ];
+    } else {
+      cmd = 'zenity';
+      args = ['--file-selection', '--directory', '--title=Chọn thư mục kho source'];
+    }
+    execFile(cmd, args, { timeout: 120_000, windowsHide: true }, (err, stdout) => {
+      if (err) {
+        // User cancel on zenity returns code 1 with empty stdout.
+        if (process.platform !== 'win32' && process.platform !== 'darwin' && err.code === 1 && !String(stdout ?? '').trim()) {
+          return resolve(null);
+        }
+        return reject(new HttpError(500, 'Không mở được hộp thoại chọn thư mục trên máy chủ. Hãy dán đường dẫn trực tiếp.'));
+      }
+      const picked = String(stdout ?? '').trim();
+      resolve(picked ? path.resolve(picked) : null);
+    });
+  });
+}
+
 export function createApp(config) {
   const effectiveConfig = {
     ...config,
@@ -231,6 +276,19 @@ export function createApp(config) {
     next();
   });
 
+  const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip);
+  const requireAdmin = (req) => {
+    if (req.user?.id !== null) throw new HttpError(403, 'Chỉ tài khoản Admin mới đổi được cài đặt này.');
+  };
+  const getSettingStmt = db.prepare('SELECT value FROM app_settings WHERE key = ?');
+  const setSettingStmt = db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  const getSetting = (key) => getSettingStmt.get(key)?.value ?? null;
+  const setSetting = (key, value) => setSettingStmt.run(key, value);
+  const configuredLibrary = () => {
+    const saved = getSetting('source_library');
+    return saved !== null ? saved : (effectiveConfig.sourceLibrary || '');
+  };
+
   api.post('/login', (req, res) => auth.login(req, res));
   api.get('/me', (req, res) => {
     const user = auth.user(req);
@@ -248,6 +306,55 @@ export function createApp(config) {
   api.get('/style-hints', (req, res) => res.json(styleHintsMap(effectiveConfig.skillsDir)));
   api.get('/runners', (req, res) => res.json({ runners: RUNNERS, default: defaultRunner, capcut: Boolean(effectiveConfig.capcutDrafts) }));
   api.get('/contact', (req, res) => res.json({ zalo: effectiveConfig.zaloUrl ?? null }));
+
+  // App settings (source library folder & admin password, persisted in SQLite and applied immediately).
+  api.get('/settings', (req, res) => {
+    res.json({
+      isAdmin: req.user.id === null,
+      local: isLocal(req),
+      sourceLibrary: configuredLibrary(),
+      sourceLibraryValid: Boolean(libraryRoot(configuredLibrary())),
+      usingDefaultPassword: !auth.hasCustomAdminPassword() && effectiveConfig.password === '123456',
+    });
+  });
+
+  api.patch('/settings/library', (req, res) => {
+    requireAdmin(req);
+    const raw = text(req.body?.path, 'thư mục kho source', { max: 1000 });
+    if (!raw) {
+      setSetting('source_library', '');
+      return res.json({ sourceLibrary: '', configured: false });
+    }
+    const resolved = path.resolve(raw);
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      throw new HttpError(400, 'Không tìm thấy thư mục này trên máy chủ. Hãy kiểm tra lại đường dẫn.');
+    }
+    setSetting('source_library', resolved);
+    res.json({ sourceLibrary: resolved, configured: Boolean(libraryRoot(resolved)) });
+  });
+
+  api.post('/settings/pick-folder', async (req, res) => {
+    requireAdmin(req);
+    if (!isLocal(req)) {
+      throw new HttpError(403, 'Chỉ mở được hộp thoại chọn thư mục khi dùng trực tiếp trên máy chủ. Hãy dán đường dẫn thủ công.');
+    }
+    const picked = await pickFolderNative();
+    res.json(picked ? { cancelled: false, path: picked } : { cancelled: true });
+  });
+
+  api.post('/settings/password', (req, res) => {
+    requireAdmin(req);
+    const currentPassword = String(req.body?.currentPassword ?? '');
+    const newPassword = String(req.body?.newPassword ?? '');
+    if (!auth.verifyAdminPassword(currentPassword)) {
+      throw new HttpError(400, 'Mật khẩu hiện tại không đúng.');
+    }
+    if (newPassword.length < 4 || newPassword.length > 128) {
+      throw new HttpError(400, 'Mật khẩu mới cần từ 4 đến 128 ký tự.');
+    }
+    auth.setAdminPassword(newPassword);
+    res.json({ ok: true });
+  });
 
   // Skills & CapCut Learning
 
@@ -639,12 +746,12 @@ export function createApp(config) {
   });
 
   // Shared source library: browse it, then copy the picked files into the order like an upload.
-  const library = () => libraryRoot(effectiveConfig.sourceLibrary);
+  const library = () => libraryRoot(configuredLibrary());
 
   api.get('/library', (req, res) => {
     const root = library();
-    if (!root) return res.json({ configured: false });
-    res.json({ configured: true, ...listLibrary(root, req.query.dir) });
+    if (!root) return res.json({ configured: false, path: configuredLibrary() });
+    res.json({ configured: true, path: configuredLibrary(), ...listLibrary(root, req.query.dir) });
   });
 
   api.post('/orders/:id/library', async (req, res) => {
@@ -860,8 +967,7 @@ export function createApp(config) {
     const order = requireOrder(req.params.id);
     if (['queued', 'running'].includes(order.status)) throw new HttpError(409, 'Order đang chạy, xuất MP4 sau khi xong.');
     // The folder can only open on the machine running the server, so only for a browser on that same machine.
-    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip);
-    if (!renders.enqueue(order.id, { openFolder: local })) throw new HttpError(409, 'Order chưa có plan để xuất MP4.');
+    if (!renders.enqueue(order.id, { openFolder: isLocal(req) })) throw new HttpError(409, 'Order chưa có plan để xuất MP4.');
     res.json(renders.status(order.id));
   });
   api.get('/orders/:id/preview', async (req, res) => {

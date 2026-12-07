@@ -38,11 +38,18 @@ export function createAuth(db, password) {
   const clientByName = db.prepare('SELECT * FROM clients WHERE username = ?');
   const remove = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
   const purge = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
+  const getSetting = db.prepare('SELECT value FROM app_settings WHERE key = ?');
+  const setSetting = db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 
   // Locked per account so that guessing at one account cannot lock the others out. Client IPs are not usable behind a tunnel.
   const attempts = new Map();
 
   const hashToken = (token) => sha256(token).toString('hex');
+  const adminHash = () => getSetting.get('admin_password_hash')?.value ?? null;
+  const verifyAdminPassword = (given) => {
+    const stored = adminHash();
+    return stored ? checkPassword(given, stored) : crypto.timingSafeEqual(sha256(given), sha256(password));
+  };
 
   return {
     // The signed-in account as { id, name }, or undefined when signed out.
@@ -50,6 +57,17 @@ export function createAuth(db, password) {
       const token = readCookie(req);
       const row = token ? find.get(hashToken(token), Date.now()) : undefined;
       return row && { id: row.id, name: row.id === null ? 'Admin' : row.name || row.username };
+    },
+
+    verifyAdminPassword,
+
+    hasCustomAdminPassword() {
+      return Boolean(adminHash());
+    },
+
+    setAdminPassword(newPassword) {
+      setSetting.run('admin_password_hash', hashPassword(newPassword));
+      attempts.delete('admin');
     },
 
     login(req, res) {
@@ -64,7 +82,7 @@ export function createAuth(db, password) {
       }
       const given = String(req.body?.password ?? '');
       const valid = username === 'admin'
-        ? crypto.timingSafeEqual(sha256(given), sha256(password))
+        ? verifyAdminPassword(given)
         : checkPassword(given, client?.password_hash ?? DUMMY_HASH) && Boolean(client);
       if (!valid) {
         attempt.failures += 1;
