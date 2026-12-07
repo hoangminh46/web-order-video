@@ -1353,14 +1353,15 @@ function orderForm(order, onDone) {
       h('label', { for: glossaryId }, 'Tên riêng, mã sản phẩm, giá (tuỳ chọn)'),
       helpTip('Nhập tên thương hiệu, mã sản phẩm, giá… (cách nhau bằng dấu phẩy) để AI nhận diện giọng nói và viết đúng chính tả.')),
     glossary) : null,
-  review ? h('div', { class: 'check-field' },
-    h('label', { class: 'check-label' }, review, h('span', {}, 'Duyệt kịch bản trước khi dựng')),
-    helpTip(`${runnerName()} sẽ lên kịch bản trước để bạn xem và duyệt, rồi mới dựng video.`)) : null,
-  h('div', { class: 'check-field' },
-    h('label', { class: 'check-label' }, capcutExport, h('span', {}, 'Xuất thêm project CapCut')),
-    helpTip(state.capcut
-      ? 'Ngoài video trên web, làm thêm một project CapCut để sửa tiếp trong CapCut. Hiệu ứng nào CapCut không có sẽ được đổi sang hiệu ứng gần nhất.'
-      : 'Máy chủ chưa cài CapCut nên không xuất được project CapCut. Video vẫn được làm, sửa và xuất MP4 trên web như thường.')),
+  h('div', { class: 'check-fields' },
+    review ? h('div', { class: 'check-field' },
+      h('label', { class: 'check-label' }, review, h('span', {}, 'Duyệt kịch bản trước khi dựng')),
+      helpTip(`${runnerName()} sẽ lên kịch bản trước để bạn xem và duyệt, rồi mới dựng video.`)) : null,
+    h('div', { class: 'check-field' },
+      h('label', { class: 'check-label' }, capcutExport, h('span', {}, 'Xuất thêm project CapCut')),
+      helpTip(state.capcut
+        ? 'Ngoài video trên web, làm thêm một project CapCut để sửa tiếp trong CapCut. Hiệu ứng nào CapCut không có sẽ được đổi sang hiệu ứng gần nhất.'
+        : 'Máy chủ chưa cài CapCut nên không xuất được project CapCut. Video vẫn được làm, sửa và xuất MP4 trên web như thường.'))),
   error,
   progressLabel,
   progress,
