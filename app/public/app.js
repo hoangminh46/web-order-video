@@ -1017,7 +1017,11 @@ function rollInput(label, hint, iconName) {
         },
       }, 'Bỏ'))));
   };
-  const addFiles = (files) => {
+  // Picking the same file twice (library dialog reopened, a file dragged in again) would copy it into the order twice.
+  const keyOf = (file) => file.library ? `lib:${file.library}` : `${file.name}|${file.size}|${file.lastModified}`;
+  const addFiles = (incoming) => {
+    const seen = new Set(picked.map(keyOf));
+    const files = incoming.filter((file) => !seen.has(keyOf(file)) && seen.add(keyOf(file)));
     picked.push(...files);
     renderPicked();
     if (files.length) section.dispatchEvent(new CustomEvent('source', { detail: files[0].name }));
@@ -1285,18 +1289,27 @@ function orderForm(order, onDone) {
     if (!files.length && !fromLibrary.length) return;
     progress.hidden = false;
     progressLabel.hidden = false;
-    if (files.length) {
-      await uploadFiles(saved.id, roll, files, (ratio) => {
-        progress.value = ratio;
-        progressLabel.textContent = `Đang tải ${ROLL_NAMES[roll]} lên: ${Math.round(ratio * 100)}%`;
+    // The server takes at most 50 files per request; progress counts bytes across all batches.
+    const total = files.reduce((sum, file) => sum + file.size, 0) || 1;
+    let sent = 0;
+    for (let i = 0; i < files.length; i += 50) {
+      const batch = files.slice(i, i + 50);
+      const size = batch.reduce((sum, file) => sum + file.size, 0);
+      await uploadFiles(saved.id, roll, batch, (ratio) => {
+        const overall = (sent + ratio * size) / total;
+        progress.value = overall;
+        progressLabel.textContent = `Đang tải ${ROLL_NAMES[roll]} lên: ${Math.round(overall * 100)}%`;
       });
-      drop(input, files);
+      sent += size;
+      drop(input, batch);
     }
-    if (fromLibrary.length) {
+    // The server takes at most 50 library files per request.
+    for (let i = 0; i < fromLibrary.length; i += 50) {
+      const batch = fromLibrary.slice(i, i + 50);
       progress.removeAttribute('value');
-      progressLabel.textContent = `Đang lấy ${fromLibrary.length} file ${ROLL_NAMES[roll]} từ kho…`;
-      await api(`/orders/${saved.id}/library`, { method: 'POST', body: { roll, paths: fromLibrary.map((file) => file.library) } });
-      drop(input, fromLibrary);
+      progressLabel.textContent = `Đang lấy file ${ROLL_NAMES[roll]} từ kho: ${i + batch.length}/${fromLibrary.length}…`;
+      await api(`/orders/${saved.id}/library`, { method: 'POST', body: { roll, paths: batch.map((file) => file.library) } });
+      drop(input, batch);
     }
   };
 
@@ -1312,6 +1325,9 @@ function orderForm(order, onDone) {
         return;
       }
       submit.disabled = true;
+      // Closing the tab mid-upload throws away the batch in flight; ask first.
+      const guard = (ev) => ev.preventDefault();
+      window.addEventListener('beforeunload', guard);
       const body = {
         title: title.value,
         style: styles.querySelector('input:checked').value,
@@ -1335,6 +1351,8 @@ function orderForm(order, onDone) {
         submit.disabled = false;
         progress.hidden = true;
         progressLabel.hidden = true;
+      } finally {
+        window.removeEventListener('beforeunload', guard);
       }
     },
   },

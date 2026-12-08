@@ -766,16 +766,19 @@ export function createApp(config) {
     fs.mkdirSync(dir, { recursive: true });
     const insert = db.prepare('INSERT INTO order_files (order_id, original_name, stored_path, size, roll) VALUES (?, ?, ?, ?, ?)');
     // A copy, not a link: the order keeps working if the library file is moved, and nothing here ever writes to the library.
+    // All or nothing: a failed request leaves no rows behind, so the browser's retry cannot add the same files twice.
+    const copied = [];
     for (const file of picked) {
       const target = path.join(dir, safeFileName(file.name));
       try {
         await fs.promises.copyFile(file.real, target);
       } catch (err) {
-        fs.rmSync(target, { force: true });
+        for (const done of [...copied.map((c) => c.target), target]) fs.rmSync(done, { force: true });
         throw new HttpError(502, `Không lấy được "${file.name}" từ kho (${err.code ?? err.message}).`);
       }
-      insert.run(order.id, file.name, target, fs.statSync(target).size, roll);
+      copied.push({ name: file.name, target });
     }
+    for (const { name, target } of copied) insert.run(order.id, name, target, fs.statSync(target).size, roll);
     res.status(201).json(presentOrder(getOrder.get(order.id)));
   });
 
