@@ -6,7 +6,14 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
   Where-Object { $_.CommandLine -like '*start-server.ps1*' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
-$listener = Get-NetTCPConnection -LocalPort 3210 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+$Port = 3210
+$envFile = Join-Path (Split-Path -Parent $PSScriptRoot) '.env'
+if (Test-Path $envFile) {
+  $m = Select-String -Path $envFile -Pattern '^PORT=(\d+)' | Select-Object -First 1
+  if ($m) { $Port = [int]$m.Matches[0].Groups[1].Value }
+}
+
+$listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($listener) {
   & taskkill.exe /PID $listener.OwningProcess /T /F | Out-Null
 }

@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -11,15 +10,15 @@ const ENV_FILE = path.join(ROOT, '.env');
 
 function ensureEnvFile() {
   if (fs.existsSync(ENV_FILE)) return;
-  const password = crypto.randomBytes(18).toString('base64url');
-  fs.writeFileSync(ENV_FILE, `# Mật khẩu đăng nhập web. Đổi xong cần khởi động lại server.
-APP_PASSWORD=${password}
+  fs.writeFileSync(ENV_FILE, `# Mật khẩu đăng nhập web mặc định (có thể đổi trực tiếp trong mục Cài đặt trên web).
+APP_PASSWORD=123456
 
 # Giữ 127.0.0.1 khi truy cập từ xa qua tunnel chạy trên máy này.
 HOST=127.0.0.1
 PORT=3210
 
 # Tuỳ chọn:
+# KHO_SOURCE=
 # RUNNER=claude
 # AGY_BIN=C:\\duong\\dan\\agy.exe
 # AGY_MODEL=Gemini 4 Hydrogen (High)
@@ -30,7 +29,7 @@ PORT=3210
 # MAX_UPLOAD_MB=20480
 # ZALO_PHONE=0912345678
 `, { flag: 'wx' });
-  console.log(`Đã tạo mật khẩu đăng nhập trong ${ENV_FILE}`);
+  console.log(`Đã tạo file cấu hình mặc định trong ${ENV_FILE}`);
 }
 
 if (!process.env.APP_PASSWORD) {

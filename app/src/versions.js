@@ -54,12 +54,22 @@ export function listVersions(dir) {
 }
 
 const copyIfExists = (from, to, options = {}) => {
-  if (fs.existsSync(from)) fs.cpSync(from, to, { recursive: true, ...options });
+  // Timestamps kept: the export button compares the plan's date with demo.mp4's.
+  if (fs.existsSync(from)) fs.cpSync(from, to, { recursive: true, preserveTimestamps: true, ...options });
 };
 
 // Copies the current result aside. Skipped when there is no video yet or it is the same as the newest version.
+// A version differs from the newest when its videos or its plan (hand edits on the web) differ.
+function versionFingerprint(dir) {
+  const videos = outputFingerprint(dir);
+  if (!videos) return null;
+  const plan = path.join(dir, 'capcut', 'plan.json');
+  if (!fs.existsSync(plan)) return videos;
+  return createHash('sha256').update(videos).update(fs.readFileSync(plan)).digest('hex');
+}
+
 export function saveVersion(dir, label, keep = null) {
-  const fingerprint = outputFingerprint(dir);
+  const fingerprint = versionFingerprint(dir);
   if (!fingerprint) return null;
   const existing = listVersions(dir);
   const newest = existing[0] && readMeta(dir, existing[0].n);

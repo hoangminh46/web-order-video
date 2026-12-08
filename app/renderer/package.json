@@ -1,0 +1,29 @@
+{
+  "name": "web-order-video-renderer",
+  "private": true,
+  "type": "module",
+  "description": "Render capcut/plan.json to a finished MP4 with Remotion",
+  "scripts": {
+    "render": "node render.mjs",
+    "studio": "remotion studio src/index.ts",
+    "test": "node --test test/effects.test.ts test/flatten.test.ts test/ops.test.ts test/store.test.ts test/render.test.mjs",
+    "typecheck": "tsc -p .",
+    "showcase": "node scripts/showcase-plan.mjs"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.548",
+    "@remotion/cli": "4.0.548",
+    "@remotion/player": "4.0.548",
+    "@remotion/renderer": "4.0.548",
+    "esbuild": "0.28.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}

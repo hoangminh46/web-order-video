@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,8 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { buildDraft, validatePlan } from '../src/capcut.js';
 import { buildArgs, buildPrompt } from '../src/claude.js';
+import { syncSkillsToHomes } from '../src/skills.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PYTHON_BIN = (() => {
+  const venv = path.join(APP_ROOT, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python');
+  return fs.existsSync(venv) ? venv : (process.platform === 'win32' ? 'python' : 'python3');
+})();
 
 let dataDir;
 let skillsDir;
@@ -335,7 +342,7 @@ test('buildPrompt uses prep_summary.md fast-path and worker runs skill preproces
   // Verify a skill WITHOUT its own preprocess.py falls back to shared preprocess/run.py cleanly.
   const learnedDetail = (await call('/api/skills/shop-phone')).data;
   assert.ok(learnedDetail.skillMd.includes('prep_summary.md'));
-  assert.ok(learnedDetail.skillMd.includes('render_plan_demo.py'));
+  assert.ok(learnedDetail.skillMd.includes('render.mjs --draft'));
 
   const { data: orderShared } = await call('/api/orders', {
     method: 'POST',
@@ -571,4 +578,150 @@ test('worker updates order_files stored_path and size when preprocess replaces h
   assert.equal(detail.files[0].size, 512);
   assert.ok(fs.existsSync(path.join(dataDir, 'orders', String(order.id), 'work', 'edit_media', 'proxy-1080p.mp4')));
   assert.match(fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8'), /proxy-1080p\.mp4/);
+});
+
+test('learned skill generates plancore plan_template.py and PIPELINE.md pointer', async () => {
+  const learnedDetail = (await call('/api/skills/shop-phone')).data;
+  const tplPy = path.join(learnedDetail.dir, 'scripts', 'plan_template.py');
+  assert.ok(fs.existsSync(tplPy), 'learn-capcut.py should scaffold scripts/plan_template.py');
+  const tplSrc = fs.readFileSync(tplPy, 'utf8');
+  assert.ok(tplSrc.includes('from plancore import *'));
+  assert.ok(tplSrc.includes('Plan('));
+  assert.ok(learnedDetail.skillMd.includes('PIPELINE.md'));
+});
+
+test('syncSkillsToHomes prunes removed or disabled managed skills while preserving unrelated skills', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-skills-'));
+  const srcSkills = path.join(tmp, 'src-skills');
+  const homeRoot = path.join(tmp, 'home-skills');
+  fs.mkdirSync(path.join(srcSkills, 'alpha'), { recursive: true });
+  fs.writeFileSync(path.join(srcSkills, 'alpha', 'skill.json'), JSON.stringify({ id: 'alpha', enabled: true }));
+  fs.writeFileSync(path.join(srcSkills, 'alpha', 'SKILL.md'), '# alpha');
+  fs.mkdirSync(path.join(srcSkills, 'beta'), { recursive: true });
+  fs.writeFileSync(path.join(srcSkills, 'beta', 'skill.json'), JSON.stringify({ id: 'beta', enabled: true }));
+  fs.writeFileSync(path.join(srcSkills, 'beta', 'SKILL.md'), '# beta');
+  fs.mkdirSync(path.join(homeRoot, 'user-custom-skill'), { recursive: true });
+  fs.writeFileSync(path.join(homeRoot, 'user-custom-skill', 'SKILL.md'), '# keep me');
+
+  syncSkillsToHomes(srcSkills, [homeRoot]);
+  assert.ok(fs.existsSync(path.join(homeRoot, 'alpha', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(homeRoot, 'beta', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(homeRoot, 'user-custom-skill', 'SKILL.md')));
+
+  // Disable beta and remove alpha; re-sync must prune both without touching user-custom-skill
+  fs.rmSync(path.join(srcSkills, 'alpha'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(srcSkills, 'beta', 'skill.json'), JSON.stringify({ id: 'beta', enabled: false }));
+  syncSkillsToHomes(srcSkills, [homeRoot]);
+  assert.equal(fs.existsSync(path.join(homeRoot, 'alpha')), false);
+  assert.equal(fs.existsSync(path.join(homeRoot, 'beta')), false);
+  assert.ok(fs.existsSync(path.join(homeRoot, 'user-custom-skill', 'SKILL.md')));
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('shared skillkit/audit.py catches Safe-Zone, collisions, gaps, SFX stack and low contrast across any plan.json', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-test-'));
+  const brightVid = path.join(tmp, 'bright.mp4');
+  const ff = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=white:s=270x480:r=30:d=4', '-pix_fmt', 'yuv420p', brightVid]);
+  assert.equal(ff.status, 0, String(ff.stderr));
+
+  const plan = {
+    canvas: [1080, 1920],
+    tracks: [
+      { type: 'video', name: 'Main', items: [{ file: brightVid, at: 0.0, dur: 1.5, from: 0.0 }, { file: brightVid, at: 2.0, dur: 2.0, from: 0.0 }] },
+      { type: 'image', name: 'Glass', items: [{ file: path.join(tmp, 'glass.png'), at: 0.2, dur: 1.0, x: 540, y: 700, width: 320, backdrop: true }] },
+      {
+        type: 'text',
+        name: 'Text',
+        items: [
+          { text: 'COVER OK', at: 0.0, dur: 0.1, x: 540, y: 450, size: 80, color: '#FFFFFF' }, // cover inside Safe-Zone: skip too-short & low-contrast
+          { text: 'COVER HIGH', at: 0.0, dur: 0.1, x: 540, y: 270, size: 86, color: '#FFFFFF' }, // cover above SAFE_TOP (285): must catch safe-zone
+          { text: 'TOO HIGH', at: 0.2, dur: 1.0, x: 540, y: 250, size: 80, color: '#FFFFFF' }, // safe-zone (<285) + low-contrast
+          { text: 'ON GLASS', at: 0.2, dur: 1.0, x: 540, y: 700, size: 70, color: '#FFFFFF' }, // inside backdrop: no collision or low-contrast
+          { text: 'HIT A', at: 2.1, dur: 1.0, x: 540, y: 500, size: 80, color: '#000000' },
+          { text: 'HIT B', at: 2.2, dur: 1.0, x: 540, y: 510, size: 80, color: '#000000' }, // collides with HIT A
+        ],
+      },
+      { type: 'audio', name: 'SFX', items: [{ file: path.join(tmp, 'a.mp3'), at: 1.0, dur: 0.3 }, { file: path.join(tmp, 'b.mp3'), at: 1.05, dur: 0.3 }] },
+    ],
+  };
+  const code = `import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(APP_ROOT, 'scripts', 'skillkit'))})
+from audit import audit_plan
+issues = audit_plan(json.loads(sys.argv[1]), check_frames=True, skip_cover=True)
+print(json.dumps(issues, ensure_ascii=False))`;
+  const res = spawnSync(PYTHON_BIN, ['-c', code, JSON.stringify(plan)], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+  assert.equal(res.status, 0, res.stderr);
+  const issues = JSON.parse(res.stdout.trim().split('\n').pop());
+  const kinds = new Set(issues.map((i) => i.kind));
+  assert.ok(kinds.has('video-gap'), 'should catch 1.5->2.0 video gap');
+  assert.ok(kinds.has('safe-zone'), 'should catch TOO HIGH text above SAFE_TOP');
+  assert.ok(kinds.has('low-contrast'), 'should catch white text on white frame');
+  assert.ok(kinds.has('collision'), 'should catch HIT A <-> HIT B text collision');
+  assert.ok(kinds.has('sfx-stack'), 'should catch SFX stack at 1.05s');
+  assert.ok(!issues.some((i) => i.detail.includes('COVER OK')), 'should skip too-short/low-contrast on cover text inside Safe-Zone');
+  assert.ok(issues.some((i) => i.detail.includes('COVER HIGH') && i.kind === 'safe-zone'), 'should catch cover text above SAFE_TOP=285');
+  assert.ok(!issues.some((i) => i.detail.includes('COVER HIGH') && i.kind !== 'safe-zone'), 'cover text should only trigger vertical safe-zone, not too-short/low-contrast');
+  assert.ok(!issues.some((i) => i.detail.includes('ON GLASS') && i.kind === 'collision'), 'backdrop image should not collide with text');
+  assert.ok(!issues.some((i) => i.detail.includes('ON GLASS') && i.kind === 'low-contrast'), 'text on backdrop should skip raw frame contrast');
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('learn-capcut.py reads macOS draft_info.json projects and preprocess contact sheets work cross-platform', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-compat-'));
+  try {
+    // 1. macOS CapCut project with only draft_info.json (no draft_content.json)
+    const macDrafts = path.join(tmp, 'mac-drafts');
+    const proj = path.join(macDrafts, 'MacSample');
+    fs.mkdirSync(proj, { recursive: true });
+    const dummy = path.join(tmp, 'a.mp4');
+    fs.writeFileSync(dummy, 'dummy');
+    const draft = buildDraft({
+      canvas: [1080, 1920],
+      tracks: [{ type: 'video', name: 'A-roll', items: [{ file: dummy, at: 0, dur: 2, from: 0 }] }],
+    }, () => ({ duration: 10, width: 1080, height: 1920, hasAudio: true }), 'darwin');
+    fs.writeFileSync(path.join(proj, 'draft_info.json'), JSON.stringify(draft));
+
+    const learnScript = path.join(APP_ROOT, 'scripts', 'learn-capcut.py');
+    const listed = spawnSync(PYTHON_BIN, [learnScript, '--list', macDrafts], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(listed.status, 0, listed.stderr);
+    const projects = JSON.parse(listed.stdout);
+    assert.equal(projects.length, 1);
+    assert.equal(projects[0].name, 'MacSample');
+    assert.equal(projects[0].encrypted, false);
+
+    const outSkill = path.join(tmp, 'mac-skill');
+    fs.mkdirSync(outSkill);
+    const learned = spawnSync(PYTHON_BIN, [learnScript, '--learn', '--project-dir', proj, '--out-dir', outSkill, '--skill-id', 'mac-sample'], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(learned.status, 0, learned.stderr);
+    assert.ok(fs.existsSync(path.join(outSkill, 'SKILL.md')));
+
+    // 2. prepare_media.py & catalog_media.py generate contact sheets cleanly without Windows-only arial.ttf crashes
+    const vid = path.join(tmp, 'clip.mp4');
+    const ff = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=270x480:r=30:d=2', '-f', 'lavfi', '-i', 'sine=f=440:d=2', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', vid]);
+    assert.equal(ff.status, 0, String(ff.stderr));
+
+    const capcutDir = path.join(tmp, 'capcut');
+    const seed = spawnSync(process.execPath, [path.join(APP_ROOT, 'scripts', 'capcut.mjs'), 'seed', capcutDir, vid], { encoding: 'utf8' });
+    assert.equal(seed.status, 0, seed.stderr);
+
+    const workDir = path.join(tmp, 'work');
+    fs.mkdirSync(workDir);
+    const prep = spawnSync(PYTHON_BIN, [path.join(APP_ROOT, 'scripts', 'preprocess', 'prepare_media.py'), '--drafts-dir', capcutDir, '--project', 'order'], { cwd: workDir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(prep.status, 0, prep.stderr);
+    assert.ok(fs.existsSync(path.join(workDir, 'sheet_0.jpg')));
+
+    const brollDir = path.join(workDir, 'broll');
+    fs.mkdirSync(brollDir);
+    const cat = spawnSync(PYTHON_BIN, [path.join(APP_ROOT, 'scripts', 'preprocess', 'catalog_media.py'), vid], { cwd: brollDir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(cat.status, 0, cat.stderr);
+    assert.ok(fs.existsSync(path.join(brollDir, 'sheet_0.jpg')));
+
+    const grids = spawnSync(PYTHON_BIN, [path.join(APP_ROOT, 'scripts', 'preprocess', 'catalog_media.py'), '--grids'], { cwd: brollDir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(grids.status, 0, grids.stderr);
+    assert.ok(fs.existsSync(path.join(brollDir, 'grids', 'clip_000.jpg')));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

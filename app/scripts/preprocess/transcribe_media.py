@@ -8,6 +8,7 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 
 import numpy as np
 import soundfile as sf
@@ -198,7 +199,7 @@ def _transcribe_faster_whisper(audio, model_name, device, compute_type, cpu_thre
     return out, model
 
 
-def _transcribe_mlx(wav_path, model_name):
+def _transcribe_mlx(wav_path, model_name, offset_s=0.0, log_segments=True):
     import mlx_whisper
     repo = MLX_MODELS.get(model_name, model_name)
     res = mlx_whisper.transcribe(wav_path, path_or_hf_repo=repo, language="vi", word_timestamps=True,
@@ -206,12 +207,19 @@ def _transcribe_mlx(wav_path, model_name):
     out = []
     for s in res.get("segments", []):
         words = [
-            {"w": str(w.get("word", "")).strip(), "s": float(w.get("start", s["start"])), "e": float(w.get("end", s["end"]))}
+            {
+                "w": str(w.get("word", "")).strip(),
+                "s": round(float(w.get("start", s["start"])) + offset_s, 2),
+                "e": round(float(w.get("end", s["end"])) + offset_s, 2),
+            }
             for w in (s.get("words") or [])
         ]
         txt = str(s.get("text", "")).strip()
-        out.append({"s": float(s["start"]), "e": float(s["end"]), "t": txt, "w": words})
-        print(f"{float(s['start']):7.2f}-{float(s['end']):7.2f} {txt}", flush=True)
+        s_t = round(float(s["start"]) + offset_s, 2)
+        e_t = round(float(s["end"]) + offset_s, 2)
+        out.append({"s": s_t, "e": e_t, "t": txt, "w": words})
+        if log_segments:
+            print(f"{s_t:7.2f}-{e_t:7.2f} {txt}", flush=True)
     return out
 
 
@@ -381,6 +389,7 @@ def transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="
 
     out = None
     fw_model = None
+    used_backend = None
     last_err = None
     for idx, (backend, compute_type) in enumerate(backends):
         print(f"[whisper] Backend={backend} ({compute_type}), model={model_name}, cpu_threads={hw['cpu_threads']}", flush=True)
@@ -389,6 +398,7 @@ def transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="
                 out = _transcribe_mlx(wav_path, model_name)
             else:
                 out, fw_model = _transcribe_faster_whisper(audio, model_name, backend, compute_type, hw["cpu_threads"])
+            used_backend = backend
             break
         except Exception as exc:
             last_err = exc
@@ -398,13 +408,26 @@ def transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="
                 raise last_err
 
     def retranscribe_island(is_s, is_e):
-        if fw_model is None:
-            return None
         s_idx = max(0, int(is_s * sr))
         e_idx = min(len(audio), int(is_e * sr))
         if e_idx - s_idx < int(0.15 * sr):
             return None
-        segs = _faster_whisper_transcribe_slice(fw_model, audio[s_idx:e_idx], offset_s=is_s, vad_filter=False)
+        if fw_model is not None:
+            segs = _faster_whisper_transcribe_slice(fw_model, audio[s_idx:e_idx], offset_s=is_s, vad_filter=False)
+        elif used_backend == "mlx":
+            tmp_wav = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp_f:
+                    tmp_wav = tmp_f.name
+                sf.write(tmp_wav, audio[s_idx:e_idx], sr)
+                segs = _transcribe_mlx(tmp_wav, model_name, offset_s=is_s, log_segments=False)
+            except Exception:
+                return None
+            finally:
+                if tmp_wav and os.path.exists(tmp_wav):
+                    os.remove(tmp_wav)
+        else:
+            return None
         if not segs:
             return None
         words = [w for s in segs for w in (s.get("w") or [])]
@@ -415,7 +438,10 @@ def transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="
             "w": words,
         }
 
-    aligned = compute_aligned_segments(out or [], audio, sr, retranscribe_fn=retranscribe_island if fw_model else None)
+    aligned = compute_aligned_segments(
+        out or [], audio, sr,
+        retranscribe_fn=retranscribe_island if (fw_model is not None or used_backend == "mlx") else None,
+    )
     json.dump(aligned, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
     return aligned
 

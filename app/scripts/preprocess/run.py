@@ -16,7 +16,7 @@ MAX_SHORT_SIDE = 1080
 MAX_LONG_SIDE = 1920
 MAX_FPS = 31.0
 HEAVY_BITRATE_BPS = 20_000_000
-_NVENC_AVAILABLE = None
+_HW_ENCODER = None
 
 
 def progress(pct, label):
@@ -130,27 +130,33 @@ def needs_edit_proxy(spec):
     return spec["bit_rate"] > HEAVY_BITRATE_BPS
 
 
-def has_nvenc():
-    """Probe NVIDIA NVENC H.264 encoder availability once per process."""
-    global _NVENC_AVAILABLE
-    if _NVENC_AVAILABLE is None:
+def detect_hw_encoder():
+    """Probe platform hardware H.264 encoder once per process (VideoToolbox on macOS, NVENC on Windows/Linux)."""
+    global _HW_ENCODER
+    if _HW_ENCODER is None:
+        if sys.platform == "darwin":
+            cand = ("h264_videotoolbox", ["-c:v", "h264_videotoolbox", "-b:v", "8M"])
+        else:
+            cand = ("h264_nvenc", ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"])
         res = subprocess.run(
-            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=128x128:d=0.1", "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-f", "null", "-"],
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=128x128:d=0.1", "-c:v", cand[0], "-pix_fmt", "yuv420p", "-f", "null", "-"],
             capture_output=True,
         )
-        _NVENC_AVAILABLE = res.returncode == 0
-    return _NVENC_AVAILABLE
+        _HW_ENCODER = cand[1] if res.returncode == 0 else []
+    return _HW_ENCODER
 
 
-def transcode_to_edit_mp4(src_path, out_path, use_nvenc):
+def transcode_to_edit_mp4(src_path, out_path, hw_vcodec):
     """Transcode heavy footage to 1080p 30fps 8-bit 4:2:0 H.264/AAC with 1s GOP (no upscaling)."""
     if os.path.isfile(out_path) and probe_valid_media(out_path):
         return out_path
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     tmp_path = out_path + ".tmp.mp4"
-    encoders = (
-        [["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"]] if use_nvenc else []
-    ) + [["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]]
+    cpu_workers = min(6, max(2, (os.cpu_count() or 4) // 2))
+    cpu_threads = max(2, (os.cpu_count() or 4) // cpu_workers + 1)
+    encoders = ([hw_vcodec] if hw_vcodec else []) + [
+        ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-threads", str(cpu_threads)]
+    ]
     vf = (
         f"fps=30,"
         f"scale='if(gte(ih,iw),min({MAX_SHORT_SIDE},iw),min({MAX_LONG_SIDE},iw))':"
@@ -202,14 +208,16 @@ def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None):
             broll_items.append((p, [p] if os.path.isfile(p) else []))
 
     candidates = list(dict.fromkeys([*a_roll, *(f for _, fs in broll_items for f in fs)]))
-    specs = {p: probe_video_spec(p) for p in candidates}
+    probe_workers = min(8, max(2, os.cpu_count() or 4))
+    with ThreadPoolExecutor(max_workers=probe_workers) as pool:
+        specs = dict(zip(candidates, pool.map(probe_video_spec, candidates)))
     heavy = [p for p, sp in specs.items() if needs_edit_proxy(sp)]
     if not heavy:
         return a_roll, b_roll, 0
 
     progress(5, f"Chuẩn hoá {len(heavy)} video nặng về 1080p 30fps")
     edit_dir = os.path.join(work_dir, "edit_media")
-    use_nvenc = has_nvenc()
+    hw_vcodec = detect_hw_encoder()
     targets = {}
     for src in heavy:
         tag = hashlib.sha1(os.path.abspath(src).encode("utf-8")).hexdigest()[:8]
@@ -217,8 +225,9 @@ def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None):
         targets[src] = os.path.join(edit_dir, f"{tag}-{stem}.mp4")
 
     mapped = {}
-    with ThreadPoolExecutor(max_workers=2 if use_nvenc else 4) as pool:
-        futs = {src: pool.submit(transcode_to_edit_mp4, src, dst, use_nvenc) for src, dst in targets.items()}
+    workers = 3 if hw_vcodec else min(6, max(2, (os.cpu_count() or 4) // 2))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {src: pool.submit(transcode_to_edit_mp4, src, dst, hw_vcodec) for src, dst in targets.items()}
         for src, fut in futs.items():
             mapped[src] = fut.result()
 
@@ -382,7 +391,18 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
     if not transcript:
         lines.append("- *(Không phát hiện lời thoại hoặc video không có giọng nói — nếu style chỉ dùng hình + nhạc thì giữ nguyên A-roll theo nhịp hình.)*")
     else:
-        lines.append("_`onset_s -> onset_e` đã căn tự động theo ngưỡng -35dB. Khoảng lặng >= 0.35s đánh dấu `[NGẮT]` để lọc take lặp._")
+        word_lines = []
+        for seg in transcript:
+            ws = seg.get("w") or []
+            if ws:
+                os_s = seg.get("onset_s", seg["s"])
+                os_e = seg.get("onset_e", seg["e"])
+                toks = " ".join(f"{w['w']}({w['s']:.2f}-{w['e']:.2f})" for w in ws)
+                word_lines.append(f"[{os_s:.2f}->{os_e:.2f}] {toks}")
+        if word_lines:
+            open(os.path.join(work_dir, "words.txt"), "w", encoding="utf-8").write("\n".join(word_lines) + "\n")
+        lines.append("_`onset_s -> onset_e` đã căn tự động theo ngưỡng -35dB. Khoảng lặng >= 0.35s đánh dấu `[NGẮT]` để lọc take lặp._"
+                     + (" _Mốc từng từ chi tiết có sẵn trong `work/words.txt` — đọc trực tiếp thay vì viết script lọc `transcript.json`._" if word_lines else ""))
         prev_end = 0.0
         for seg in transcript:
             os_s = seg.get("onset_s", seg["s"])
@@ -414,46 +434,35 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
                 flag = "SOFT"
             lines.append(f"- `#{c['i']}` `{c['path']}` | {c['dur']}s | {c['dw']}x{c['dh']} | sharp={sharp}, shake={shake} [{flag}]")
 
+    has_grids = os.path.isdir(os.path.join(broll_dir, "grids"))
     lines += [
         "",
         "## 4. Ảnh cần xem (Contact Sheets)",
         f"- A-roll sheets: {', '.join(aroll_sheets) or '(không có)'}",
-        f"- B-roll sheets/strips: {', '.join(broll_sheets) or '(không có)'}",
-        *( ["- Ảnh lưới từng clip B-roll (8 khung có ghi giây, dùng để lập `broll_index.json`): `broll/grids/clip_NNN.jpg` (NNN = số `#` ở mục 3)."]
-           if os.path.isdir(os.path.join(broll_dir, "grids")) else [] ),
+        *( ["- Ảnh lưới từng clip B-roll (8 khung có ghi giây, dùng để lập `broll_index.json` — KHÔNG cần đọc thêm `broll/sheet_*.jpg` / `broll/strip_*.jpg` để tránh trùng lặp): `broll/grids/clip_NNN.jpg` (NNN = số `#` ở mục 3)."]
+           if has_grids else [f"- B-roll sheets/strips: {', '.join(broll_sheets) or '(không có)'}"] ),
         "",
     ]
 
-    run_edit_py = os.path.join(skill_dir, "scripts", "run_edit.py") if skill_dir else ""
-    if run_edit_py and os.path.exists(run_edit_py):
-        assets_dir = os.path.join(skill_dir, "assets")
-        stickers = list_dir_files(os.path.join(assets_dir, "stickers"))
-        sfx_files = list_dir_files(os.path.join(assets_dir, "sfx"))
-        lines += [
-            "## 5. Tài nguyên tích hợp sẵn trong skill (`planlib.py`)",
-            "- `FONTS`, `S` (SFX dùng chung), `music()` (`bgm.mp3`), `MONEY`, `LENS`, `RED_LINE` đã tự trỏ sẵn.",
-            f"- `STICKERS` có sẵn (`planlib.STICKERS['tên']`): {', '.join(os.path.splitext(s)[0] for s in stickers) or '(trống)'} ({len(sfx_files)} SFX).",
-            "",
-            "## 6. Lệnh thực thi sau khi viết `plan.py`",
-            f"- Kiểm tra & tạo ảnh preview: `python \"{run_edit_py}\" --check`",
-            f"- Xuất CapCut + render demo: `python \"{run_edit_py}\" --export --project order`",
-        ]
-    else:
-        skill_assets = list_dir_files(os.path.join(skill_dir, "assets")) if skill_dir else []
-        plan_json = os.path.join(order_dir, "capcut", "plan.json")
-        demo_mp4 = os.path.join(order_dir, "output", "demo.mp4")
-        render_plan = os.path.join(HERE, "render_plan_demo.py")
-        lines += [
-            "## 5. Tài nguyên của chính skill đang dùng (ƯU TIÊN TUYỆT ĐỐI theo `style.md`)",
-            f"- Tài nguyên trong `{os.path.join(skill_dir, 'assets') if skill_dir else '(auto)'}`: {', '.join(skill_assets) or '(xem mô tả trong SKILL.md / draft_analysis.json)'}",
-        ]
-        lines += [
-            "",
-            "## 6. Lệnh xuất CapCut & Render Demo chuẩn (`plan.json`)",
-            f"- Viết `{plan_json}` theo đúng font, màu sắc, vị trí trong `style.md` của skill này.",
-            f"- Dựng CapCut: `node \"{capcut_tool}\" build \"{plan_json}\"`",
-            f"- Render video demo nhẹ (<=1280px, H.264): `python \"{render_plan}\" \"{plan_json}\" \"{demo_mp4}\"`",
-        ]
+    skill_assets = list_dir_files(os.path.join(skill_dir, "assets")) if skill_dir else []
+    plan_json = os.path.join(order_dir, "capcut", "plan.json")
+    demo_mp4 = os.path.join(order_dir, "output", "demo.mp4")
+    render_mjs = os.path.normpath(os.path.join(HERE, "..", "..", "renderer", "render.mjs"))
+    kit = os.path.normpath(os.path.join(HERE, "..", "skillkit"))
+    has_plan_py = os.path.exists(os.path.join(work_dir, "plan.py"))
+    lines += [
+        "## 5. Tài nguyên của chính skill đang dùng (ƯU TIÊN TUYỆT ĐỐI theo `style.md`)",
+        f"- Tài nguyên trong `{os.path.join(skill_dir, 'assets') if skill_dir else '(auto)'}`: {', '.join(skill_assets) or '(xem mô tả trong SKILL.md / draft_analysis.json)'}",
+        "",
+        f"## 6. Quy trình & lệnh chuẩn của hệ thống (chi tiết: `{os.path.join(kit, 'PIPELINE.md')}`)",
+        (f"- Viết `work/plan.py` rồi chạy trong `work/`: `python plan.py` (ghi `{plan_json}`), sửa hết `[WARN]`."
+         if has_plan_py else f"- Viết `{plan_json}` theo đúng font, màu sắc, vị trí trong `style.md` của skill này."),
+        f"- Đo âm lượng quanh điểm cắt: `python \"{os.path.join(kit, 'onset.py')}\" <giây_đầu> <giây_cuối> ...`",
+        f"- Kiểm tra `plan.json` (Safe-Zone, va chạm, tương phản, đè người, khoảng đen; `plan.py` tự chạy sẵn): `python \"{os.path.join(kit, 'audit.py')}\" \"{plan_json}\"`",
+        f"- Ảnh xem trước plan trên khung hình thật (chạy trong `work/`, ghi `preview_*.jpg`): `python \"{os.path.join(kit, 'preview.py')}\" \"{plan_json}\"`",
+        f"- Dựng CapCut: `node \"{capcut_tool}\" build \"{plan_json}\"`",
+        f"- Render video demo (Remotion, 1080x1920 30fps như bản xuất) kèm ảnh kiểm duyệt `work/demo_qa_*.jpg`: `node \"{render_mjs}\" \"{plan_json}\" \"{demo_mp4}\" --draft`",
+    ]
 
     open(os.path.join(work_dir, "prep_summary.md"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
 

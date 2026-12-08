@@ -32,6 +32,9 @@ emit({ event: 'step_update', step_update: { conversation_id, step_index: 2, stat
 if (prompt.includes('MODE_ERROR')) {
   emit({ event: 'result', result: { conversation_id, status: 'ERROR', response: '', error: 'agy lỗi thử nghiệm', usage } });
   process.exit(1);
+} else if (prompt.includes('MODE_PROGRESS_ONLY')) {
+  emit({ event: 'step_update', step_update: { conversation_id, step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: '[TIEN_DO 60% | Chụp ảnh preview]' } });
+  emit({ event: 'result', result: { conversation_id, status: 'SUCCESS', response: '[TIEN_DO 60% | Chụp ảnh preview]', usage } });
 } else if (prompt.includes('MODE_EMPTY')) {
   emit({ event: 'result', result: { conversation_id, status: 'SUCCESS', response: '', usage } });
 } else if (prompt.includes('MODE_NO_VIDEO')) {

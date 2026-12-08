@@ -1,5 +1,6 @@
 // Every account sees the same screens; signing in or out reloads the page.
 const ME = await fetch('/api/me').then((res) => res.json()).catch(() => ({ authenticated: false }));
+const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
 const API_BASE = '/api';
 const EDITOR = 'Agent';
 // Must match REPORT_SEPARATOR in src/claude.js: the agent's report puts its technical part after this line.
@@ -28,6 +29,8 @@ const SESSION_PAGE_SIZE = 5;
 
 const state = {
   authed: false,
+  isAdmin: false,
+  local: false,
   styles: {},
   styleHints: {},
   runners: {},
@@ -442,7 +445,7 @@ function showLogin() {
   clearTimeout(pollTimer);
   if (dialog.open) dialog.close();
   const error = errorBox();
-  const username = h('input', { name: 'username', autocomplete: 'username', required: true, autocapitalize: 'none', spellcheck: false });
+  const username = h('input', { name: 'username', autocomplete: 'username', placeholder: 'admin', required: true, autocapitalize: 'none', spellcheck: false });
   const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   const eyeIcon = h('span', { style: 'display:inline-flex' }, icon('eye'));
   const eyeBtn = h('button', {
@@ -615,7 +618,7 @@ async function show() {
   const hash = location.hash || '#/orders';
   const order = hash.match(/^#\/orders\/(\d+)(\/edit)?$/);
   try {
-    if (hash === '#/theme') showTheme();
+    if (hash === '#/theme') await showTheme();
     else if (hash === '#/sessions') await showSessions();
     else if (hash === '#/skills') await showSkills();
     else if (order?.[2]) await showOrderEdit(order[1]);
@@ -800,6 +803,39 @@ function renderSheet(orders, totalCount = orders.length, onResetFilter, paginati
 }
 
 // Browses the shared source library on the server; picked files are copied into the order, not uploaded.
+// Admin controls for the source library folder, shared by the library dialog and Settings.
+// The pick button opens a dialog on the server machine, so it is offered only to a browser on that machine.
+function libraryFolderControls(err, onSaved, pickClass) {
+  const save = async (nextPath) => {
+    err.hidden = true;
+    try {
+      const res = await api('/settings/library', { method: 'PATCH', body: { path: nextPath } });
+      state.library = Boolean(res.configured);
+      showToast({ title: 'Đã lưu thư mục kho', body: res.sourceLibrary || 'Đã bỏ chọn thư mục kho.', tone: 'done' });
+      await onSaved(res);
+    } catch (e) {
+      showError(err, e);
+    }
+  };
+  const pickBtn = state.local ? h('button', {
+    type: 'button',
+    class: pickClass,
+    onclick: async () => {
+      pickBtn.disabled = true;
+      err.hidden = true;
+      try {
+        const res = await api('/settings/pick-folder', { method: 'POST', body: {} });
+        if (!res.cancelled && res.path) await save(res.path);
+      } catch (e) {
+        showError(err, e);
+      } finally {
+        pickBtn.disabled = false;
+      }
+    },
+  }, icon('folder'), 'Chọn thư mục…') : null;
+  return { save, pickBtn };
+}
+
 async function openLibrary(onPick) {
   const chosen = new Map();
   const error = errorBox();
@@ -810,6 +846,41 @@ async function openLibrary(onPick) {
     add.disabled = !chosen.size;
     add.textContent = chosen.size ? `Thêm ${chosen.size} file` : 'Thêm file đã chọn';
   };
+
+  let configOpen = false;
+  const pathInput = h('input', {
+    type: 'text',
+    placeholder: IS_MAC ? '/Users/ten-ban/Movies/Kho-video' : 'D:\\Kho-video',
+  });
+  const configBar = h('div', { class: 'library-config', hidden: true });
+  const changeBtn = state.isAdmin ? h('button', {
+    type: 'button',
+    class: 'ghost small',
+    onclick: () => {
+      configOpen = !configOpen;
+      configBar.hidden = !configOpen;
+      if (configOpen) pathInput.focus();
+    },
+  }, icon('folder'), 'Đổi thư mục kho') : null;
+
+  if (state.isAdmin) {
+    const { save, pickBtn } = libraryFolderControls(error, async () => {
+      chosen.clear();
+      sync();
+      configOpen = false;
+      configBar.hidden = true;
+      await open('');
+    }, 'primary small');
+    const saveBtn = h('button', {
+      type: 'button',
+      class: 'ghost small',
+      onclick: () => save(pathInput.value),
+    }, 'Lưu');
+    configBar.replaceChildren(
+      h('div', { class: 'library-config-label' }, 'Thư mục kho source', h('span', { class: 'muted' }, ' · áp dụng ngay')),
+      h('div', { class: 'row library-config-row' }, pathInput, pickBtn, saveBtn));
+  }
+
   const open = async (dir) => {
     error.hidden = true;
     let data;
@@ -819,10 +890,26 @@ async function openLibrary(onPick) {
       showError(error, err);
       return;
     }
+    if (typeof data.path === 'string') pathInput.value = data.path;
+    state.library = Boolean(data.configured);
+    if (!data.configured) {
+      crumbs.replaceChildren();
+      if (state.isAdmin) {
+        configOpen = true;
+        configBar.hidden = false;
+        if (changeBtn) changeBtn.replaceChildren(icon('folder'), 'Chọn thư mục kho');
+      }
+      list.replaceChildren(h('p', { class: 'muted small' }, state.isAdmin
+        ? 'Chưa chọn thư mục kho source. Bấm "Chọn thư mục trên máy..." ở trên hoặc dán đường dẫn thư mục rồi bấm Lưu.'
+        : 'Máy chủ chưa cấu hình thư mục kho source.'));
+      return;
+    }
+    if (changeBtn) changeBtn.replaceChildren(icon('folder'), 'Đổi thư mục kho');
     const parts = data.dir ? data.dir.split('/') : [];
     crumbs.replaceChildren(
       h('button', { type: 'button', class: 'link-button', onclick: () => open('') }, 'Kho'),
-      ...parts.flatMap((part, i) => [' / ', h('button', { type: 'button', class: 'link-button', onclick: () => open(parts.slice(0, i + 1).join('/')) }, part)]));
+      ...parts.flatMap((part, i) => [' / ', h('button', { type: 'button', class: 'link-button', onclick: () => open(parts.slice(0, i + 1).join('/')) }, part)]),
+      data.path ? h('span', { class: 'muted library-path', title: data.path }, data.path) : null);
     const files = data.items.filter((item) => item.type !== 'dir');
     const boxes = new Map();
     // "Select all" covers the files of this folder only; picks made in other folders stay as they are.
@@ -877,7 +964,10 @@ async function openLibrary(onPick) {
   dialog.replaceChildren(h('div', { class: 'stack library' },
     h('div', { class: 'storyboard-head' },
       h('h2', {}, 'Chọn từ kho source'),
-      h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: () => dialog.close() }, icon('close'))),
+      h('div', { class: 'row' },
+        changeBtn,
+        h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: () => dialog.close() }, icon('close')))),
+    configBar,
     crumbs,
     error,
     list,
@@ -955,7 +1045,7 @@ function rollInput(label, hint, iconName) {
       addFiles([...e.dataTransfer.files]);
     },
   }, fileInput, icon('upload'), 'Kéo file hoặc bấm để chọn');
-  const fromLibrary = state.library ? h('button', {
+  const fromLibrary = (state.library || state.isAdmin) ? h('button', {
     type: 'button',
     class: 'ghost small roll-library',
     onclick: () => openLibrary(addFiles),
@@ -1158,6 +1248,8 @@ function orderForm(order, onDone) {
     placeholder: 'Ví dụ: BANLETAIKHO, bồn cầu VF-1862, Eco-X, 3.990.000đ, 123 Nguyễn Trãi',
   }, order?.glossary ?? '');
   const review = h('input', { type: 'checkbox', name: 'storyboard_review', checked: Boolean(order?.storyboard_review) });
+  // Off by default: the video is edited and exported on the web; CapCut is only an extra copy to edit there.
+  const capcutExport = h('input', { type: 'checkbox', name: 'capcut_export', checked: Boolean(order?.capcut_export), disabled: !state.capcut });
   const aRoll = rollInput('A-roll', 'cảnh người nói', 'video');
   const bRoll = rollInput('B-roll', 'cảnh chèn', 'film');
   const voice = rollInput('Giọng đọc', 'file ghi âm, tuỳ chọn', 'mic');
@@ -1226,6 +1318,7 @@ function orderForm(order, onDone) {
         ...(runnerSelect ? { runner: runnerSelect.value } : {}),
         brief: prompt.value,
         ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
+        capcut_export: capcutExport.checked,
       };
       try {
         const saved = await api(order ? `/orders/${order.id}` : '/orders', { method: order ? 'PATCH' : 'POST', body });
@@ -1260,9 +1353,15 @@ function orderForm(order, onDone) {
       h('label', { for: glossaryId }, 'Tên riêng, mã sản phẩm, giá (tuỳ chọn)'),
       helpTip('Nhập tên thương hiệu, mã sản phẩm, giá… (cách nhau bằng dấu phẩy) để AI nhận diện giọng nói và viết đúng chính tả.')),
     glossary) : null,
-  review ? h('div', { class: 'check-field' },
-    h('label', { class: 'check-label' }, review, h('span', {}, 'Duyệt kịch bản trước khi dựng')),
-    helpTip(`${runnerName()} sẽ lên kịch bản trước để bạn xem và duyệt, rồi mới dựng video.`)) : null,
+  h('div', { class: 'check-fields' },
+    review ? h('div', { class: 'check-field' },
+      h('label', { class: 'check-label' }, review, h('span', {}, 'Duyệt kịch bản trước khi dựng')),
+      helpTip(`${runnerName()} sẽ lên kịch bản trước để bạn xem và duyệt, rồi mới dựng video.`)) : null,
+    h('div', { class: 'check-field' },
+      h('label', { class: 'check-label' }, capcutExport, h('span', {}, 'Xuất thêm project CapCut')),
+      helpTip(state.capcut
+        ? 'Ngoài video trên web, làm thêm một project CapCut để sửa tiếp trong CapCut. Hiệu ứng nào CapCut không có sẽ được đổi sang hiệu ứng gần nhất.'
+        : 'Máy chủ chưa cài CapCut nên không xuất được project CapCut. Video vẫn được làm, sửa và xuất MP4 trên web như thường.'))),
   error,
   progressLabel,
   progress,
@@ -1553,6 +1652,28 @@ function renderDemo(order) {
   ];
 }
 
+// The toolbar's main group, Chỉnh sửa then Xuất MP4 last. The export overwrites output/demo.mp4, so the demo player shows and downloads it.
+function renderExportActions(order) {
+  const r = order.render;
+  if (!r?.available || ACTIVE.includes(order.status)) return [];
+  const job = r.job;
+  const start = act(job?.active ? `Đang xuất ${job.progress ?? 0}%` : 'Xuất MP4', async () => {
+    await api(`/orders/${order.id}/render`, { method: 'POST' });
+    await reloadOrder();
+  }, r.final && !r.final.stale ? 'small' : 'primary small');
+  start.disabled = Boolean(job?.active);
+  if (r.final?.stale && !job?.active) start.title = 'Đã sửa sau khi dựng video: bấm để dựng lại video theo bản sửa.';
+  return [
+    h('a', { class: 'button small', href: `/editor.html#${order.id}`, title: 'Sửa chữ, cắt ghép, hiệu ứng, âm thanh ngay trên web' }, 'Chỉnh sửa'),
+    job?.status === 'failed' ? h('span', { class: 'error small', title: job.error ?? '' }, 'Xuất MP4 lỗi') : null,
+    job?.active ? act('Huỷ xuất', async () => {
+      await api(`/orders/${order.id}/render/cancel`, { method: 'POST' });
+      await reloadOrder();
+    }, 'small') : null,
+    start,
+  ];
+}
+
 const formatWhen = (iso) => new Date(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
 
 // Earlier demos kept before each run; any of them can be watched or put back.
@@ -1625,19 +1746,25 @@ function openStoryboard(order) {
       h('span', { class: 'small muted' }, 'Bấm để đổi sang cảnh dự phòng:'),
       h('div', { class: 'beat-alt-row' }, buttons));
   };
-  const beats = board.beats.map((beat, i) => h('li', { class: 'beat' },
+  const row = (label, ...content) => h('div', { class: 'beat-row' }, h('span', { class: 'beat-label' }, label), h('div', { class: 'beat-val' }, ...content));
+  const beats = board.beats.map((beat, i) => h('li', { class: 'beat', id: `beat-${i + 1}` },
     beat.thumb ? h('img', { src: thumbUrl(i + 1), alt: `Nhịp ${i + 1}`, loading: 'lazy' }) : h('div', { class: 'beat-thumb-empty' }),
     h('div', { class: 'beat-body' },
       h('div', { class: 'beat-head' },
-        h('strong', {}, `${i + 1}. ${BEAT_ROLES[beat.role] ?? beat.role ?? ''}`),
-        h('span', { class: 'muted small' }, ` ${Number(beat.s).toFixed(1)}s–${Number(beat.e).toFixed(1)}s`)),
+        h('span', { class: 'beat-num' }, String(i + 1)),
+        h('strong', {}, BEAT_ROLES[beat.role] ?? beat.role ?? ''),
+        h('span', { class: 'beat-time' }, `${Number(beat.s).toFixed(1)}s – ${Number(beat.e).toFixed(1)}s · ${(beat.e - beat.s).toFixed(1)}s`)),
       beat.line ? h('p', { class: 'beat-line' }, `“${beat.line}”`) : null,
-      beat.intent ? h('p', { class: 'muted small' }, beat.intent) : null,
-      beat.on_screen?.length ? h('p', { class: 'small' }, 'Chữ: ', beat.on_screen.join(' · ')) : null,
+      beat.intent ? h('p', { class: 'beat-intent' }, beat.intent) : null,
+      beat.on_screen?.length ? row('Chữ hiện', beat.on_screen.map((t) => h('span', { class: 'chip' }, t))) : null,
       (beat.shots ?? []).length
-        ? h('ul', { class: 'beat-shots small' }, beat.shots.map((shot) => h('li', {}, `B-roll #${shot.clip} (${shot.s}–${shot.e}s): ${shot.why ?? ''}`)))
-        : h('p', { class: 'small muted' }, 'Hình: người nói'),
+        ? row('Cảnh quay', h('ul', { class: 'beat-shots' }, beat.shots.map((shot) => h('li', {},
+          h('span', { class: 'chip chip-clip' }, `#${shot.clip}`),
+          h('span', { class: 'shot-time' }, `${shot.s}–${shot.e}s`),
+          shot.why ? h('span', { class: 'shot-why' }, shot.why) : null))))
+        : row('Cảnh quay', h('span', { class: 'muted' }, 'Người nói (A-roll)')),
       altPicker(beat, i))));
+  const total = Math.max(...board.beats.map((b) => Number(b.e) || 0), 0.1);
 
   const note = h('textarea', { rows: 2, 'aria-label': 'Góp ý kịch bản', placeholder: 'Góp ý để sửa kịch bản, hoặc ghi chú thêm khi duyệt…' });
   const error = errorBox();
@@ -1662,12 +1789,14 @@ function openStoryboard(order) {
     h('div', { class: 'storyboard-head' },
       h('h2', {}, `Kịch bản dựng (${board.beats.length} nhịp)`),
       h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: () => dialog.close() }, icon('close'))),
-    board.message ? h('p', {}, h('strong', {}, 'Thông điệp: '), board.message) : null,
-    board.audience ? h('p', { class: 'muted small' }, 'Người xem: ', board.audience) : null,
+    h('div', { class: 'sb-summary' },
+      board.message ? h('p', {}, h('strong', {}, 'Thông điệp: '), board.message) : null,
+      board.audience ? h('p', { class: 'muted small' }, h('strong', {}, 'Người xem: '), board.audience) : null,
+      h('p', { class: 'muted small' }, `Tổng ${total.toFixed(1)}s · ${board.beats.length} nhịp`)),
     (check.errors ?? []).length ? h('p', { class: 'error small' }, `Kiểm tra còn lỗi: ${check.errors.join(' · ')}`) : null,
     (check.warnings ?? []).length ? h('p', { class: 'muted small' }, `Lưu ý: ${check.warnings.join(' · ')}`) : null,
     h('ol', { class: 'beats' }, beats),
-    waiting ? h('div', { class: 'stack' },
+    waiting ? h('div', { class: 'stack sb-footer' },
       note,
       error,
       h('div', { class: 'row end' },
@@ -1781,24 +1910,37 @@ function renderDenials(order) {
     h('pre', {}, order.denials.map((d) => `${d.tool}: ${d.input}`).join('\n')));
 }
 
+// Three groups: risky and rare on the left, viewing in the middle, the main work on the right with Xuất MP4 last.
 function renderOrderActions(order) {
   const id = order.id;
   const waiting = order.status === 'storyboard';
+  const group = (...items) => (items.some(Boolean) ? h('div', { class: 'row' }, ...items) : null);
   return [
-    order.storyboard ? act(waiting ? 'Duyệt kịch bản' : `Xem kịch bản (${order.storyboard.beats.length} nhịp)`,
-      () => openStoryboard(page.order), waiting ? 'primary small' : 'small') : null,
-    order.versions?.length ? act(`Các bản trước (${order.versions.length})`, () => openVersions(page.order), 'small') : null,
-    FINISHED.includes(order.status) || order.status === 'storyboard' ? act('Làm lại từ đầu', async () => {
-      const warning = order.messages.length ? ' Cuộc trò chuyện sửa sẽ bị xoá.' : '';
-      if (!await ask(`Quay về bước chờ duyệt để chạy lại theo yêu cầu ban đầu?${warning}`, 'Làm lại')) return;
-      await api(`/orders/${id}/reopen`, { method: 'POST' });
-      await reloadOrder();
-    }, 'small') : null,
-    order.status !== 'running' ? act('Xoá order', async () => {
-      if (!await ask(`Xoá order "${order.title}"? File upload và sản phẩm trong app sẽ bị xoá.`, 'Xoá order', true)) return;
-      await api(`/orders/${id}`, { method: 'DELETE' });
-      location.hash = '#/orders';
-    }, 'danger-outline small') : null,
+    group(
+      FINISHED.includes(order.status) || waiting ? act('Làm lại từ đầu', async () => {
+        const warning = order.messages.length ? ' Cuộc trò chuyện sửa sẽ bị xoá.' : '';
+        if (!await ask(`Quay về bước chờ duyệt để chạy lại theo yêu cầu ban đầu?${warning}`, 'Làm lại')) return;
+        await api(`/orders/${id}/reopen`, { method: 'POST' });
+        await reloadOrder();
+      }, 'small') : null,
+      order.status !== 'running' ? act('Xoá order', async () => {
+        if (!await ask(`Xoá order "${order.title}"? File upload và sản phẩm trong app sẽ bị xoá.`, 'Xoá order', true)) return;
+        await api(`/orders/${id}`, { method: 'DELETE' });
+        location.hash = '#/orders';
+      }, 'danger-outline small') : null),
+    group(
+      order.storyboard ? act(waiting ? 'Duyệt kịch bản' : `Xem kịch bản (${order.storyboard.beats.length} nhịp)`,
+        () => openStoryboard(page.order), waiting ? 'primary small' : 'small') : null,
+      order.versions?.length ? act(`Các bản trước (${order.versions.length})`, () => openVersions(page.order), 'small') : null,
+      state.capcut && !order.capcut_export && order.render?.available && !ACTIVE.includes(order.status) ? act('Xuất project CapCut', async () => {
+        const done = await api(`/orders/${id}/capcut/export`, { method: 'POST' });
+        const name = done.capcut_name ?? `Order ${id}`;
+        showToast(done.capcut_status === 'waiting'
+          ? { title: 'Đã xuất project CapCut', body: `Đóng hẳn CapCut để project "${name}" được cài vào.`, tone: 'done' }
+          : { title: 'Đã xuất project CapCut', body: `Mở CapCut để sửa tiếp project "${name}".`, tone: 'done' });
+        await reloadOrder();
+      }, 'small') : null),
+    group(...renderExportActions(order)),
   ];
 }
 
@@ -2534,7 +2676,7 @@ async function showOrder(id) {
     chatStatus: slot('chat-status'),
     composer: slot(''),
     denials: slot('stack'),
-    actions: slot('row end order-toolbar'),
+    actions: slot('order-toolbar'),
     timeline: createTimeline(order.id),
   };
   page = current;
@@ -2586,7 +2728,7 @@ function updateOrder(order) {
   patch(page.composer, `${FINISHED.includes(order.status) && Boolean(order.started_at)}|${order.messages.length}`, () => renderComposer(order));
   if (page.composer.firstChild) page.syncComposer?.();
   patch(page.denials, JSON.stringify(order.denials), () => renderDenials(order));
-  patch(page.actions, `${order.status}|${order.messages.length}|${order.capcut_status ?? ''}|${order.style ?? ''}|${order.storyboard?.beats.length ?? ''}|${order.versions?.length ?? 0}`, () => renderOrderActions(order));
+  patch(page.actions, JSON.stringify([order.status, order.messages.length, order.capcut_status, order.capcut_export, order.style, order.storyboard?.beats.length, order.versions?.length, order.render]), () => renderOrderActions(order));
 }
 
 // Skills
@@ -2735,7 +2877,7 @@ function sampleVideoInput() {
     },
   }, fileInput, icon('upload'), 'Kéo video mẫu hoặc bấm để chọn');
 
-  const pathInput = h('input', { placeholder: 'D:\\Video\\thanh-pham-mau.mp4' });
+  const pathInput = h('input', { placeholder: '/Users/.../mau.mp4 hoặc D:\\Video\\thanh-pham-mau.mp4' });
   const section = h('section', { class: 'roll' },
     h('h3', {},
       'Video thành phẩm mẫu',
@@ -2769,7 +2911,7 @@ function renderLearnCard(projectsData, onLearned) {
       `${p.name} (${p.durationSeconds}s${p.width ? `, ${p.width}x${p.height}` : ''})${p.encrypted ? ' [Đã mã hoá]' : ''}`)));
   const projectDir = h('input', {
     required: true,
-    placeholder: 'Dán đường dẫn thư mục project CapCut (có draft_content.json)',
+    placeholder: 'Dán đường dẫn thư mục project CapCut (có draft_content.json hoặc draft_info.json)',
   });
   const skillId = h('input', { placeholder: 'Ví dụ: editshopabc (để trống sẽ tự tạo từ tên)' });
   const label = h('input', { placeholder: 'Ví dụ: Shop ABC (review nhanh)' });
@@ -3149,12 +3291,91 @@ async function showSessions() {
   updateSessions(items);
 }
 
-function showTheme() {
-  const container = h('div', { class: 'card theme-card' });
+async function showTheme() {
+  const settings = await api('/settings').catch(() => ({ isAdmin: Boolean(state.isAdmin), local: Boolean(state.local), sourceLibrary: '', sourceLibraryValid: false, usingDefaultPassword: false }));
+  const cards = [];
+  const head = (title, desc) => h('div', { class: 'settings-head' }, h('h2', {}, title), desc ? h('p', { class: 'muted small' }, desc) : null);
+
+  if (settings.isAdmin) {
+    // 1. Source library folder card
+    const libErr = errorBox();
+    const libInput = h('input', {
+      type: 'text',
+      value: settings.sourceLibrary || '',
+      placeholder: IS_MAC ? '/Users/ten-ban/Movies/Kho-video' : 'D:\\Kho-video',
+    });
+    const libStatus = h('div');
+    const updateLibStatus = (p, valid) => {
+      libStatus.className = `settings-status ${p && valid ? 'ok' : 'warn'}`;
+      libStatus.textContent = p
+        ? (valid ? `Đang dùng: ${p}` : `Thư mục không tồn tại: ${p}`)
+        : 'Chưa chọn thư mục kho. Có thể chọn ở đây hoặc lúc bấm "Chọn từ kho" khi tạo order.';
+    };
+    updateLibStatus(settings.sourceLibrary, settings.sourceLibraryValid);
+
+    const { save: saveLib, pickBtn: pickLibBtn } = libraryFolderControls(libErr, (res) => {
+      libInput.value = res.sourceLibrary;
+      updateLibStatus(res.sourceLibrary, res.configured);
+    }, 'primary');
+
+    cards.push(h('section', { class: 'card settings-card' },
+      head('Thư mục kho source', 'Video/ảnh cho nút "Chọn từ kho" khi tạo order và trong trình chỉnh sửa. Đổi xong áp dụng ngay.'),
+      libErr,
+      h('div', { class: 'row library-config-row' },
+        libInput,
+        pickLibBtn,
+        h('button', { type: 'button', class: 'ghost', onclick: () => saveLib(libInput.value) }, 'Lưu'),
+        h('button', { type: 'button', class: 'ghost', onclick: () => saveLib('') }, 'Bỏ chọn')),
+      libStatus));
+
+    // 2. Admin password card
+    const pwErr = errorBox();
+    const curPw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+    const newPw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 4, maxlength: 128, required: true });
+    const confirmPw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 4, maxlength: 128, required: true });
+    const defaultNote = h('div', { class: 'settings-status warn', hidden: !settings.usingDefaultPassword },
+      'Đang dùng mật khẩu mặc định (123456). Dùng trên máy cá nhân thì không cần đổi; nếu mở web cho người khác truy cập từ xa hãy đổi sang mật khẩu riêng.');
+
+    cards.push(h('form', {
+      class: 'card settings-card',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        pwErr.hidden = true;
+        if (newPw.value !== confirmPw.value) {
+          showError(pwErr, new Error('Mật khẩu mới nhập lại chưa khớp.'));
+          return;
+        }
+        try {
+          await api('/settings/password', {
+            method: 'POST',
+            body: { currentPassword: curPw.value, newPassword: newPw.value },
+          });
+          curPw.value = '';
+          newPw.value = '';
+          confirmPw.value = '';
+          defaultNote.hidden = true;
+          showToast({ title: 'Đã đổi mật khẩu', body: 'Mật khẩu mới có hiệu lực ngay từ lần đăng nhập tới.', tone: 'done' });
+        } catch (err) {
+          showError(pwErr, err);
+        }
+      },
+    },
+    head('Đổi mật khẩu Admin', 'Mật khẩu mới dùng từ lần đăng nhập tới.'),
+    defaultNote,
+    pwErr,
+    h('div', { class: 'settings-pw-grid' },
+      h('label', { class: 'field' }, h('span', {}, 'Mật khẩu hiện tại'), curPw),
+      h('label', { class: 'field' }, h('span', {}, 'Mật khẩu mới (tối thiểu 4 ký tự)'), newPw),
+      h('label', { class: 'field' }, h('span', {}, 'Nhập lại mật khẩu mới'), confirmPw)),
+    h('div', { class: 'row end' }, h('button', { type: 'submit', class: 'primary' }, 'Đổi mật khẩu'))));
+  }
+
+  // 3. Theme palette card
+  const themeCard = h('section', { class: 'card settings-card' });
   const renderGrid = () => {
     const active = currentTheme();
-    container.replaceChildren(
-      h('div', { class: 'theme-title' }, 'Lựa chọn màu sắc bạn muốn hiển thị trên phần mềm'),
+    themeCard.replaceChildren(
+      head('Màu giao diện', 'Bấm một ô màu là áp ngay cho toàn bộ web.'),
       h('div', { class: 'bo-mau' }, THEMES.map((t) => {
         const isOn = t.key === active;
         return h('button', {
@@ -3171,14 +3392,12 @@ function showTheme() {
           h('span', { style: `background:${t.dark}` }),
           isOn ? h('span', { class: 'dau-chon', 'aria-hidden': 'true' }, icon('check')) : null),
         h('span', { class: 'ten' }, `${t.name}${isOn ? ' - hiện tại' : ''}`));
-      })),
-      h('div', { class: 'muted theme-note' },
-        'Bấm một ô màu là áp ngay cho toàn bộ web. Mở thử: ',
-        h('a', { href: '#/orders' }, 'Order video'),
-        ' · ', h('a', { href: '#/sessions' }, 'Quản lý phiên')));
+      })));
   };
+  cards.push(themeCard);
+
   page = { kind: 'theme' };
-  shell(container, { title: 'Giao diện', navKey: 'theme' });
+  shell(h('div', { class: 'settings-page' }, ...cards), { title: 'Cài đặt', navKey: 'theme' });
   renderGrid();
 }
 
@@ -3189,7 +3408,7 @@ async function poll() {
   try {
     let fetchedOrders = null;
     if (current?.kind === 'order') {
-      if (ACTIVE.includes(current.order.status)) {
+      if (ACTIVE.includes(current.order.status) || current.order.render?.job?.active) {
         const order = await api(`/orders/${current.id}`);
         if (page === current) updateOrder(order);
       }
@@ -3242,17 +3461,22 @@ async function start() {
   let initialOrders = [];
   let runnersInfo = { runners: {}, default: 'claude' };
   let library;
-  [state.styles, state.styleHints, runnersInfo, { zalo: state.zalo }, library, initialOrders] = await Promise.all([
+  let settingsInfo;
+  [state.styles, state.styleHints, runnersInfo, { zalo: state.zalo }, library, settingsInfo, initialOrders] = await Promise.all([
     api('/styles'),
     api('/style-hints'),
     api('/runners'),
     api('/contact'),
     api('/library').catch(() => ({ configured: false })),
+    api('/settings').catch(() => ({ isAdmin: false, local: false })),
     api('/orders').catch(() => []),
   ]);
   state.library = Boolean(library.configured);
+  state.isAdmin = Boolean(settingsInfo.isAdmin);
+  state.local = Boolean(settingsInfo.local);
   state.runners = runnersInfo.runners ?? {};
   state.defaultRunner = runnersInfo.default ?? 'claude';
+  state.capcut = Boolean(runnersInfo.capcut);
   syncGlobalOrders(initialOrders);
   const hash = location.hash || '#/orders';
   if (hash === '#/orders' || !hash.match(/^#\/(theme|sessions|skills|orders\/\d+)/)) {

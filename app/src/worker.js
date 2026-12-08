@@ -4,8 +4,9 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, wantsCapcut } from './claude.js';
 import { loadSkills } from './skills.js';
+import { editSummary } from './editor.js';
 import { outputFingerprint, saveVersion } from './versions.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,11 +51,22 @@ function childEnv() {
 }
 
 function killTree(child) {
+  if (!child?.pid) return;
   if (process.platform === 'win32') {
     const res = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
     if (res.status !== 0) child.kill();
   } else {
-    child.kill('SIGTERM');
+    // Spawned detached on POSIX so -pid signals the whole process group (claude/python/ffmpeg/Chromium).
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      try { child.kill('SIGTERM'); } catch { /* already exited */ }
+    }
+    const force = setTimeout(() => {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already exited */ }
+    }, 3000);
+    force.unref();
+    child.once('close', () => clearTimeout(force));
   }
 }
 
@@ -127,7 +139,33 @@ function describeEvent(event) {
   return null;
 }
 
-export function createWorker(db, config) {
+const readJson = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+// What changed by hand since the agent's last run, for its next revision prompt.
+function handEdits(dir) {
+  const summary = editSummary(readJson(path.join(dir, 'work', 'plan.agent.json')), readJson(path.join(dir, 'capcut', 'plan.json')));
+  return summary || '(không tóm tắt được: tự so `work/plan.agent.json` với `capcut/plan.json`)';
+}
+
+// The plan as the agent left it; the editor's saves are compared against this copy.
+function keepAgentPlan(dir) {
+  const plan = path.join(dir, 'capcut', 'plan.json');
+  if (!fs.existsSync(plan)) return;
+  try {
+    fs.mkdirSync(path.join(dir, 'work'), { recursive: true });
+    fs.copyFileSync(plan, path.join(dir, 'work', 'plan.agent.json'));
+  } catch (err) {
+    console.error(`Không lưu được bản plan của agent (${dir}):`, err);
+  }
+}
+
+export function createWorker(db, config, { renders } = {}) {
   const running = new Map();
   let stopped = false;
 
@@ -194,9 +232,12 @@ export function createWorker(db, config) {
   }
 
   // Returns true when the order went back in the queue to produce the project it still owes.
+  const capcutWanted = (order) => wantsCapcut(order, resolveSkillForOrder(order, { skillsDir: config.skillsDir }).skill);
+
   function settleCapcut(orderId) {
     if (!config.capcutDrafts) return false;
     const order = getOrder.get(orderId);
+    if (!capcutWanted(order)) return false;
     const staged = stagedDraftFile(stageOf(orderId));
     const hash = fs.existsSync(staged) ? sha256File(staged) : null;
     // Preprocess seeds a raw draft before the agent starts; an unchanged hash means the real edit was never built.
@@ -248,6 +289,8 @@ export function createWorker(db, config) {
     const versionLabel = { first: 'Trước khi làm lại từ đầu', build: 'Trước khi dựng theo kịch bản', revision: `Trước lượt sửa: ${revision}` }[kind];
     let videoBefore = null;
     if (versionLabel) {
+      // An export of the plan this run is about to change would overwrite the agent's new demo.
+      renders?.cancel(order.id);
       try {
         saveVersion(dir, versionLabel);
         videoBefore = outputFingerprint(dir);
@@ -317,7 +360,11 @@ export function createWorker(db, config) {
           }
         }
         if (kind === 'build' && status === 'done') setStoryboard.run('built', order.id);
-        if (status === 'done') settleCapcut(order.id);
+        if (status === 'done') {
+          settleCapcut(order.id);
+          keepAgentPlan(dir);
+          db.prepare('UPDATE orders SET plan_edited_at = NULL WHERE id = ?').run(order.id);
+        }
       }
       log.end();
       running.delete(order.id);
@@ -340,20 +387,26 @@ export function createWorker(db, config) {
     };
 
     const bin = resolveRunnerBin(config, runner);
-    const launchAgent = () => {
-      if (state.cancelled || state.timedOut || stopped) return done(null, 1);
-      saveStep.run(kind === 'revision' ? 'Đọc góp ý và sửa'
-        : kind === 'build' ? 'Dựng theo kịch bản đã duyệt'
-          : stopsAtStoryboard ? 'Viết kịch bản dựng'
-            : 'Đọc yêu cầu và lên kế hoạch', order.id);
+    const MAX_AGY_AUTO_RESUMES = 3;
+    let agyResumeCount = 0;
 
-      if (!isRevision) {
-        const staged = stagedDraftFile(stageOf(order.id));
-        const seedHash = fs.existsSync(staged) ? sha256File(staged) : null;
-        saveCapcutSeed.run(seedHash && seedHash !== order.capcut_stage_hash ? seedHash : null, order.id);
+    const launchAgent = (autoResumePrompt = null) => {
+      if (state.cancelled || state.timedOut || stopped) return done(null, 1);
+      if (!autoResumePrompt) {
+        saveStep.run(kind === 'revision' ? 'Đọc góp ý và sửa'
+          : kind === 'build' ? 'Dựng theo kịch bản đã duyệt'
+            : stopsAtStoryboard ? 'Viết kịch bản dựng'
+              : 'Đọc yêu cầu và lên kế hoạch', order.id);
+
+        if (!isRevision) {
+          const staged = stagedDraftFile(stageOf(order.id));
+          const seedHash = fs.existsSync(staged) ? sha256File(staged) : null;
+          saveCapcutSeed.run(seedHash && seedHash !== order.capcut_stage_hash ? seedHash : null, order.id);
+        }
       }
 
-      const args = buildArgs(order, files, config, dir, isRevision, runner);
+      const runOrder = autoResumePrompt ? { ...order, session_id: state.sessionId } : order;
+      const args = buildArgs(runOrder, files, config, dir, Boolean(autoResumePrompt) || isRevision, runner);
       const isScript = bin.endsWith('.js');
       const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
       const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : args, {
@@ -362,25 +415,42 @@ export function createWorker(db, config) {
           ...childEnv(),
           CAPCUT_DRAFTS: path.join(dir, 'capcut'),
           ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
+          SKILLKIT_DIR,
           ...(config.pythonBin ? { PYTHON_BIN: config.pythonBin } : {}),
         },
         windowsHide: true,
+        detached: process.platform !== 'win32',
         ...(isBatch ? { shell: true } : {}),
       });
       state.child = child;
 
-      const promptOptions = { skillsDir: config.skillsDir, pythonBin: config.pythonBin, runner };
-      const promptText = kind === 'first' ? buildPrompt(order, files, outputDir, promptOptions)
+      const planEdits = kind === 'revision' && order.plan_edited_at ? handEdits(dir) : null;
+      const promptOptions = { skillsDir: config.skillsDir, pythonBin: config.pythonBin, runner, planEdits };
+      const promptText = autoResumePrompt || (kind === 'first' ? buildPrompt(order, files, outputDir, promptOptions)
         : kind === 'revision' ? buildRevisionPrompt(order, files, outputDir, revision, promptOptions)
-          : buildStoryboardPrompt(order, files, outputDir, revision, promptOptions);
+          : buildStoryboardPrompt(order, files, outputDir, revision, promptOptions));
+      let agyStoppedOnProgress = false;
       child.on('error', (err) => done(err));
-      child.on('close', (code) => done(null, code));
+      child.on('close', (code) => {
+        if (
+          runner === 'gemini' && code === 0 && agyStoppedOnProgress
+          && !state.cancelled && !state.timedOut && !stopped && !state.resultError && !state.sessionLost
+          && state.sessionId && agyResumeCount < MAX_AGY_AUTO_RESUMES
+        ) {
+          agyResumeCount += 1;
+          log.write(`[Hệ thống] Gemini dừng sớm sau dòng báo tiến độ (lần ${agyResumeCount}/${MAX_AGY_AUTO_RESUMES}), tự động tiếp tục...\n`);
+          launchAgent('Bạn vừa chỉ in dòng [TIEN_DO ...] mà chưa gọi tool nên phiên bị dừng giữa chừng. Hãy tiếp tục thực hiện ngay bước tiếp theo bằng tool cho đến khi hoàn tất toàn bộ yêu cầu và trả báo cáo cuối.');
+          return;
+        }
+        done(null, code);
+      });
       child.stdin.on('error', () => {});
       child.stdin.end(formatRunnerInput(promptText, config, runner));
 
       let agyStepIndex = null;
       let agyStepText = '';
       let agyLastStep = '';
+      let agyLastStepRaw = '';
       let agyStarted = false;
       let stderrText = '';
 
@@ -418,6 +488,7 @@ export function createWorker(db, config) {
                 recordProgressMarks(agyStepText);
               }
               if (update.state === 'DONE') {
+                agyLastStepRaw = agyStepText;
                 const cleaned = agyStepText.replace(PROGRESS_MARK, '').trim();
                 if (cleaned) {
                   log.write(`${cleaned}\n`);
@@ -444,6 +515,10 @@ export function createWorker(db, config) {
               state.resultError = result.error || result.response || 'Gemini báo lỗi.';
             } else {
               state.resultText = result.response == null ? null : geminiReport(result.response, agyLastStep);
+              const tail = agyLastStepRaw || String(result.response ?? '');
+              const progressOnlyTail = Boolean(tail.match(PROGRESS_MARK)) && !tail.replace(PROGRESS_MARK, '').trim();
+              const missingVideo = (kind === 'build' || (kind === 'first' && !stopsAtStoryboard)) && !hasOutputVideo(outputDir);
+              agyStoppedOnProgress = progressOnlyTail && (!state.resultText || missingVideo);
             }
             return;
           }
@@ -532,15 +607,17 @@ export function createWorker(db, config) {
 
       log.write('[Hệ thống] Đang tiền xử lý media (seed, audio, Whisper, B-roll)...\n');
       saveStep.run('Hệ thống chuẩn bị media', order.id);
-      const prepChild = spawn(config.pythonBin || 'python', [prepScript], {
+      const prepChild = spawn(config.pythonBin || (process.platform === 'win32' ? 'python' : 'python3'), [prepScript], {
         cwd: workDir,
         env: {
           ...childEnv(),
           CAPCUT_DRAFTS: path.join(dir, 'capcut'),
           ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
+          SKILLKIT_DIR,
           PYTHONUTF8: '1',
         },
         windowsHide: true,
+        detached: process.platform !== 'win32',
       });
       state.child = prepChild;
       readline.createInterface({ input: prepChild.stdout }).on('line', (line) => {
@@ -604,6 +681,7 @@ export function createWorker(db, config) {
     refreshCapcut(id) {
       if (!config.capcutDrafts) return;
       const order = getOrder.get(id);
+      if (!capcutWanted(order)) return;
       const staged = stagedDraftFile(stageOf(id));
       if (!fs.existsSync(staged)) return;
       const hash = sha256File(staged);

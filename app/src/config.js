@@ -56,6 +56,7 @@ export function loadConfig(env = process.env) {
     agyModel: env.AGY_MODEL || '',
     capcutDrafts: capcutDrafts(env),
     maxConcurrent: Math.max(1, Number(env.MAX_CONCURRENT_ORDERS) || 1),
+    maxConcurrentRenders: Math.max(1, Number(env.MAX_CONCURRENT_RENDERS) || 1),
     orderTimeoutMs: Number(env.ORDER_TIMEOUT_MIN || 240) * 60_000,
     maxUploadBytes: Number(env.MAX_UPLOAD_MB || 20_480) * 1024 * 1024,
     zaloUrl: zaloUrl(env.ZALO_PHONE),

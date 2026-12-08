@@ -10,7 +10,22 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.stdout.reconfigure(encoding="utf-8")
 VIDEO = (".mp4", ".mov", ".m4v", ".webm")
-FONT = ImageFont.truetype("arial.ttf", 18)
+
+
+def _load_label_font(size=18):
+    for cand in ("arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Helvetica.ttc",
+                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(cand, size)
+        except OSError:
+            continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+FONT = _load_label_font(18)
 
 
 def collect_videos(inputs):

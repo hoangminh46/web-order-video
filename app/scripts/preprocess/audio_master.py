@@ -10,6 +10,7 @@ import math
 import os
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 VOICE_LUFS, VOICE_TP = -14.5, -1.5
 AMBIENT_LUFS = VOICE_LUFS - 10
@@ -23,6 +24,7 @@ DENOISE = "afftdn=nr=10"
 # After the denoise: lift quiet phrases and tame loud ones so one clip does not swing.
 LEVELLER = "dynaudnorm=f=300:g=15:m=4:p=0.9,acompressor=threshold=-22dB:ratio=3:attack=10:release=250"
 _delay = None
+_HAS_AUDIO_CACHE = {}
 
 
 def _ff(args):
@@ -35,9 +37,14 @@ def _db(v):
 
 
 def has_audio(path):
+    key = os.path.abspath(path)
+    if key in _HAS_AUDIO_CACHE:
+        return _HAS_AUDIO_CACHE[key]
     res = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type",
                           "-of", "csv=p=0", path], capture_output=True, text=True)
-    return bool(res.stdout.strip())
+    ok = bool(res.stdout.strip())
+    _HAS_AUDIO_CACHE[key] = ok
+    return ok
 
 
 def loudness(path, ss=None, t=None):
@@ -116,7 +123,8 @@ def mix_plan(plan, total, mix_wav):
     idx = 1
 
     for tr in plan.get("tracks", []):
-        if tr.get("type") not in ("video", "audio"):
+        # muted: speaker off in the web editor. A hidden video keeps its sound (as in CapCut); a hidden audio track is an older plan's mute.
+        if tr.get("type") not in ("video", "audio") or tr.get("muted") or (tr.get("hidden") and tr["type"] == "audio"):
             continue
         for it in tr.get("items", []):
             vol = float(it.get("volume") if "volume" in it else (1.0 if tr["type"] == "video" else 0.6))
@@ -163,15 +171,34 @@ def _tame_peaks(plan, out_dir, notes):
         return
     wav = os.path.join(out_dir, "_peak_check.wav")
     win = 2 * 4410  # 0.1 s of stereo float samples at 44.1 kHz
+    try:
+        import numpy as np
+        import soundfile as sf
+    except ImportError:
+        np = sf = None
     for _ in range(4):
         mix_plan(plan, total, wav)
-        a = array.array("f", subprocess.run(["ffmpeg", "-v", "error", "-i", wav, "-f", "f32le", "-"], capture_output=True).stdout)
         hot = []
-        for k in range(0, len(a), win):
-            chunk = a[k:k + win]
-            pk = max(max(chunk), -min(chunk))
-            if _db(pk) > MASTER_TP:
-                hot.append((k / win * 0.1, _db(pk) - MASTER_TP))
+        if sf is not None and np is not None:
+            data, _ = sf.read(wav, dtype="float32", always_2d=True)
+            flat = np.abs(data).ravel()
+            n_full = len(flat) // win
+            if n_full:
+                pks = flat[:n_full * win].reshape(n_full, win).max(axis=1)
+                for idx in np.flatnonzero(pks > 10 ** (MASTER_TP / 20)):
+                    hot.append((idx * 0.1, _db(float(pks[idx])) - MASTER_TP))
+            rem = flat[n_full * win:]
+            if len(rem):
+                pk = float(rem.max())
+                if _db(pk) > MASTER_TP:
+                    hot.append((n_full * 0.1, _db(pk) - MASTER_TP))
+        else:
+            a = array.array("f", subprocess.run(["ffmpeg", "-v", "error", "-i", wav, "-f", "f32le", "-"], capture_output=True).stdout)
+            for k in range(0, len(a), win):
+                chunk = a[k:k + win]
+                pk = max(max(chunk), -min(chunk))
+                if _db(pk) > MASTER_TP:
+                    hot.append((k / win * 0.1, _db(pk) - MASTER_TP))
         changed = False
         for it in sfx:
             over = max((o for t, o in hot if it["at"] < t + 0.1 and t < it["at"] + it["dur"]), default=0.0)
@@ -237,7 +264,21 @@ def master_plan(plan, out_dir):
     first_audio = next((i for i, t in enumerate(tracks) if t["type"] == "audio"), len(tracks))
     tracks[first_audio:first_audio] = added
 
-    levels = {}
+    # Measure unique SFX files and music clips in parallel instead of sequentially.
+    sfx_files = []
+    for tr in tracks:
+        if tr["type"] != "audio" or tr.get("music") or tr.get("name") in (VOICE_OVER_TRACK, "Giọng A-roll", "Tiếng B-roll"):
+            continue
+        for it in tr["items"]:
+            if float(it.get("volume", 1.0)) > 0.001 and os.path.exists(it["file"]) and it["file"] not in sfx_files:
+                sfx_files.append(it["file"])
+    if len(sfx_files) > 1:
+        workers = min(8, max(2, os.cpu_count() or 4))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            levels = dict(zip(sfx_files, pool.map(loudness, sfx_files)))
+    else:
+        levels = {f: loudness(f) for f in sfx_files}
+
     for tr in tracks:
         if tr["type"] != "audio" or tr.get("name") in (VOICE_OVER_TRACK, "Giọng A-roll", "Tiếng B-roll"):
             continue

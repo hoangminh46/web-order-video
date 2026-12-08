@@ -104,7 +104,7 @@ Order thuộc các style được bật quyền `allowWebImages` được tìm v
 
 ## Tốc độ
 
-Video demo chỉ để xem trước: tối đa 1280 px và nén nhanh, trừ khi prompt yêu cầu khác. Bản cuối xuất từ CapCut.
+Video demo là bản xem duy nhất trên trang order nên render đúng chất lượng bản xuất (1080x1920, 30 fps), trừ khi prompt yêu cầu khác.
 
 Khi chạy `pnpm install` (hoặc `pnpm run setup:python`), hệ thống tự tạo `app/.venv` và cài gói tăng tốc Whisper theo đúng máy: `nvidia-cublas-cu12` trên Windows/Linux có card NVIDIA, hoặc `mlx-whisper` trên Mac Apple Silicon (M1–M4). Mặc định `WHISPER_DEVICE=auto` tự chọn GPU phù hợp (CUDA / Metal MLX) và tự chuyển về CPU nếu lỗi.
 

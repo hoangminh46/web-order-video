@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main, hoangminh]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS runners cost ten times the minutes of Windows ones on private repos: only on main.
+        os: ${{ github.event_name == 'push' && fromJSON('["windows-latest","macos-latest"]') || fromJSON('["windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Install renderer dependencies
+        working-directory: app/renderer
+        run: npm ci
+      - name: App tests
+        working-directory: app
+        run: |
+          npm install
+          npm test
+      - name: Renderer typecheck and tests
+        working-directory: app/renderer
+        run: |
+          npm run typecheck
+          npm test

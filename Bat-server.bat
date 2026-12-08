@@ -2,7 +2,10 @@
 chcp 65001 >nul
 title Bat Web Order Video
 
-netstat -ano | findstr /r /c:"127.0.0.1:3210 .*LISTENING" >nul
+set "PORT=3210"
+if exist "%~dp0app\.env" for /f "usebackq tokens=1,* delims==" %%a in ("%~dp0app\.env") do if /i "%%a"=="PORT" set "PORT=%%b"
+
+netstat -ano | findstr /r /c:"127.0.0.1:%PORT% .*LISTENING" >nul
 if %errorlevel%==0 (
   echo Web dang chay san.
   goto open
@@ -19,7 +22,7 @@ if errorlevel 1 (
 
 for /l %%i in (1,1,15) do (
   ping -n 2 127.0.0.1 >nul
-  netstat -ano | findstr /r /c:"127.0.0.1:3210 .*LISTENING" >nul
+  netstat -ano | findstr /r /c:"127.0.0.1:%PORT% .*LISTENING" >nul
   if not errorlevel 1 goto ready
 )
 echo Server chua len sau 15 giay. Xem loi trong app\data\server.log
@@ -30,5 +33,5 @@ exit /b 1
 echo Da bat server.
 
 :open
-start "" "http://127.0.0.1:3210"
+start "" "http://127.0.0.1:%PORT%"
 exit /b 0

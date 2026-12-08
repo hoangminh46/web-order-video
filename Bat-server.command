@@ -2,9 +2,11 @@
 # Starts the web server in the background (it restarts itself if it stops) and opens it in the browser.
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 . "$ROOT/app/scripts/mac-env.sh"
-URL="http://127.0.0.1:3210"
+PORT=$(grep -m1 '^PORT=' "$ROOT/app/.env" 2>/dev/null | cut -d= -f2- | tr -d ' \r')
+PORT="${PORT:-3210}"
+URL="http://127.0.0.1:$PORT"
 
-listening() { lsof -Pi :3210 -sTCP:LISTEN -t >/dev/null 2>&1; }
+listening() { lsof -Pi :"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; }
 open_url() { if [ "$(uname)" = "Darwin" ]; then open "$URL"; else xdg-open "$URL" >/dev/null 2>&1; fi; }
 
 if listening; then
@@ -20,7 +22,8 @@ fi
 
 echo "Đang bật Web Order Video server..."
 mkdir -p "$ROOT/app/data"
-nohup "$ROOT/app/scripts/start-server.sh" >/dev/null 2>&1 &
+chmod +x "$ROOT/app/scripts/start-server.sh" 2>/dev/null || true
+nohup "$ROOT/app/scripts/start-server.sh" </dev/null >/dev/null 2>&1 &
 
 for i in $(seq 1 15); do
   sleep 1

@@ -18,13 +18,23 @@ if [ "$ACTIVE" != "0" ] && [ "$ACTIVE" != "" ]; then
   esac
 fi
 
-# Stop the loop first, or it brings node back 10 seconds later.
-pkill -f "$ROOT/app/scripts/start-server.sh" 2>/dev/null
+# Stop the loop first (literal substring match so parentheses/dots in folder names work), or it brings node back 10 seconds later.
+for lpid in $(ps -axo pid=,command= | awk -v pat="$ROOT/app/scripts/start-server.sh" 'index($0, pat) && !/awk/ {print $1}'); do
+  kill "$lpid" 2>/dev/null || true
+done
 
-PID=$(lsof -ti :3210 -sTCP:LISTEN 2>/dev/null)
-if [ -n "$PID" ]; then
-  pkill -P "$PID" 2>/dev/null  # the Claude run of an active order
-  kill "$PID" 2>/dev/null
+kill_tree() {
+  for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+  kill "$1" 2>/dev/null || true
+}
+
+PORT=$(grep -m1 '^PORT=' "$ROOT/app/.env" 2>/dev/null | cut -d= -f2- | tr -d ' \r')
+PORT="${PORT:-3210}"
+PIDS=$(lsof -ti :"$PORT" -sTCP:LISTEN 2>/dev/null | sort -u)
+if [ -n "$PIDS" ]; then
+  for pid in $PIDS; do
+    kill_tree "$pid"
+  done
   echo "Đã tắt Web Order Video server."
 else
   echo "Server hiện không chạy."
