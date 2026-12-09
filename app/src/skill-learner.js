@@ -106,8 +106,8 @@ function buildLearnPrompt(skill, { notes = '', fixedRules = '', videoPath = '' }
 
 Thư mục skill mới: ${skill.dir}
 Hãy đọc toàn bộ các dữ liệu đã được trích xuất tự động từ project CapCut mẫu:
-- \`${skill.analysisPath}\`: Số liệu đo được từ \`draft_content.json\` (nhịp cắt xuyên compound clip, nhóm style chữ \`textStyleGroups\` đã quy đổi sang \`px\`, font chữ đã copy vào \`assets/fonts/\`, ảnh/logo \`assets/el/\`, nhạc \`assets/music/\`, SFX \`assets/sfx/\`, animations, transitions, grade, beauty, keyframes).
-- \`${skill.tplPath}\`: Template CapCut đã trích xuất (\`anim\`, \`trans\`, \`grade\`, \`beauty\`, \`sfx\`).
+- \`${skill.analysisPath}\`: Số liệu đo được từ \`draft_content.json\` (nhịp cắt xuyên compound clip, nhóm style chữ \`textStyleGroups\` đã quy đổi sang \`px\`, font chữ đã copy vào \`assets/fonts/\`, ảnh/logo \`assets/el/\`, nhạc \`assets/music/\`, SFX \`assets/sfx/\`, animations, transitions, grade, keyframes).
+- \`${skill.tplPath}\`: Template CapCut đã trích xuất (\`anim\`, \`trans\`, \`grade\`, \`sfx\`).
 - \`${skill.styleMdPath}\` và \`${skill.skillMdPath}\`: Bản nháp ban đầu.
 ${hasSheet ? `- \`${sheetPath}\`: Ảnh contact-sheet của video/project mẫu — HÃY ĐỌC ẢNH NÀY để quan sát trực quan bố cục khung hình, vị trí chủ thể, kích thước & màu sắc chữ.\n` : ''}${videoPath ? `- Video mẫu tham chiếu: \`${videoPath}\`\n` : ''}
 Yêu cầu bổ sung từ người dùng:
@@ -116,14 +116,14 @@ Yêu cầu bổ sung từ người dùng:
 
 Lưu ý kỹ thuật quan trọng (bắt buộc tuân thủ):
 - Skill này chạy theo chế độ \`capcutMode: "plan"\` (dùng \`work/plan.py\` trên nền \`plancore.Plan\` → \`capcut/plan.json\` → \`capcut.mjs build\` + \`render.mjs --draft\`). Quy trình chung của mọi skill và công cụ dùng chung đã có ở \`${SKILLKIT_DIR.replaceAll('\\', '/')}/PIPELINE.md\`: đọc file đó, và trong \`SKILL.md\` chỉ trỏ về nó rồi ghi phần riêng của skill này, không chép lại các bước chung. Hệ thống đã tạo sẵn \`scripts/plan_template.py\` dùng \`plancore.Plan\`; bạn có thể tinh chỉnh nó cho khớp style nhưng không viết lại code hạ tầng đã có trong \`plancore.py\` và không giả định thư viện riêng của skill khác (như \`planlib.py\`).
-- Trong \`plan.json\`, luôn khai báo \`"template": "${tplPath}"\` để sử dụng được toàn bộ \`anim\` (\`in\`/\`out\`/\`loop\`), \`transition\`, \`grade\`, \`beauty\` trích từ project mẫu.
+- Trong \`plan.json\`, luôn khai báo \`"template": "${tplPath}"\` để sử dụng được toàn bộ \`anim\` (\`in\`/\`out\`/\`loop\`), \`transition\`, \`grade\` trích từ project mẫu.
 - Mọi toạ độ \`x\`, \`y\` và kích thước chữ \`size\` trong \`plan.json\` đều tính bằng **px** trên canvas (tuyệt đối dùng \`sizePx\`, \`xPx\`, \`yPx\` trong \`draft_analysis.json\`, KHÔNG dùng đơn vị gốc của CapCut).
 - Font chữ, đồ hoạ, nhạc nền và SFX đã được copy vào \`${skillDirSlash}/assets/fonts/\`, \`assets/el/\`, \`assets/music/\`, \`assets/sfx/\` — hãy ghi rõ tên file và đường dẫn tuyệt đối tương ứng vào \`style.md\` và \`SKILL.md\` để Agent dựng order dùng trực tiếp.
 - NGOẠI LỆ: file trùng nội dung với kho dùng chung thì KHÔNG được copy vào skill. Trong \`draft_analysis.json\` chúng có \`copiedPath\` bắt đầu bằng \`shared/\`, trong \`tpl.json\` có \`path\` dạng \`SHARED:...\`; file thật nằm tại \`${SHARED_ASSETS.replaceAll('\\', '/')}/<phần sau shared/ hoặc SHARED:>\` (ví dụ \`shared/sfx/bltk/bonk.mp3\` → \`${SHARED_ASSETS.replaceAll('\\', '/')}/sfx/bltk/bonk.mp3\`). Ghi đúng đường dẫn tuyệt đối này, không ghi \`assets/...\` của skill.
 
 Nhiệm vụ của bạn:
 1. Viết lại \`${skill.styleMdPath}\` thật chi tiết, mạch lạc theo cấu trúc:
-   - Thông số kỹ thuật đo được từ project mẫu (khung hình, fps, nhịp cắt A-roll/B-roll, grade, beauty, keyframe zoom/chuyển động)
+   - Thông số kỹ thuật đo được từ project mẫu (khung hình, fps, nhịp cắt A-roll/B-roll, grade, keyframe zoom/chuyển động)
    - Quy chuẩn nhận diện thương hiệu / style (Fixed): font cụ thể trong \`assets/fonts/\`, bảng role chữ (phụ đề / tiêu đề / nhấn mạnh kèm \`sizePx\`, \`xPx\`, \`yPx\`, màu hex, nền \`bg\`, shadow, animation), logo/overlay trong \`assets/el/\`
    - Phần linh hoạt theo từng video (Free)
    - Quy tắc cắt A-roll, chèn B-roll, đặt chữ/phụ đề, transition, SFX và nhạc nền

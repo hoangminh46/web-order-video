@@ -66,7 +66,7 @@ export function createPreview() {
 
   return {
     urlFor,
-    /** Props for the Player; clips not yet processed for an export play from the source (no sharpen/beauty). */
+    /** Props for the Player; 4K/60fps clips not yet converted by a render play from the source. */
     async props(orderId, planPath) {
       const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
       const tpl = readTpl(plan);

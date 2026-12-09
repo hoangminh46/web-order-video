@@ -443,7 +443,7 @@ test('learns compound clips, custom animations, transitions, grade, music and bu
   assert.ok(res.data.analysis.copiedFonts.includes('assets/fonts/CustomFont.ttf'));
   assert.ok(res.data.analysis.copiedMusic.includes('assets/music/bgm_track.mp3'));
   assert.equal(res.data.analysis.grade.contrast, 0.14);
-  assert.equal(res.data.analysis.beautyCount, 1);
+  assert.equal(res.data.analysis.beautyCount, undefined);
   assert.equal(res.data.analysis.textSamples.length, 1);
   assert.equal(res.data.analysis.textSamples[0].atS, 0.5);
   assert.equal(res.data.analysis.textSamples[0].hasBg, true);
@@ -485,7 +485,7 @@ test('learns compound clips, custom animations, transitions, grade, music and bu
   const built = buildDraft(learnedPlan, probe);
   assert.equal(built.materials.transitions.length, 1);
   assert.equal(built.materials.transitions[0].name, 'Chuyển cảnh Riêng');
-  assert.equal(built.materials.effects.length, 2);
+  assert.equal(built.materials.effects.length, 1, 'grade only: beauty is no longer exported');
   assert.equal(built.materials.material_animations[0].animations[0].name, 'Hiệu ứng Riêng');
   assert.equal(built.materials.texts[0].background_style, 1);
   assert.equal(built.materials.texts[0].background_alpha, 0.45);

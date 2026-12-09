@@ -464,7 +464,7 @@ test('effects CapCut lacks become the nearest CapCut one, or are left out when t
   }
 });
 
-test('text background sets check_flag bit 16, writes style shadows, clears missing cache paths, skips covered beauty, and sets 30fps', () => {
+test('text background sets check_flag bit 16, writes style shadows, clears missing cache paths, ignores beauty, and sets 30fps', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-fix-'));
   try {
     const tplPath = path.join(tmp, 'tpl.json');
@@ -539,12 +539,8 @@ test('text background sets check_flag bit 16, writes style shadows, clears missi
     assert.equal(draft.materials.transitions[0].path, '');
     assert.ok(draft.materials.effects.every((e) => e.path === ''));
 
-    // Hidden A-roll segment (0..2s completely covered by B-roll) skips beauty, visible A-roll segment (2..4s) keeps beauty
-    const aRollSeg0 = draft.tracks[0].segments[0];
-    const aRollSeg1 = draft.tracks[0].segments[1];
-    const beautyIds = new Set(draft.materials.effects.filter((e) => e.type === 'figure').map((e) => e.id));
-    assert.equal(aRollSeg0.extra_material_refs.filter((id) => beautyIds.has(id)).length, 0);
-    assert.equal(aRollSeg1.extra_material_refs.filter((id) => beautyIds.has(id)).length, 1);
+    // Beauty was removed: old plans and templates that still carry it get no face effect.
+    assert.equal(draft.materials.effects.filter((e) => e.type === 'figure').length, 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

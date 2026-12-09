@@ -287,7 +287,7 @@ export const resolveGrade = (spec: boolean | Grade | undefined, tplGrade: Grade)
 
 // Values are CapCut's slider units (about -1..1). brightness/contrast/saturation/temperature map as in
 // render_plan_demo.py's ffmpeg chain; shadow lifts the dark tones, black moves the black level.
-// sharpen and clear are done on the source clips by render.mjs (ffmpeg), not here.
+// sharpen and clear are not rendered.
 export const gradeParams = (g: Grade) => {
   const black = Math.max(-0.5, Math.min(0.5, g.black ?? 0)) * 0.16;
   return {

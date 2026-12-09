@@ -234,7 +234,7 @@ def neutralize_voice_separation(obj):
 
 
 def sanitize_effect_paths(tpl):
-    """Strip non-existent OS-specific cache paths from extracted animations, transitions, grade, and beauty."""
+    """Strip non-existent OS-specific cache paths from extracted animations, transitions, and grade."""
     def _clean(node):
         if isinstance(node, dict):
             p = node.get("path")
@@ -246,7 +246,7 @@ def sanitize_effect_paths(tpl):
             for v in node:
                 _clean(v)
 
-    for section in ("anim", "trans", "grade", "beauty"):
+    for section in ("anim", "trans", "grade"):
         if section in tpl:
             _clean(tpl[section])
 
@@ -534,7 +534,7 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
     fps = float(d.get("fps") or 30.0)
     duration_s = round((d.get("duration") or 0) / 1e6, 2)
 
-    tpl = {"anim": {}, "trans": {}, "sfx": {}, "grade": {}, "beauty": []}
+    tpl = {"anim": {}, "trans": {}, "sfx": {}, "grade": {}}
     copied_el = {}
     el_usage = {}
     copied_fonts = {}
@@ -647,11 +647,8 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
                 ename = ex.get("name") or etype
                 if ename:
                     effect_counts[ename] = effect_counts.get(ename, 0) + 1
-                if etype in ("contrast", "saturation", "brightness", "sharpen", "temperature"):
+                if etype in ("contrast", "saturation", "brightness", "temperature"):
                     tpl["grade"].setdefault(etype, copy.deepcopy(ex))
-                elif etype and len(tpl["beauty"]) < 15:
-                    if not any(b.get("type") == etype and b.get("name") == ex.get("name") for b in tpl["beauty"]):
-                        tpl["beauty"].append(copy.deepcopy(ex))
 
         if kind == "stickers":
             sname = mat.get("name") or mat.get("sticker_id") or "sticker"
@@ -1031,7 +1028,6 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
         "textTemplateCount": text_template_count,
         "maskCount": mask_count,
         "grade": {k: round(float(v.get("value")), 3) for k, v in tpl.get("grade", {}).items() if isinstance(v, dict) and v.get("value") is not None},
-        "beautyCount": len(tpl.get("beauty", [])),
         "copiedElements": list(copied_el.values()),
         "elementsInfo": elements_info,
         "copiedMusic": sorted(set(copied_music.values())),
@@ -1116,7 +1112,6 @@ def learn_project(project_dir, out_dir, skill_id, label="", hint="", video_path=
 - **Nhịp cắt A-roll:** {analysis['cutting']['mainSegments']} đoạn, trung bình {analysis['cutting']['avgShotS']}s/đoạn (ngắn nhất {analysis['cutting']['minShotS']}s, dài nhất {analysis['cutting']['maxShotS']}s)
 - **B-roll / Overlay:** {analysis['cutting']['overlaySegments']} đoạn, trung bình {analysis['cutting']['avgOverlayS']}s/đoạn
 - **Color grade:** {json.dumps(analysis['grade'], ensure_ascii=False)}
-- **Beauty filter:** {analysis['beautyCount']} bộ lọc
 - **Keyframes:** {json.dumps(analysis['keyframes'], ensure_ascii=False)}
 - **Animations:** {anim_lines}
 - **Transitions:** {trans_lines}
@@ -1162,7 +1157,7 @@ Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md`
 
 ## Tài nguyên riêng của skill
 - `scripts/plan_template.py`: khung `plan.py` dùng `plancore.Plan` của hệ thống, đã khai báo sẵn `tpl.json`, font, nhạc và SFX của skill này.
-- `assets/tpl.json`: Template CapCut trích xuất từ project mẫu (`anim`, `trans`, `grade`, `beauty`, `sfx`).
+- `assets/tpl.json`: Template CapCut trích xuất từ project mẫu (`anim`, `trans`, `grade`, `sfx`).
 - `assets/fonts/`: Font `.ttf`/`.otf` riêng ({len(analysis['copiedFonts'])} file).
 - `assets/el/`: Đồ hoạ/logo/overlay riêng ({len(analysis['copiedElements'])} file).
 - `assets/music/`: Nhạc nền riêng ({len(analysis['copiedMusic'])} file).
@@ -1195,7 +1190,6 @@ Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md`
             rel = ap_rel[7:] if ap_rel.startswith(("shared/", "assets/")) else ap_rel
             sfx_entries[sname] = rel
     grade_val = analysis["grade"] if analysis["grade"] else False
-    has_beauty = analysis["beautyCount"] > 0
     skill_dir_norm = os.path.abspath(out_dir).replace("\\", "/")
 
     plan_tpl = f'''"""Plan template for {skill_id} (built on skillkit/plancore.Plan).
@@ -1217,7 +1211,7 @@ FONT = find_font([{json.dumps(os.path.basename(primary_font_cand) if primary_fon
 BGM = {{{", ".join(f"{json.dumps(k, ensure_ascii=False)}: find_asset(ROOTS, {json.dumps(v, ensure_ascii=False)})" for k, v in bgm_entries.items())}}}
 SFX = {{{", ".join(f"{json.dumps(k, ensure_ascii=False)}: find_asset(ROOTS, {json.dumps(v, ensure_ascii=False)})" for k, v in sfx_entries.items())}}}
 
-p = Plan(template=TPL, font=FONT, grade={json.dumps(grade_val, ensure_ascii=False)}, sfx_map=SFX, bgm_map=BGM, beauty={repr(has_beauty)})
+p = Plan(template=TPL, font=FONT, grade={json.dumps(grade_val, ensure_ascii=False)}, sfx_map=SFX, bgm_map=BGM)
 
 A = CLIPS[0]["name"]  # main clip from clips.json
 # 1) Kept speech / voice cuts: use C(clip, sec) for raw time, T(raw) for timeline time.

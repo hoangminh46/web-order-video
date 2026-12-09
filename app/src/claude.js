@@ -162,7 +162,7 @@ function capcutRule(order, outputDir, skill, enabledSkills = []) {
     ? ` Nếu skill tự chọn là ${nativeIds.join(', ')} thì ${native}`
     : '';
   const tplHint = !isNative && skill?.hasTpl
-    ? ` Nếu skill có \`${skill.tplPath}\`, khai báo \`"template": "${skill.tplPath}"\` trong \`plan.json\` (và chạy \`${tool} help "${skill.tplPath}"\`) để dùng animation, transition, grade và beauty riêng của skill.`
+    ? ` Nếu skill có \`${skill.tplPath}\`, khai báo \`"template": "${skill.tplPath}"\` trong \`plan.json\` (và chạy \`${tool} help "${skill.tplPath}"\`) để dùng animation, transition và grade riêng của skill.`
     : '';
   const steps = isNative
     ? `Với skill này: ${native}`

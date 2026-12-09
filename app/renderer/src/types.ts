@@ -18,7 +18,6 @@ export type Item = {
   keyframes?: Keyframes;
   transition?: TransitionSpec;
   grade?: boolean | Grade;
-  beauty?: boolean;
   /** Video: hold the first frame for the whole item (freeze frame). */
   freeze?: boolean;
   /** Video: snap zoom (e.g. 1.12) in the first frames of the item. */

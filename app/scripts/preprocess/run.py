@@ -108,6 +108,7 @@ def probe_video_spec(path):
     fps = _parse_fps(v.get("avg_frame_rate")) or _parse_fps(v.get("r_frame_rate"))
     return {
         "pix_fmt": str(v.get("pix_fmt") or "").lower(),
+        "codec": str(v.get("codec_name") or "").lower(),
         "width": w,
         "height": h,
         "fps": fps,
@@ -116,13 +117,22 @@ def probe_video_spec(path):
     }
 
 
-def needs_edit_proxy(spec):
-    """True when footage exceeds 1080p/30fps/20Mbps or uses 10-bit/4:2:2/4:4:4 formats."""
+# Codecs the browser (web editor, Remotion render) decodes; anything else must be converted.
+BROWSER_CODECS = ("h264", "vp8", "vp9", "av1")
+
+
+def needs_edit_proxy(spec, full=True):
+    """True when footage uses a format the browser cannot play (10-bit, 4:2:2/4:4:4, HEVC, ProRes...),
+    or, with full, also when it merely exceeds 1080p/30fps/20Mbps."""
     if not spec or spec["width"] <= 0 or spec["height"] <= 0:
         return False
     pix = spec["pix_fmt"]
     if any(tok in pix for tok in ("422", "444", "10", "12", "16")):
         return True
+    if spec.get("codec") and spec["codec"] not in BROWSER_CODECS:
+        return True
+    if not full:
+        return False
     if min(spec["width"], spec["height"]) > MAX_SHORT_SIDE or max(spec["width"], spec["height"]) > MAX_LONG_SIDE:
         return True
     if spec.get("fps", 0) > MAX_FPS:
@@ -192,7 +202,7 @@ def _is_uploaded_input(path, order_dir):
         return False
 
 
-def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None):
+def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None, full=True):
     """Transcode heavy clips to 1080p 30fps in work/edit_media and remove heavy uploaded originals in input/."""
     broll_items = []
     for p in b_roll:
@@ -211,7 +221,7 @@ def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None):
     probe_workers = min(8, max(2, os.cpu_count() or 4))
     with ThreadPoolExecutor(max_workers=probe_workers) as pool:
         specs = dict(zip(candidates, pool.map(probe_video_spec, candidates)))
-    heavy = [p for p, sp in specs.items() if needs_edit_proxy(sp)]
+    heavy = [p for p, sp in specs.items() if needs_edit_proxy(sp, full)]
     if not heavy:
         return a_roll, b_roll, 0
 
@@ -276,7 +286,7 @@ def main():
         print("[SKIP_PREPROCESS] Nguồn không phải file media thực.", flush=True)
         return
 
-    a_roll, b_roll, converted_count = normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir)
+    a_roll, b_roll, converted_count = normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir, bool(inp.get("edit_proxy")))
     os.environ["CAPCUT_DRAFTS"] = capcut_dir
 
     # Without A-roll there is no raw draft to seed: the voice files are the clock and plan.json builds the project.

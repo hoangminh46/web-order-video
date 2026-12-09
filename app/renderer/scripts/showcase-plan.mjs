@@ -35,12 +35,12 @@ let t = 0;
 const ids = Object.keys(TRANSITIONS);
 ids.forEach((id, i) => {
   const c = clips[i % clips.length];
-  video.push({ file: c.file, at: t, dur: SHOT, from: c.from ?? 0, beauty: c.beauty, keyframes: { scale: [[0, 1.06], [SHOT, 1]] }, transition: id });
+  video.push({ file: c.file, at: t, dur: SHOT, from: c.from ?? 0, keyframes: { scale: [[0, 1.06], [SHOT, 1]] }, transition: id });
   label(t + 0.35, SHOT - 0.5, `Chuyển cảnh ${i + 1}/${ids.length}`, `${id} · ${TRANSITIONS[id].label}`);
   t += SHOT;
 });
 const last = clips[ids.length % clips.length];
-video.push({ file: last.file, at: t, dur: SHOT, from: last.from ?? 0, beauty: last.beauty });
+video.push({ file: last.file, at: t, dur: SHOT, from: last.from ?? 0 });
 t += SHOT;
 
 // Part 2: every text animation over one long clip.
@@ -64,7 +64,7 @@ t = start + anims.length * 2.2;
 // The background clip plays slowly and loops over itself so it lasts the whole section.
 for (let at = start; at < t; at += bg.dur) {
   const dur = Math.min(bg.dur, t - at);
-  video.push({ file: bg.file, at, dur, from: bg.from ?? 0, beauty: bg.beauty });
+  video.push({ file: bg.file, at, dur, from: bg.from ?? 0 });
 }
 
 const showcase = {

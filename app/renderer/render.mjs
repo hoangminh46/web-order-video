@@ -73,7 +73,7 @@ try {
 
   const { tracks, jobs } = prepareTracks(plan, planPath, tpl);
   await runJobs(jobs);
-  if (jobs.length) lap(`processed ${jobs.length} source clips (clear/sharpen/beauty)`);
+  if (jobs.length) lap(`processed ${jobs.length} 4K/60fps clips to 1080p 30fps`);
 
   const inputProps = buildProps(plan, tracks, tpl, urlOf, wav);
   const serveUrl = await bundle({ entryPoint: path.join(HERE, 'src', 'index.ts') });

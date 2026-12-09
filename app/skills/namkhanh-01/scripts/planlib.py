@@ -394,7 +394,7 @@ def to_plan(logo=True):
     for p in AROLL:
         f, src = source_of(p["a"])
         it = {"file": f, "at": round(p["t"], 4), "dur": round(p["d"], 4), "from": src,
-              "volume": 0.0 if p.get("mute") else 1.0, "beauty": True}
+              "volume": 0.0 if p.get("mute") else 1.0}
         zoom = [list(z) for z in p.get("zoom") or [] if 0 <= z[0] <= p["d"] + 1e-3]
         if zoom:
             it["scale"] = zoom[0][1]
@@ -408,7 +408,7 @@ def to_plan(logo=True):
         f, src = source_of(p["a"] + q["a"] - p["t"])
         d = min(q["b"], p["t"] + p["d"]) - q["a"]
         zoom = [[z[0] - (q["a"] - p["t"]), z[1]] for z in (p["zoom"] or []) if 0 <= z[0] - (q["a"] - p["t"]) <= d + 1e-3]
-        it = {"file": f, "at": q["a"], "dur": round(d, 4), "from": src, "volume": 0.0, "beauty": True}
+        it = {"file": f, "at": q["a"], "dur": round(d, 4), "from": src, "volume": 0.0}
         if zoom:
             it.update(scale=zoom[0][1], keyframes={"scale": zoom})
         cut.append(it)
@@ -431,7 +431,7 @@ def to_plan(logo=True):
     if COVER:
         f, src = source_of(COVER["raw"])
         tracks.append({"type": "video", "name": "Bìa", "items": [
-            {"file": f, "at": 0.0, "dur": COVER_DUR, "from": round(src, 4), "volume": 0.0, "beauty": True}]})
+            {"file": f, "at": 0.0, "dur": COVER_DUR, "from": round(src, 4), "volume": 0.0}]})
     if logo:
         tracks.append({"type": "image", "name": "Logo", "items": [
             {"file": EL + "logo.png", "at": 0.0, "dur": round(total(), 4), "x": W / 2,

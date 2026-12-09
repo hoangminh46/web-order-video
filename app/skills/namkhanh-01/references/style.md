@@ -81,7 +81,6 @@ Mạch là câu hỏi, lý do, bằng chứng, lời hứa, giá, inbox.
 
 ## 5. Hình ảnh
 - Grade trên mọi clip: tương phản 0.12, bão hoà 0.04.
-- Beauty trên mọi shot người nói: "Làm thon gọn mặt" 0.4, "Chiều rộng" 0.09, "Làm mịn" 0.2, "Thon thả" 0.16, thêm "Trắng hồng" và "Hàm". Lấy từ `beauty` trong `assets/tpl.json` (`"beauty": true` trên A-roll của plan).
 - Zoom người nói: scale 1.0 lên 1.2 trong 0.22–0.38s như một cú snap ở câu mở một phần, giữ, rồi lùi ra trong khoảng 0.3s. Với câu dài, đẩy chậm: 1.0 lên 1.2 trong 2.15s, hoặc từ 1.2 xuống 1.0 trong 3.5s, 1.0 lên 1.1 trong 3.6s.
 - Transition chỉ giữa các phần, gắn vào shot trước chỗ nối: "Sóng bên trái" 0.8s ra khỏi hook, "Sóng cuộn" 0.5s ra khỏi thân bài.
 - Logo: `assets/el/logo.png` giữa phía trên suốt video, y 0.862, scale 0.409 (rộng 441 px).

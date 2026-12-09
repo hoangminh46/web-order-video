@@ -24,7 +24,7 @@ const GradeFilter: React.FC<{ id: string; grade: Grade }> = ({ id, grade }) => {
   const g = gradeParams(grade);
   const slope = g.contrast;
   const intercept = 0.5 - 0.5 * slope + g.brightness;
-  // Sharpen and clear are not here: an SVG convolution made rendering 6x slower, so render.mjs applies them to the source clips with ffmpeg.
+  // Sharpen and clear are not rendered: an SVG convolution made rendering 6x slower.
   return (
     <svg width={0} height={0} style={{ position: 'absolute' }}>
       <filter id={id} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">

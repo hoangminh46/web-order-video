@@ -23,7 +23,7 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 - `scripts/thumbnail.py`: chỉ khi người dùng cần thêm ảnh bìa rời: cùng bố cục với `cover()`, ghi `work/thumbnail.jpg` và `draft_cover.jpg` của project CapCut nếu đã có.
 - `scripts/ccdraft.py`: hàm tìm project CapCut cho `thumbnail.py`.
 - Dùng chung của hệ thống (`<SKILLKIT>`): `plancore.py`, `audit.py`, `onset.py`, `preview.py`, `fetch_asset.py` (tải ảnh sản phẩm/sticker qua `https` vào `work/assets/web/`), `extract_motion.py --tpl <SKILL_DIR>/assets/tpl.json` (bổ sung animation/transition từ CapCut khi người dùng yêu cầu) — xem `PIPELINE.md`.
-- `assets/tpl.json`: cấu trúc CapCut nhân bản từ video mẫu (animation, transition, grade, beauty, SFX).
+- `assets/tpl.json`: cấu trúc CapCut nhân bản từ video mẫu (animation, transition, grade, SFX).
 - `assets/el/`: `logo.png` (logo Nam Khánh), `money_bag.webp`, `magnifier.webp`, `red_line.png`.
 - `assets/stickers/`: `fire`, `sparkles`, `camera`, `gift`, `check`, `phone` (`planlib.STICKERS['tên']`).
 - `assets/sfx/`: 16 SFX theo khoá trong `planlib.S`; `assets/music/bgm.mp3`: nhạc nền mặc định của `music()`.

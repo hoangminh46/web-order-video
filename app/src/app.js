@@ -615,7 +615,7 @@ export function createApp(config) {
   api.post('/orders', (req, res) => {
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
       oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
@@ -624,6 +624,7 @@ export function createApp(config) {
       text(req.body?.glossary, 'glossary', { max: GLOSSARY_MAX }),
       req.body?.storyboard_review ? 1 : 0,
       req.body?.capcut_export ? 1 : 0,
+      req.body?.edit_proxy ? 1 : 0,
       req.user.id,
     );
     fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
@@ -700,7 +701,7 @@ export function createApp(config) {
     const body = req.body ?? {};
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
-    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ? WHERE id = ?').run(
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
       nextStyle,
       parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
@@ -708,6 +709,7 @@ export function createApp(config) {
       text(body.glossary ?? order.glossary, 'glossary', { max: GLOSSARY_MAX }),
       body.storyboard_review === undefined ? order.storyboard_review : (body.storyboard_review ? 1 : 0),
       body.capcut_export === undefined ? order.capcut_export : (body.capcut_export ? 1 : 0),
+      body.edit_proxy === undefined ? order.edit_proxy : (body.edit_proxy ? 1 : 0),
       order.id,
     );
     res.json(presentOrder(getOrder.get(order.id)));

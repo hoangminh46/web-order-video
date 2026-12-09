@@ -135,6 +135,8 @@ export function openDb(dataDir) {
   const hadCapcutExport = db.prepare('PRAGMA table_info(orders)').all().some((column) => column.name === 'capcut_export');
   addColumn('orders', 'capcut_export', 'INTEGER NOT NULL DEFAULT 0');
   if (!hadCapcutExport) db.exec('UPDATE orders SET capcut_export = 1 WHERE capcut_status IS NOT NULL');
+  // Off by default: preprocess converts only footage the browser cannot play, not merely 4K/60fps/high-bitrate clips.
+  addColumn('orders', 'edit_proxy', 'INTEGER NOT NULL DEFAULT 0');
   db.exec("UPDATE orders SET progress = 100 WHERE status = 'done' AND progress < 100");
   addColumn('sessions', 'client_id', 'INTEGER');
   return db;

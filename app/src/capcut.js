@@ -65,7 +65,6 @@ const loadTemplate = (templatePath = null) => {
   const base = JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8'));
   base.trans ??= {};
   base.grade ??= {};
-  base.beauty ??= [];
   if (templatePath && fs.existsSync(templatePath)) {
     const extra = JSON.parse(fs.readFileSync(templatePath, 'utf8'));
     for (const [name, entry] of Object.entries(extra.anim ?? {})) {
@@ -80,14 +79,10 @@ const loadTemplate = (templatePath = null) => {
     if (extra.grade && typeof extra.grade === 'object') {
       base.grade = extra.grade;
     }
-    if (Array.isArray(extra.beauty)) {
-      base.beauty = extra.beauty;
-    }
   }
   for (const entry of Object.values(base.anim ?? {})) clearMissingCachePath(entry);
   for (const entry of Object.values(base.trans ?? {})) clearMissingCachePath(entry);
   for (const entry of Object.values(base.grade ?? {})) clearMissingCachePath(entry);
-  for (const entry of base.beauty ?? []) clearMissingCachePath(entry);
   return base;
 };
 export const templateCapabilities = (templatePath = null) => {
@@ -96,7 +91,6 @@ export const templateCapabilities = (templatePath = null) => {
     animations: Object.keys(tpl.anim),
     transitions: Object.keys(tpl.trans),
     grade: Object.keys(tpl.grade),
-    beautyCount: tpl.beauty.length,
   };
 };
 const clone = (value) => structuredClone(value);
@@ -358,34 +352,7 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
     return material;
   };
 
-  const isItemCovered = (trackIndex, item) => {
-    const start = item.at;
-    const end = item.at + item.dur;
-    const spans = [];
-    for (let j = trackIndex + 1; j < plan.tracks.length; j += 1) {
-      const upper = plan.tracks[j];
-      if (upper.type !== 'video' || upper.off) continue;
-      for (const up of upper.items ?? []) {
-        const upScale = up.keyframes?.scale?.[0]?.[1] ?? up.scale ?? 1;
-        const upOpacity = up.opacity ?? 1;
-        const fades = up.keyframes?.opacity?.some(([, v]) => v < 0.99);
-        if (upScale < 0.99 || upOpacity < 0.99 || fades) continue;
-        if (up.at < end && up.at + up.dur > start) {
-          spans.push([Math.max(start, up.at), Math.min(end, up.at + up.dur)]);
-        }
-      }
-    }
-    if (!spans.length) return false;
-    spans.sort((a, b) => a[0] - b[0]);
-    let cursor = start;
-    for (const [s, e] of spans) {
-      if (s > cursor + 0.002) return false;
-      if (e > cursor) cursor = e;
-    }
-    return cursor >= end - 0.002;
-  };
-
-  const visualSegment = (item, kind, render, isMain, trackIndex) => {
+  const visualSegment = (item, kind, render, isMain) => {
     const material = visualMaterial(item.file, kind);
     const speed = kind === 'image' ? 1 : item.speed ?? 1;
     const from = kind === 'image' ? 0 : item.from ?? 0;
@@ -431,14 +398,6 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
           const eff = clone(tpl.grade[etype]);
           eff.id = newId();
           eff.value = val;
-          (store.effects ??= []).push(eff);
-          segment.extra_material_refs.push(eff.id);
-        }
-      }
-      if (item.beauty === true && tpl.beauty.length && !isItemCovered(trackIndex, item)) {
-        for (const proto of tpl.beauty) {
-          const eff = clone(proto);
-          eff.id = newId();
           (store.effects ??= []).push(eff);
           segment.extra_material_refs.push(eff.id);
         }
@@ -645,7 +604,7 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
     for (const item of items) {
       const segment = track.type === 'text' ? textSegment(item, trackRender)
         : track.type === 'audio' ? audioSegment(item, audioKind)
-          : visualSegment(item, item.kind ?? track.type, trackRender, isMain, trackIndex);
+          : visualSegment(item, item.kind ?? track.type, trackRender, isMain);
       if (track.off) segment.visible = false;
       segment.track_render_index = draft.tracks.length;
       out.segments.push(segment);

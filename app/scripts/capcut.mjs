@@ -32,7 +32,7 @@ Track: { "type": "video|image|text|audio", "name": "Tên hiện trên timeline",
 Các item trong một track không được chồng thời gian; chồng thì tách sang track khác.
 
 video: { "file", "at", "dur", "from": giây trong file nguồn, "speed", "volume", "x", "y", "scale": 1 là phủ kín khung (video ngang cũng vậy; CapCut được tự đổi), "opacity", "keyframes",
-         "transition": "Tên transition" hoặc { "name", "dur" }, "grade": true|{...}, "beauty": true }
+         "transition": "Tên transition" hoặc { "name", "dur" }, "grade": true|{...} }
 image: { "file": PNG nền trong, "at", "dur", "x", "y", "width": px khi scale 1, "scale", "opacity", "keyframes" }
 text:  { "text", "at", "dur", "x", "y", "size": px, "color": "#RRGGBB", "font": đường dẫn .ttf, "align": "left|center|right",
          "tracking", "italic": true (nghiêng 10°), "stroke": { "color", "width" }, "bg": true|{ "color", "alpha", "radius" }, "shadow": false|0.45|{ "alpha", "color" },

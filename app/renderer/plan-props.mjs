@@ -1,6 +1,6 @@
 // Turns a capcut/plan.json into the props the Remotion composition draws, for the MP4 render (render.mjs)
 // and for the web preview (src/app.js). File paths stay paths here; the caller maps them to URLs.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,9 +14,9 @@ export const FPS = 30;
 
 export const planDuration = (plan) => Math.max(1 / FPS, ...plan.tracks.flatMap((t) => t.items.map((it) => it.at + it.dur)));
 
-/** tpl.json of the skill: animation and transition lengths in seconds, grade values, beauty sliders. */
+/** tpl.json of the skill: animation and transition lengths in seconds, grade values. */
 export function readTpl(plan) {
-  const tpl = { anim: {}, trans: {}, grade: {}, beauty: [] };
+  const tpl = { anim: {}, trans: {}, grade: {} };
   if (!plan.template || !fs.existsSync(plan.template)) return tpl;
   const raw = JSON.parse(fs.readFileSync(plan.template, 'utf8'));
   for (const [name, entry] of Object.entries(raw.anim ?? {})) {
@@ -25,7 +25,6 @@ export function readTpl(plan) {
   }
   for (const [name, entry] of Object.entries(raw.trans ?? {})) if (entry?.duration) tpl.trans[name] = entry.duration / 1e6;
   for (const [name, entry] of Object.entries(raw.grade ?? {})) if (typeof entry?.value === 'number') tpl.grade[name] = entry.value;
-  tpl.beauty = (raw.beauty ?? []).filter((b) => b?.name && typeof b.value === 'number').map((b) => ({ name: b.name, value: b.value }));
   return tpl;
 }
 
@@ -51,25 +50,33 @@ export function cacheDirFor(planPath) {
   return dir;
 }
 
-// Clear, sharpen and beauty run on the source clips with ffmpeg: done in the page (SVG convolution) they
-// made the render 6x slower. Results are cached per source file and filter.
-function filtersOf(plan, tpl, it) {
-  const spec = 'grade' in it ? it.grade : plan.grade;
-  const g = !spec ? {} : spec === true ? tpl.grade : { ...tpl.grade, ...spec };
-  const beauty = (name, fallback) => tpl.beauty.find((b) => b.name === name)?.value ?? fallback;
-  const vf = [];
-  if (it.beauty) {
-    // Approximate skin smoothing: an edge-keeping blur mixed over the frame, plus a touch of brightness.
-    const smooth = beauty('Smooth', 0.2) + 0.5 * beauty('Clear blemishes', 0.3);
-    const mix = Math.min(0.8, 0.25 + smooth).toFixed(2);
-    const lift = (beauty('Whitening', 0.1) * 0.25).toFixed(3);
-    vf.push(`split[o][b];[b]bilateral=sigmaS=8:sigmaR=0.12[s];[o][s]blend=all_mode=normal:all_opacity=${mix},eq=brightness=${lift}`);
+const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.mts']);
+const probed = new Map();
+
+/** True for video over 1080p or 30fps: the page would decode 4x the pixels or twice the frames it draws. */
+export function isHeavySource(file) {
+  if (!VIDEO_EXT.has(path.extname(file).toLowerCase())) return false;
+  const st = fs.statSync(file);
+  const key = `${path.resolve(file)}|${st.size}|${st.mtimeMs}`;
+  if (!probed.has(key)) {
+    const r = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate,r_frame_rate', '-of', 'json', file], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+    let heavy = false;
+    try {
+      const v = JSON.parse(r.stdout).streams?.[0] ?? {};
+      const fps = [v.avg_frame_rate, v.r_frame_rate].map((f) => { const [a, b] = String(f).split('/').map(Number); return b ? a / b : 0; }).find((f) => f > 0) ?? 0;
+      heavy = Math.max(v.width, v.height) > 1920 || Math.min(v.width, v.height) > 1080 || fps > 31;
+    } catch { /* unreadable: leave the source as it is */ }
+    probed.set(key, heavy);
   }
-  if ((g.clear ?? 0) > 1e-3) vf.push(`unsharp=13:13:${Math.max(0.05, Math.min(1, g.clear)).toFixed(3)}:13:13:0.0`);
-  // Same unsharp as the old demo renderer.
-  if ((g.sharpen ?? 0) > 1e-3) vf.push(`unsharp=5:5:${Math.max(0.05, Math.min(1.5, g.sharpen * 3.2)).toFixed(3)}:5:5:0.0`);
-  return vf.join(',');
+  return probed.get(key);
 }
+
+// Same bounds as preprocess's edit copies (scripts/preprocess/run.py), either orientation, never upscaled.
+const DOWNSCALE = "fps=30,scale='if(gte(ih,iw),min(1080,iw),min(1920,iw))':'if(gte(ih,iw),min(1920,ih),min(1080,ih))':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";
+
+// 4K/60fps clips are brought down to 1080p 30fps with ffmpeg before the render, so only the clips a plan
+// uses get converted. Results are cached per source file and filter.
+const filtersOf = (it) => (isHeavySource(it.file) ? DOWNSCALE : '');
 
 /**
  * Tracks to draw (audio left out: it is mixed into one file) with each video item pointing at its processed
@@ -79,7 +86,7 @@ export function prepareTracks(plan, planPath, tpl, { onlyCached = false } = {}) 
   const cacheDir = cacheDirFor(planPath);
   const jobs = new Map();
   const processed = (it) => {
-    const vf = filtersOf(plan, tpl, it);
+    const vf = filtersOf(it);
     if (!vf) return it;
     const st = fs.statSync(it.file);
     const key = createHash('sha1').update(`${path.resolve(it.file)}|${st.size}|${st.mtimeMs}|${vf}`).digest('hex').slice(0, 16);

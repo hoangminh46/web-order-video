@@ -160,7 +160,7 @@ def montage(clips, a, b, transition=None):
     return made
 
 
-def face(a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None, beauty=True):
+def face(a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None):
     """Show the speaker on the picture layer (muted; voice track carries audio).
     Subtle punch-in zoom (e.g. zoom=1.08-1.12) works cleanly on emphasis beats."""
     made = []
@@ -176,7 +176,6 @@ def face(a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None
             continue
         path, src = source_of(p["a"] + (s0 - p["t"]))
         it = make_broll_item(path, src, s0, s1, scale=zoom, x=x, y=y, push=eff_push, amount=amount, volume=0.0)
-        it["beauty"] = bool(beauty)
         it["_kind"] = "face"
         made.append(it)
     if not made:
@@ -559,7 +558,7 @@ def finish(out_plan="../capcut/plan.json", grade=True):
         if is_voice(p["a"]):
             voice_over.append(it)
         else:
-            voice.append({**it, "beauty": False})
+            voice.append(it)
 
     pics = [clean_item(s) for s in sorted(SHOTS, key=lambda s: s["at"])]
     tracks = ([{"type": "video", "name": "Voice (A-roll)", "items": voice}] if voice else []) + \

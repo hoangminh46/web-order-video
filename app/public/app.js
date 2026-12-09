@@ -1254,6 +1254,7 @@ function orderForm(order, onDone) {
   const review = h('input', { type: 'checkbox', name: 'storyboard_review', checked: Boolean(order?.storyboard_review) });
   // Off by default: the video is edited and exported on the web; CapCut is only an extra copy to edit there.
   const capcutExport = h('input', { type: 'checkbox', name: 'capcut_export', checked: Boolean(order?.capcut_export), disabled: !state.capcut });
+  const editProxy = h('input', { type: 'checkbox', name: 'edit_proxy', checked: Boolean(order?.edit_proxy) });
   const aRoll = rollInput('A-roll', 'cảnh người nói', 'video');
   const bRoll = rollInput('B-roll', 'cảnh chèn', 'film');
   const voice = rollInput('Giọng đọc', 'file ghi âm, tuỳ chọn', 'mic');
@@ -1335,6 +1336,7 @@ function orderForm(order, onDone) {
         brief: prompt.value,
         ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
         capcut_export: capcutExport.checked,
+        edit_proxy: editProxy.checked,
       };
       try {
         const saved = await api(order ? `/orders/${order.id}` : '/orders', { method: order ? 'PATCH' : 'POST', body });
@@ -1379,7 +1381,10 @@ function orderForm(order, onDone) {
       h('label', { class: 'check-label' }, capcutExport, h('span', {}, 'Xuất thêm project CapCut')),
       helpTip(state.capcut
         ? 'Ngoài video trên web, làm thêm một project CapCut để sửa tiếp trong CapCut. Hiệu ứng nào CapCut không có sẽ được đổi sang hiệu ứng gần nhất.'
-        : 'Máy chủ chưa cài CapCut nên không xuất được project CapCut. Video vẫn được làm, sửa và xuất MP4 trên web như thường.'))),
+        : 'Máy chủ chưa cài CapCut nên không xuất được project CapCut. Video vẫn được làm, sửa và xuất MP4 trên web như thường.')),
+    h('div', { class: 'check-field' },
+      h('label', { class: 'check-label' }, editProxy, h('span', {}, 'Chuẩn hoá video cho trình chỉnh sửa web')),
+      helpTip('Đổi mọi video 4K, 60fps hoặc dung lượng lớn về 1080p 30fps để tua và sửa mượt trên web. Mất thêm vài phút khi có nhiều file nặng. Video định dạng trình duyệt không phát được (10-bit, HEVC...) luôn được đổi, dù có tick hay không.'))),
   error,
   progressLabel,
   progress,

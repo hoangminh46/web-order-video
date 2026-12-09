@@ -454,11 +454,10 @@ def report(summary):
 class Plan:
     """Generic plan builder on top of plancore, so new or learned skills need only their assets/config."""
 
-    def __init__(self, template=None, font=None, grade=True, sfx_map=None, bgm_map=None, sfx_vol=None, beauty=False):
+    def __init__(self, template=None, font=None, grade=True, sfx_map=None, bgm_map=None, sfx_vol=None):
         self.template = template.replace("\\", "/") if template else None
         self.font = font.replace("\\", "/") if font else None
         self.grade = grade
-        self.beauty = beauty
         self.sfx_map = {k: v.replace("\\", "/") for k, v in (sfx_map or {}).items()}
         self.bgm_map = {k: v.replace("\\", "/") for k, v in (bgm_map or {}).items()}
         self.sfx_vol = dict(sfx_vol or {})
@@ -539,7 +538,6 @@ class Plan:
             if is_voice(p["a"]):
                 voice_a.append(it)
             else:
-                it["beauty"] = bool(self.beauty)
                 zoom = [list(z) for z in p.get("zoom") or [] if 0 <= z[0] <= p["d"] + 1e-3]
                 if zoom:
                     it["scale"] = zoom[0][1]

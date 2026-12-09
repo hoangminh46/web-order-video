@@ -20,7 +20,7 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 - `scripts/bltk01lib.py`: thư viện dựng `capcut/plan.json` chuẩn BLTK-01 — có sẵn `cover()` 3 frame, tự khử ký tự lỗi bảng mã của UTM-Bebas (`²`→`2`, `₫`→`Đ`, `°`→` DO`), tự đổi màu chữ đen/trắng theo độ sáng nền (`tone="auto"`), tự chia track và tự kiểm tra phong cách (`WARN`).
 - `scripts/plan_template.py`: khung `plan.py` mẫu. Bước tiền xử lý tự chép thành `work/plan.py`.
 - Dùng chung của hệ thống (`<SKILLKIT>`): `plancore.py`, `audit.py` (kiểm tra Safe-Zone, va chạm, tương phản, đè người, khoảng đen, SFX chồng), `onset.py`, `preview.py` (luôn chụp `t=0.05s` để kiểm tra bìa), `scan_zones.py` (`tone="auto"`, `best_y()`) — xem `PIPELINE.md`.
-- `assets/tpl.json`: animation chữ, transition (`Blissful Flare`, `Glare II`), color grade và beauty cho CapCut.
+- `assets/tpl.json`: animation chữ, transition (`Blissful Flare`, `Glare II`), color grade cho CapCut.
 - `assets/el/logo_cover.png`: logo ngang trong suốt (xe đẩy đỏ `#FF3000` + chữ trắng `BANLETAIKHO.vn`) cho bìa tĩnh 3 frame đầu.
 - Font chính tại `SHARED_ASSETS_DIR/fonts/UTM-Bebas.ttf` (đứng thẳng, ALL-CAPS).
 - Nhạc nền tại `SHARED_ASSETS_DIR/music/bltk/`: mặc định `"corporate"` (`upbeat_corporate_funk.mp3`), kèm `"fashion"`, `"happy"`, `"sunshine"`.
@@ -48,7 +48,7 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
   - `cover(file, src, top_line, red_line, show_logo=True, dark_top=False)`: **Bắt buộc** ở đầu video (`0.00–0.10s`, đúng 3 frame). `finish()` tự động đẩy shot đầu tiên và chữ Hook bắt đầu từ `0.10s` để không va chạm bìa.
   - `broll(file, src, a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None, speed=None)`: mỗi shot thân bài **`0.85–1.25s`** (chỉ nới `1.5–2.2s` ở shot chốt/MC). Giữ `push=None` cho cảnh đang lia máy để tránh chóng mặt; **chủ động bật `push="in"`/`"out"` (`amount=1.05–1.06`) cho cảnh đặt máy tĩnh** (tường gạch đứng yên). Dùng `zoom`, `ox`, `oy` (`oy > 0` đẩy khung lên) khi cần crop vào chi tiết đẹp hoặc bỏ tem nhãn/rìa thừa. `transition="light-leak"` chạy ở ranh giới **vào** shot này và tự thêm SFX gió nhẹ.
   - `montage([(file, src), ...], a, b)`: cắt dồn nhịp siêu nhanh (`~0.43s/shot` × 4–5 shot) cho Hook dồn nhịp.
-  - `face(a, b, push=None, zoom=1.0, ox=0.0, oy=0.0, transition=None, beauty=True)`: hiện người dẫn khi có A-roll hình phù hợp (nên đan xen 2–3 nhịp trong bài; có thể dùng punch-in nhẹ `zoom=1.08–1.12` ở câu nhấn).
+  - `face(a, b, push=None, zoom=1.0, ox=0.0, oy=0.0, transition=None)`: hiện người dẫn khi có A-roll hình phù hợp (nên đan xen 2–3 nhịp trong bài; có thể dùng punch-in nhẹ `zoom=1.08–1.12` ở câu nhấn).
   - `outro_shots([(file, src), ...], a, b=None, transition="light-leak", push=None, amount=1.05)`: 2–3 shot mặt tiền / biển hiệu showroom kết bài (mặc định `~3.5–4.1s` cuối, tự vào bằng `light-leak`, chọn `src` né xe máy chạy ngang & biển số xe, có thể bật `push="in"` nhẹ cho mặt tiền máy tĩnh, **tuyệt đối không đặt chữ đè lên**).
 - **Chữ (100% UTM-Bebas đứng thẳng, VIẾT HOA, hộp đỏ `#FF3000` góc vuông `radius=0`):**
   - `stack(top, red_text, a, b, y=370, tone="auto", anim="fade", stagger=0.0, sfx="TAP")`: 2 tầng chồng dọc (dòng trắng/đen trên + hộp đỏ dưới). Dùng `stagger=0.6–0.9` khi muốn hộp đỏ bật trễ theo nhịp chốt câu hỏi.

@@ -33,7 +33,7 @@ test('renders transitions, text animations and grade like the snapshots', { time
     const plan = {
       canvas: [1080, 1920],
       font: `${FONTS}/Montserrat-Bold.otf`,
-      grade: { contrast: 0.1, saturation: 0.2, shadow: 0.1, sharpen: 0.1 },
+      grade: { contrast: 0.1, saturation: 0.2, shadow: 0.1 },
       tracks: [
         { type: 'video', items: [
           { file: clipA, at: 0, dur: 2, keyframes: { scale: [[0, 1.1], [2, 1]] }, transition: 'iris' },

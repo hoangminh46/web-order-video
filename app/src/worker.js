@@ -603,6 +603,7 @@ export function createWorker(db, config, { renders } = {}) {
         glossary: order.glossary || '',
         whisper_model: config.whisperModel || 'large-v3',
         whisper_device: config.whisperDevice || 'auto',
+        edit_proxy: Boolean(order.edit_proxy),
       }, null, 2), 'utf8');
 
       log.write('[Hệ thống] Đang tiền xử lý media (seed, audio, Whisper, B-roll)...\n');
