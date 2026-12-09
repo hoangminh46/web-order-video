@@ -452,10 +452,10 @@ def to_plan(logo=True):
         it, added = make_sfx_item(s["t"], f, volume=s["vol"], existing=sfx)
         if added:
             sfx.append(it)
-    tracks += lanes(sfx, "SFX", "audio")
+    tracks += sfx_lanes(sfx, "SFX")
 
     if MUSIC.get("path"):
-        tracks.append({"type": "audio", "name": "Nhạc nền", "music": True, "items": [
+        tracks.append({"type": "audio", "name": "BGM", "music": True, "items": [
             make_music_item(MUSIC["path"], src=MUSIC["src"], dur=MUSIC["end"], volume=MUSIC["vol"], fade_out=0.0)
         ]})
     return {"canvas": [W, H], "template": os.path.join(_ASSETS, "tpl.json").replace("\\", "/"),

@@ -157,7 +157,7 @@ def audit_plan(plan, check_frames=True, skip_cover=True):
             if idx == 0:
                 continue  # base track gaps without an overlay are already caught as black video-gap above
             tname = tr.get("name", "video")
-            is_full_pic = "hình chính" in tname.lower()
+            is_full_pic = any(k in tname.lower() for k in ("hình chính", "video chính"))
             above_items = [it for _, its in track_sorted[idx + 1:] for it in its]
             for prev, cur in zip(track_items, track_items[1:]):
                 p_end = float(prev.get("at", 0.0)) + float(prev.get("dur", 0.0))

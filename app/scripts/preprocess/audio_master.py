@@ -250,7 +250,17 @@ def master_plan(plan, out_dir):
             a = {"file": done[key], "at": it["at"], "dur": it["dur"], "from": it.get("from", 0.0), "volume": vol}
             if it.get("speed"):
                 a["speed"] = it["speed"]
-            (voice_items if is_speech else ambient_items).append(a)
+            target_list = voice_items if is_speech else ambient_items
+            # Keep speech audio unbroken across visual-only A-roll punch-in cuts from the same take.
+            prev = target_list[-1] if target_list else None
+            if (prev is not None and prev["file"] == a["file"]
+                    and abs(prev.get("volume", 1.0) - a["volume"]) < 1e-4
+                    and abs(float(prev.get("speed", 1.0)) - float(a.get("speed", 1.0))) < 1e-4
+                    and abs((prev["at"] + prev["dur"]) - a["at"]) < 0.005
+                    and abs((prev["from"] + prev["dur"] * float(prev.get("speed", 1.0))) - a["from"]) < 0.01):
+                prev["dur"] = round((a["at"] + a["dur"]) - prev["at"], 4)
+            else:
+                target_list.append(a)
             it["volume"] = 0.0
             if is_speech:
                 speech.append((it["at"], it["at"] + it["dur"]))

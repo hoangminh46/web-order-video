@@ -263,7 +263,7 @@ export function seedPlan(videos, canvas, probe = probeMedia) {
   return { canvas: canvas ?? [first.width, first.height], tracks: [{ type: 'video', items }] };
 }
 
-function keyframeList(prop, points, base, speed, convert) {
+function keyframeList(prop, points, baseUs, speed, convert, minUs = 0, maxUs = Infinity) {
   return {
     id: newId(),
     material_id: '',
@@ -272,13 +272,62 @@ function keyframeList(prop, points, base, speed, convert) {
       id: newId(),
       curveType: 'Line',
       // Keyframe time on video is source time; on text and photos it counts from the segment start.
-      time_offset: us(base + t * speed),
+      time_offset: Math.max(minUs, Math.min(maxUs, baseUs + us(t * speed))),
       left_control: { x: 0, y: 0 },
       right_control: { x: 0, y: 0 },
       values: [convert(value)],
       string_value: '',
       graphID: '',
     })),
+  };
+}
+
+function adjustSegment(placeholderId, effectIds, duration) {
+  return {
+    caption_info: null,
+    cartoon: false,
+    clip: null,
+    common_keyframes: [],
+    desc: '',
+    enable_adjust: true,
+    enable_adjust_mask: true,
+    enable_color_correct_adjust: false,
+    enable_color_curves: true,
+    enable_color_match_adjust: false,
+    enable_color_wheels: true,
+    enable_hsl: true,
+    enable_hsl_curves: true,
+    enable_lut: true,
+    enable_smart_color_adjust: false,
+    enable_video_mask: true,
+    extra_material_refs: effectIds,
+    group_id: '',
+    hdr_settings: null,
+    id: newId(),
+    intensifies_audio: false,
+    is_loop: false,
+    is_placeholder: false,
+    is_tone_modify: false,
+    keyframe_refs: [],
+    last_nonzero_volume: 1.0,
+    material_id: placeholderId,
+    raw_segment_id: '',
+    render_index: 0,
+    render_timerange: { start: 0, duration: 0 },
+    responsive_layout: { enable: false, horizontal_pos_layout: 0, size_layout: 0, target_follow: '', vertical_pos_layout: 0 },
+    reverse: false,
+    source: 'segmentsourcenormal',
+    source_timerange: null,
+    speed: 1.0,
+    state: 0,
+    target_timerange: { start: 0, duration },
+    template_id: '',
+    template_scene: 'default',
+    track_attribute: 0,
+    track_render_index: 0,
+    uniform_scale: null,
+    visible: true,
+    volume: 1.0,
   };
 }
 
@@ -300,6 +349,35 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
   draft.tracks = [];
   const store = draft.materials;
   const media = new Map();
+  const probeCache = new Map();
+  const probeCached = (file) => {
+    if (!probeCache.has(file)) probeCache.set(file, probe(file));
+    return probeCache.get(file);
+  };
+
+  // Resolve timeline fps up front so every segment snaps cleanly to exact frame ticks.
+  let maxVideoFps = 0;
+  for (const track of plan.tracks) {
+    if (track.type !== 'video') continue;
+    for (const item of track.items ?? []) {
+      if (item.kind === 'image' || !item.file) continue;
+      const info = probeCached(item.file);
+      if (isNumber(info.fps) && info.fps > maxVideoFps) maxVideoFps = info.fps;
+    }
+  }
+  const fps = isNumber(plan.fps) && plan.fps > 0
+    ? plan.fps
+    : (maxVideoFps > 0 && maxVideoFps <= 35 ? 30 : (draft.fps || 30));
+  draft.fps = fps;
+  const frameUs = Math.floor(1_000_000 / fps);
+  // Adding 1e-9 avoids IEEE-754 drift (e.g. 45.8 + 2.15 = 47.949999999999996) splitting a half-frame boundary.
+  const snapUs = (seconds) => Math.floor(Math.round(seconds * fps + 1e-9) * 1_000_000 / fps);
+  const targetRange = (at, dur, minStart = 0) => {
+    const start = Math.max(minStart, snapUs(at));
+    const end = Math.max(start + frameUs, snapUs(at + dur));
+    return { start, duration: end - start };
+  };
+
   const addExtras = (segment, extras, speed = 1) => {
     segment.extra_material_refs = [];
     const added = {};
@@ -314,11 +392,26 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
     return added;
   };
 
-  let maxVideoFps = 0;
+  const buildGradeEffects = (gradeSpec) => {
+    if (!gradeSpec || !Object.keys(tpl.grade).length) return [];
+    const entries = gradeSpec === true
+      ? Object.entries(tpl.grade).map(([k, eff]) => [k, eff?.value])
+      : Object.entries(gradeSpec);
+    const ids = [];
+    for (const [etype, val] of entries) {
+      if (!tpl.grade[etype] || !isNumber(val)) continue;
+      const eff = clone(tpl.grade[etype]);
+      eff.id = newId();
+      eff.value = val;
+      (store.effects ??= []).push(eff);
+      ids.push(eff.id);
+    }
+    return ids;
+  };
+
   const visualMaterial = (file, kind) => {
     if (media.has(file)) return media.get(file);
-    const info = probe(file);
-    if (kind === 'video' && isNumber(info.fps) && info.fps > maxVideoFps) maxVideoFps = info.fps;
+    const info = probeCached(file);
     const material = clone(kind === 'image' ? tpl.photoMat : tpl.video.mat);
     Object.assign(material, {
       id: newId(),
@@ -343,7 +436,7 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
       path: file.replaceAll('\\', '/'),
       name: path.basename(file),
       type: kind,
-      duration: us(probe(file).duration),
+      duration: us(probeCached(file).duration),
       source_platform: 0,
       check_flag: 1,
     });
@@ -360,8 +453,14 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
     segment.id = newId();
     segment.material_id = material.id;
     addExtras(segment, tpl.video.extras, speed);
-    segment.target_timerange = { start: us(item.at), duration: us(item.dur) };
-    segment.source_timerange = { start: us(from), duration: us(item.dur * speed) };
+    const tr = targetRange(item.at, item.dur);
+    const srcDur = Math.round(tr.duration * speed);
+    let srcStart = kind === 'image' ? 0 : snapUs(from);
+    if (kind === 'video' && material.duration > 0 && srcStart + srcDur > material.duration) {
+      srcStart = Math.max(0, material.duration - srcDur);
+    }
+    segment.target_timerange = tr;
+    segment.source_timerange = { start: srcStart, duration: srcDur };
     segment.speed = speed;
     segment.volume = kind === 'image' ? 0 : item.volume ?? (isMain ? 1 : 0);
     segment.last_nonzero_volume = 1;
@@ -385,32 +484,24 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
     };
     segment.uniform_scale = { on: true, value: 1 };
     const convert = { x: nx, y: ny, scale: scaleOf, opacity: (v) => v, rotate: (v) => v };
+    const kfBase = kind === 'image' ? 0 : srcStart;
+    const kfMax = kind === 'image' ? tr.duration : srcStart + srcDur;
     segment.common_keyframes = Object.entries(item.keyframes ?? {})
-      .map(([prop, points]) => keyframeList(prop, points, from, kind === 'image' ? 1 : speed, convert[prop]));
+      .map(([prop, points]) => keyframeList(prop, points, kfBase, kind === 'image' ? 1 : speed, convert[prop], kfBase, kfMax));
     if (kind === 'video') {
-      const gradeSpec = item.grade ?? plan.grade;
-      if (gradeSpec && Object.keys(tpl.grade).length) {
-        const entries = gradeSpec === true
-          ? Object.entries(tpl.grade).map(([k, eff]) => [k, eff?.value])
-          : Object.entries(gradeSpec);
-        for (const [etype, val] of entries) {
-          if (!tpl.grade[etype] || !isNumber(val)) continue;
-          const eff = clone(tpl.grade[etype]);
-          eff.id = newId();
-          eff.value = val;
-          (store.effects ??= []).push(eff);
-          segment.extra_material_refs.push(eff.id);
-        }
+      // Plan-level grade goes on one shared Adjustment track; only explicit per-item grades attach to the clip.
+      if (item.grade && (typeof item.grade === 'object' || !plan.grade)) {
+        segment.extra_material_refs.push(...buildGradeEffects(item.grade));
       }
       if (item.transition) {
         const tName = typeof item.transition === 'string' ? item.transition : item.transition.name;
         const tDur = typeof item.transition === 'object' ? item.transition.dur : undefined;
         if (tpl.trans[tName]) {
-          const tr = clone(tpl.trans[tName]);
-          tr.id = newId();
-          if (isNumber(tDur)) tr.duration = us(tDur);
-          (store.transitions ??= []).push(tr);
-          segment.extra_material_refs.push(tr.id);
+          const trMat = clone(tpl.trans[tName]);
+          trMat.id = newId();
+          if (isNumber(tDur)) trMat.duration = Math.max(100_000, Math.round(tDur * 10) * 100_000);
+          (store.transitions ??= []).push(trMat);
+          segment.extra_material_refs.push(trMat.id);
         }
       }
     }
@@ -517,10 +608,11 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
     segment.id = newId();
     segment.material_id = material.id;
     segment.extra_material_refs = [];
+    const tr = targetRange(item.at, item.dur);
     const animations = [[item.in, 0.5, item.inDur], [item.out, 0.3, item.outDur], [item.loop, 1.0]].filter(([name]) => name).map(([name, share, own]) => {
       const animation = clone(tpl.anim[name]);
       animation.start = 0;
-      animation.duration = share >= 1 ? us(item.dur) : Math.floor(Math.min(own ? us(own) : animation.duration, us(item.dur) * share));
+      animation.duration = share >= 1 ? tr.duration : Math.floor(Math.min(own ? us(own) : animation.duration, tr.duration * share));
       return animation;
     });
     if (animations.length) {
@@ -530,7 +622,7 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
       (store.material_animations ??= []).push(holder);
       segment.extra_material_refs.push(holder.id);
     }
-    segment.target_timerange = { start: us(item.at), duration: us(item.dur) };
+    segment.target_timerange = tr;
     segment.render_index = render;
     const first = (prop, fallback) => item.keyframes?.[prop]?.[0]?.[1] ?? fallback;
     const scale = first('scale', 1);
@@ -543,7 +635,7 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
     const convert = { x: nx, y: ny, scale: (v) => v, rotate: (v) => v };
     segment.common_keyframes = Object.entries(item.keyframes ?? {})
       .filter(([prop]) => prop !== 'opacity')
-      .map(([prop, points]) => keyframeList(prop, points, 0, 1, convert[prop]));
+      .map(([prop, points]) => keyframeList(prop, points, 0, 1, convert[prop], 0, tr.duration));
     return segment;
   };
 
@@ -558,8 +650,9 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
       extras.audio_fades.fade_in_duration = us(item.fadeIn ?? 0);
       extras.audio_fades.fade_out_duration = us(item.fadeOut ?? 0);
     }
-    segment.target_timerange = { start: us(item.at), duration: us(item.dur) };
-    segment.source_timerange = { start: us(item.from ?? 0), duration: us(item.dur * speed) };
+    const tr = targetRange(item.at, item.dur);
+    segment.target_timerange = tr;
+    segment.source_timerange = { start: us(item.from ?? 0), duration: Math.round(tr.duration * speed) };
     segment.speed = speed;
     segment.volume = item.volume ?? 1;
     segment.last_nonzero_volume = 1;
@@ -571,6 +664,7 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
   let render = 0;
   let hasMain = false;
   let total = 0;
+  let adjustInsertAt = -1;
   for (let trackIndex = 0; trackIndex < plan.tracks.length; trackIndex += 1) {
     const track = plan.tracks[trackIndex];
     const type = track.type === 'image' ? 'video' : track.type;
@@ -601,23 +695,57 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
         if (items[i].at - end > 0.001) items.splice(i, 0, { file: GAP_FILLER, kind: 'image', at: end, dur: items[i].at - end, width: W });
       }
     }
+    let prevEnd = 0;
     for (const item of items) {
       const segment = track.type === 'text' ? textSegment(item, trackRender)
         : track.type === 'audio' ? audioSegment(item, audioKind)
           : visualSegment(item, item.kind ?? track.type, trackRender, isMain);
+      // Guard against 4-decimal rounding in plan.json pushing adjacent clips onto opposite sides of a half-frame boundary.
+      if (out.segments.length && segment.target_timerange.start < prevEnd) {
+        const prev = out.segments[out.segments.length - 1];
+        const trimmed = segment.target_timerange.start - prev.target_timerange.start;
+        if (trimmed >= frameUs) {
+          prev.target_timerange.duration = trimmed;
+          if (prev.source_timerange) prev.source_timerange.duration = Math.round(trimmed * (prev.speed ?? 1));
+        } else {
+          const shift = prevEnd - segment.target_timerange.start;
+          segment.target_timerange.start = prevEnd;
+          segment.target_timerange.duration = Math.max(frameUs, segment.target_timerange.duration - shift);
+          if (segment.source_timerange) segment.source_timerange.duration = Math.round(segment.target_timerange.duration * (segment.speed ?? 1));
+        }
+      }
       if (track.off) segment.visible = false;
-      segment.track_render_index = draft.tracks.length;
       out.segments.push(segment);
-      total = Math.max(total, us(item.at) + us(item.dur));
+      const tr = segment.target_timerange;
+      prevEnd = tr.start + tr.duration;
+      total = Math.max(total, prevEnd);
     }
     draft.tracks.push(out);
+    // Track the top of the visible footage block (A-roll / B-roll) so the shared Adjustment track grades footage without tinting logos or text.
+    if (track.type === 'video' && !track.off && out.segments.length) {
+      adjustInsertAt = draft.tracks.length;
+    }
   }
+  if (plan.grade && total > 0 && adjustInsertAt > 0) {
+    const gradeEffectIds = buildGradeEffects(plan.grade);
+    if (gradeEffectIds.length) {
+      const placeholderId = newId();
+      (store.placeholders ??= []).push({ id: placeholderId, material_resource_id: '', name: 'Adjust1', type: 'adjust' });
+      draft.tracks.splice(adjustInsertAt, 0, {
+        attribute: 0,
+        flag: 0,
+        id: newId(),
+        is_default_name: false,
+        name: 'Chỉnh màu',
+        segments: [adjustSegment(placeholderId, gradeEffectIds, total)],
+        type: 'adjust',
+      });
+    }
+  }
+  draft.tracks.forEach((track, idx) => {
+    for (const segment of track.segments) segment.track_render_index = idx;
+  });
   draft.duration = total;
-  if (isNumber(plan.fps) && plan.fps > 0) {
-    draft.fps = plan.fps;
-  } else if (maxVideoFps > 0 && maxVideoFps <= 35) {
-    draft.fps = 30;
-  }
   return draft;
 }
 
@@ -657,7 +785,39 @@ export function stageDraft(stageRoot, draft, platform = process.platform) {
     layoutOrientation: 1,
   }));
   const identity = { draft_fold_path: projectFolder, draft_id: newId(), draft_name: STAGE_NAME, draft_root_path: rootFolder, tm_duration: draft.duration, tm_draft_create: now, tm_draft_modified: now };
-  fs.writeFileSync(path.join(projectDir, 'draft_meta_info.json'), JSON.stringify({ ...tpl.meta, ...identity }));
+  const meta = clone(tpl.meta);
+  const binItems = [];
+  const seenPaths = new Set();
+  for (const v of draft.materials?.videos ?? []) {
+    if (!v?.path || v.path === GAP_FILLER || seenPaths.has(v.path)) continue;
+    seenPaths.add(v.path);
+    const isPhoto = v.type === 'photo';
+    binItems.push({
+      ai_group_type: '',
+      create_time: -1,
+      duration: isPhoto ? 5_000_000 : (v.duration ?? 0),
+      enter_from: 0,
+      extra_info: v.material_name || path.basename(v.path),
+      file_Path: v.path,
+      height: v.height ?? 0,
+      id: newId(),
+      import_time: -1,
+      import_time_ms: -1,
+      item_source: 1,
+      material_color_tag: '',
+      md5: '',
+      metetype: isPhoto ? 'photo' : 'video',
+      roughcut_time_range: isPhoto ? { duration: -1, start: -1 } : { duration: v.duration ?? 0, start: 0 },
+      sub_time_range: { duration: -1, start: -1 },
+      type: 0,
+      width: v.width ?? 0,
+    });
+  }
+  if (Array.isArray(meta.draft_materials)) {
+    const mediaBucket = meta.draft_materials.find((g) => g.type === 0);
+    if (mediaBucket) mediaBucket.value = binItems;
+  }
+  fs.writeFileSync(path.join(projectDir, 'draft_meta_info.json'), JSON.stringify({ ...meta, ...identity }));
   fs.writeFileSync(path.join(stageRoot, 'root_meta_info.json'), JSON.stringify({
     all_draft_store: [{ ...tpl.rootEntry, ...identity, draft_json_file: `${projectFolder}/${draftFileName(platform)}` }],
     draft_ids: 1,

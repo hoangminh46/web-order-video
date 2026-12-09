@@ -407,6 +407,34 @@ def lanes(items, name, typ, **extra):
     return [{"type": typ, "name": f"{name} {i + 1}" if len(out) > 1 else name, "items": ln, **extra} for i, ln in enumerate(out)]
 
 
+def sfx_lanes(items, name="SFX", max_lanes=2, min_keep=0.5, fade_out=0.15, **extra):
+    """Pack SFX into at most `max_lanes` tracks by softly trimming long tails instead of spawning extra tracks."""
+    out = []
+    for it in sorted(items, key=lambda i: i["at"]):
+        placed = False
+        for ln in out:
+            if ln[-1]["at"] + ln[-1]["dur"] <= it["at"] + 1e-3:
+                ln.append(it)
+                placed = True
+                break
+        if placed:
+            continue
+        if len(out) < max_lanes:
+            out.append([it])
+            continue
+        candidates = [ln for ln in out if it["at"] - ln[-1]["at"] >= min_keep]
+        if candidates:
+            best = min(candidates, key=lambda ln: ln[-1]["at"])
+            prev = best[-1]
+            new_dur = round(max(0.05, it["at"] - prev["at"]), 4)
+            prev["dur"] = new_dur
+            prev["fadeOut"] = round(min(fade_out, new_dur * 0.4), 3)
+            best.append(it)
+        else:
+            out.append([it])
+    return [{"type": "audio", "name": f"{name} {i + 1}" if len(out) > 1 else name, "items": ln, **extra} for i, ln in enumerate(out)]
+
+
 def clean_item(o):
     """An item without the lib's private _keys."""
     return {k: v for k, v in o.items() if not k.startswith("_")}
@@ -555,7 +583,7 @@ class Plan:
             tracks.append({"type": "audio", "name": "Giọng đọc", "items": voice_a})
         tracks += lanes([clean_item(i) for i in self.images], "Đồ hoạ", "image")
         tracks += lanes([clean_item(t) for t in self.texts], "Chữ", "text")
-        tracks += lanes([clean_item(s) for s in self.sfxs], "SFX", "audio")
+        tracks += sfx_lanes([clean_item(s) for s in self.sfxs], "SFX")
         if self.bgm:
             tracks.append({"type": "audio", "name": "BGM", "music": True, "items": [self.bgm]})
 

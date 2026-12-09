@@ -666,3 +666,140 @@ test('macOS CapCut drafts set platform.os to mac and index draft_info.json', () 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('buildDraft uses one shared Adjustment track for plan.grade, snaps to 30fps grid, and populates Media Bin', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-std-'));
+  try {
+    const tplPath = path.join(tmp, 'tpl.json');
+    fs.writeFileSync(tplPath, JSON.stringify({
+      anim: {},
+      trans: { 'Blissful Flare': { id: 'T', name: 'Blissful Flare', duration: 450000, path: '' } },
+      grade: {
+        brightness: { id: 'G1', type: 'brightness', value: 0.2, path: '' },
+        saturation: { id: 'G2', type: 'saturation', value: 0.15, path: '' },
+      },
+    }));
+    const probe30 = () => ({ duration: 20, width: 1080, height: 1920, hasAudio: true, fps: 30 });
+    const plan = {
+      canvas: [1080, 1920],
+      template: tplPath,
+      grade: true,
+      font: `${ROOT}/fonts/Demo Bold.ttf`,
+      tracks: [
+        { type: 'video', name: 'A-roll', items: [
+          { file: anyFile, at: 0, dur: 1.4375, from: 0.3, keyframes: { scale: [[0, 1], [1.438, 1.06]] } },
+          { file: anyFile, at: 1.4375, dur: 1.4375, from: 2.0, transition: { name: 'Blissful Flare', dur: 0.45 } },
+        ] },
+        { type: 'video', name: 'B-roll', items: [
+          { file: `${ROOT}/nguon/b.mp4`, at: 1.4375, dur: 1.4375, from: 0.5 },
+        ] },
+        { type: 'image', name: 'Logo', items: [
+          { file: `${ROOT}/nguon/logo.png`, at: 0, dur: 2.875, x: 540, y: 120, width: 300 },
+        ] },
+        { type: 'text', name: 'Chữ', items: [
+          { text: 'CHUẨN', at: 0, dur: 2.875, x: 540, y: 400, size: 80 },
+        ] },
+      ],
+    };
+
+    const draft = buildDraft(plan, probe30);
+    assert.equal(draft.fps, 30);
+    // Track order: A-roll, B-roll, Chỉnh màu (adjust right after video tracks, before Logo/Text), Logo, Chữ
+    assert.deepEqual(draft.tracks.map((t) => [t.type, t.name]), [
+      ['video', 'A-roll'],
+      ['video', 'B-roll'],
+      ['adjust', 'Chỉnh màu'],
+      ['video', 'Logo'],
+      ['text', 'Chữ'],
+    ]);
+    assert.deepEqual(draft.tracks.map((t) => t.segments[0].track_render_index), [0, 1, 2, 3, 4]);
+
+    // Grade effects live ONLY on the single Adjustment track segment (2 effects, not 2 × 3 video segments = 6)
+    assert.equal(draft.materials.effects.length, 2);
+    assert.equal(draft.materials.placeholders.length, 1);
+    assert.equal(draft.materials.placeholders[0].type, 'adjust');
+    const adjSeg = draft.tracks[2].segments[0];
+    assert.equal(adjSeg.material_id, draft.materials.placeholders[0].id);
+    assert.deepEqual(adjSeg.target_timerange, { start: 0, duration: draft.duration });
+    assert.equal(adjSeg.extra_material_refs.length, 2);
+    const effectIds = new Set(draft.materials.effects.map((e) => e.id));
+    for (const vTrack of [draft.tracks[0], draft.tracks[1]]) {
+      for (const seg of vTrack.segments) {
+        assert.ok(!seg.extra_material_refs.some((id) => effectIds.has(id)), 'video segments carry no duplicated plan-level grade');
+      }
+    }
+
+    // Exact 30fps grid alignment: zero gap/overlap between adjacent cuts, keyframes clamped within source_timerange
+    const [s0, s1] = draft.tracks[0].segments;
+    assert.equal(s0.target_timerange.start + s0.target_timerange.duration, s1.target_timerange.start);
+    const kfPts = s0.common_keyframes[0].keyframe_list.map((p) => p.time_offset);
+    assert.ok(kfPts[0] >= s0.source_timerange.start);
+    assert.ok(kfPts[1] <= s0.source_timerange.start + s0.source_timerange.duration);
+
+    // stageDraft populates Media Bin (draft_materials[0].value) with unique video/photo assets
+    const stage = path.join(tmp, 'stage');
+    fs.mkdirSync(stage);
+    stageDraft(stage, draft);
+    const meta = JSON.parse(fs.readFileSync(path.join(stage, 'project', 'draft_meta_info.json'), 'utf8'));
+    const bin = meta.draft_materials.find((g) => g.type === 0).value;
+    assert.deepEqual(bin.map((b) => [b.metetype, b.extra_info]), [
+      ['video', 'a.mp4'],
+      ['video', 'b.mp4'],
+      ['photo', 'logo.png'],
+    ]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('bltk01lib finish() follows Type A (A-roll main with face() cuts, B-roll overlay only, max 2 SFX lanes)', (t) => {
+  const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? (process.platform === 'win32' ? 'python' : 'python3');
+  const ff = (...args) => spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]);
+  if (ff('-version').error) return t.skip('ffmpeg not installed');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bltk-plan-'));
+  try {
+    const work = path.join(tmp, 'work');
+    fs.mkdirSync(work);
+    const [aroll, broll, sfx1, sfx2, sfx3] = ['aroll.mp4', 'broll.mp4', 's1.wav', 's2.wav', 's3.wav'].map((f) => path.join(tmp, f).replaceAll('\\', '/'));
+    ff('-f', 'lavfi', '-i', 'color=gray:s=1080x1920:d=6', '-f', 'lavfi', '-i', 'sine=f=300:d=6,volume=0.03', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', aroll);
+    ff('-f', 'lavfi', '-i', 'color=blue:s=1080x1920:d=4', '-c:v', 'libx264', broll);
+    ff('-f', 'lavfi', '-i', 'sine=f=800:d=3.0,volume=0.5', sfx1);
+    ff('-f', 'lavfi', '-i', 'sine=f=1000:d=1.2,volume=0.5', sfx2);
+    ff('-f', 'lavfi', '-i', 'sine=f=1200:d=0.6,volume=0.5', sfx3);
+    fs.writeFileSync(path.join(work, 'clips.json'), JSON.stringify([{ name: 'a.mp4', path: aroll, offset: 0, src: 0, dur: 6 }]));
+    const code = `import sys
+sys.path.insert(0, sys.argv[1])
+from bltk01lib import *
+set_aroll([(0.0, 5.0)])
+cover(sys.argv[2], 0.0, "TIÊU ĐỀ", "HỘP ĐỎ", show_logo=False)
+face(0.0, 1.5)
+face(1.5, 3.0, zoom=1.08)
+broll(sys.argv[2], 0.2, 3.0, 5.0, transition="light-leak")
+add_sfx(0.5, sys.argv[3])
+add_sfx(2.2, sys.argv[4])
+add_sfx(2.4, sys.argv[5])
+finish()`;
+    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'skills', 'bltk-01', 'scripts'), broll, sfx1, sfx2, sfx3],
+      { cwd: work, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(res.status, 0, res.stderr);
+    const plan = JSON.parse(fs.readFileSync(path.join(tmp, 'capcut', 'plan.json'), 'utf8'));
+    const byName = Object.fromEntries(plan.tracks.map((tr) => [tr.name, tr]));
+    assert.ok(byName['A-roll'], 'main track is A-roll');
+    assert.equal(byName['Voice (A-roll)'], undefined, 'no dead Voice (A-roll) track');
+    assert.equal(byName['Hình chính'], undefined, 'no full-coverage Hình chính overlay');
+    // A-roll is split for the zoom=1.08 punch-in and holds the outgoing light-leak transition, while Giọng A-roll stays unbroken.
+    assert.equal(byName['A-roll'].items.length, 3);
+    assert.equal(byName['A-roll'].items[1].scale, 1.08);
+    assert.equal(byName['A-roll'].items[1].transition.name, 'light-leak');
+    assert.equal(byName['Giọng A-roll'].items.length, 1, 'speech audio is not split by visual punch-in cuts');
+    // B-roll contains ONLY cover + broll (2 items, zero duplicated face clips)
+    assert.equal(byName['B-roll'].items.length, 2);
+    // 3 overlapping SFX pack into at most 2 SFX tracks by trimming sfx1's long tail
+    const sfxTracks = plan.tracks.filter((tr) => tr.name.startsWith('SFX'));
+    assert.equal(sfxTracks.length, 2);
+    assert.deepEqual(validatePlan(forCapcut(plan).plan), []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

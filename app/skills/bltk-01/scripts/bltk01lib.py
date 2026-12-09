@@ -542,6 +542,50 @@ def _style_audit():
         WARN.append(f"TOO MANY SUBTITLES ({n_notes}) — BLTK-01 uses concise 2-6 word headlines, not running subtitles.")
 
 
+def _aroll_with_faces(aroll_pieces, face_shots):
+    """Apply face() zoom/push/transition directly onto the A-roll main track so T00 stays live (no duplicates on T01)."""
+    out = []
+    for p in aroll_pieces:
+        p0, p1 = p["at"], round(p["at"] + p["dur"], 4)
+        src0 = p["from"]
+        overlapping = [f for f in face_shots if min(f["at"] + f["dur"], p1) - max(f["at"], p0) > 0.02]
+        if not overlapping:
+            out.append(p)
+            continue
+        # If cover() shifted the opening face() from 0.00s to 0.10s, align its left edge to 0.00s on A-roll to avoid a 3-frame stub.
+        spans = []
+        for f in overlapping:
+            fa = max(p0, f["at"])
+            fb = min(p1, round(f["at"] + f["dur"], 4))
+            if _COVER["used"] and p0 < 1e-4 and abs(fa - COVER_DUR) < 0.02 and not f.get("keyframes"):
+                fa = 0.0
+            spans.append((fa, fb, f))
+        pts = sorted({p0, p1, *[a for a, _, _ in spans], *[b for _, b, _ in spans]})
+        merged_pts = [pts[0]]
+        for x in pts[1:]:
+            if x - merged_pts[-1] > 0.02:
+                merged_pts.append(x)
+            else:
+                merged_pts[-1] = x
+        for a, b in zip(merged_pts, merged_pts[1:]):
+            dur = round(b - a, 4)
+            if dur < 0.02:
+                continue
+            sub = {"file": p["file"], "at": round(a, 4), "dur": dur, "from": round(src0 + (a - p0), 4), "volume": p["volume"]}
+            mid = (a + b) / 2.0
+            match = next((f for fa, fb, f in spans if fa - 1e-3 <= mid <= fb + 1e-3), None)
+            if match:
+                for key in ("scale", "x", "y", "speed"):
+                    if key in match:
+                        sub[key] = match[key]
+                if "keyframes" in match:
+                    sub["keyframes"] = match["keyframes"]
+                if "transition" in match and abs(b - (match["at"] + match["dur"])) < 0.03:
+                    sub["transition"] = match["transition"]
+            out.append(sub)
+    return out
+
+
 def finish(out_plan="../capcut/plan.json", grade=True):
     """Apply cover offset, auto-contrast, audit style & shared plan rules, master audio, and write capcut/plan.json."""
     if not AROLL:
@@ -560,20 +604,40 @@ def finish(out_plan="../capcut/plan.json", grade=True):
         else:
             voice.append(it)
 
-    pics = [clean_item(s) for s in sorted(SHOTS, key=lambda s: s["at"])]
-    tracks = ([{"type": "video", "name": "Voice (A-roll)", "items": voice}] if voice else []) + \
-             [{"type": "video", "name": "Hình chính", "items": pics}]
+    sorted_shots = sorted(SHOTS, key=lambda s: s["at"])
+    face_shots = [s for s in sorted_shots if s.get("_kind") == "face"]
+    broll_shots = [clean_item(s) for s in sorted_shots if s.get("_kind") != "face"]
+
+    tracks = []
+    drop_hidden_aroll = False
+    if voice and face_shots:
+        # Type A: A-roll lives on T00 with face() punch-ins/transitions directly on it; B-roll overlay only covers non-face beats.
+        tracks.append({"type": "video", "name": "A-roll", "items": _aroll_with_faces(voice, face_shots)})
+        if broll_shots:
+            tracks.append({"type": "video", "name": "B-roll", "items": broll_shots})
+    elif voice:
+        # Pure voice-off recorded on camera (no face() beats): keep A-roll only long enough for audio_master to extract Voice, then drop it.
+        tracks.append({"type": "video", "name": "A-roll", "items": voice})
+        tracks.append({"type": "video", "name": "Video chính", "items": broll_shots})
+        drop_hidden_aroll = True
+    else:
+        tracks.append({"type": "video", "name": "Video chính", "items": broll_shots})
+
     if voice_over:
         tracks.append({"type": "audio", "name": "Giọng đọc", "items": voice_over})
     tracks += lanes([clean_item(i) for i in IMAGES if i["_kind"] == "shade"], "Shade", "image")
     tracks += lanes([clean_item(i) for i in IMAGES if i["_kind"] != "shade"], "Logo", "image")
     tracks += lanes([clean_item(t) for t in TEXTS], "Chữ", "text")
-    tracks += lanes([clean_item(s) for s in SFXS], "SFX", "audio")
+    tracks += sfx_lanes([clean_item(s) for s in SFXS], "SFX")
     if MUSIC:
         tracks.append({"type": "audio", "name": "BGM", "music": True, "items": [MUSIC]})
 
     plan = {"canvas": [W, H], "template": TPL_PATH, "grade": grade, "font": FONTS["B"], "tracks": tracks}
     write_plan(plan, out_plan, audit=True, audit_opts={"skip_cover": True})
+    if drop_hidden_aroll and any(t.get("name") == "Giọng A-roll" for t in plan["tracks"]):
+        plan["tracks"] = [t for t in plan["tracks"] if not (t.get("type") == "video" and t.get("name") == "A-roll")]
+        with open(out_plan, "w", encoding="utf-8") as f:
+            json.dump(plan, f, ensure_ascii=False, indent=1)
 
     n_b = sum(1 for s in SHOTS if s.get("_kind") in ("broll", "montage", "outro"))
     n_f = sum(1 for s in SHOTS if s.get("_kind") == "face")
