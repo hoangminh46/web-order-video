@@ -665,6 +665,28 @@ print(json.dumps(issues, ensure_ascii=False))`;
   assert.ok(!issues.some((i) => i.detail.includes('ON GLASS') && i.kind === 'collision'), 'backdrop image should not collide with text');
   assert.ok(!issues.some((i) => i.detail.includes('ON GLASS') && i.kind === 'low-contrast'), 'text on backdrop should skip raw frame contrast');
 
+  // Overlay micro-gap (0.02s flash on B-roll) and Hình chính gap must trigger video-flash without flagging intentional 1.5s A-roll openings
+  const flashPlan = {
+    canvas: [1080, 1920],
+    tracks: [
+      { type: 'video', name: 'A-roll', items: [{ file: brightVid, at: 0.0, dur: 6.0, from: 0.0 }] },
+      {
+        type: 'video',
+        name: 'B-roll',
+        items: [
+          { file: brightVid, at: 0.0, dur: 1.5, from: 0.0 },
+          { file: brightVid, at: 1.52, dur: 1.0, from: 0.0 }, // 0.02s flash -> must catch
+          { file: brightVid, at: 4.0, dur: 2.0, from: 0.0 },  // 1.48s intentional A-roll opening -> must NOT flag
+        ],
+      },
+    ],
+  };
+  const flashRes = spawnSync(PYTHON_BIN, ['-c', code, JSON.stringify(flashPlan)], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+  assert.equal(flashRes.status, 0, flashRes.stderr);
+  const flashIssues = JSON.parse(flashRes.stdout.trim().split('\n').pop());
+  assert.equal(flashIssues.filter((i) => i.kind === 'video-flash').length, 1, `Expected 1 video-flash, got: ${JSON.stringify(flashIssues)}`);
+  assert.equal(flashIssues.find((i) => i.kind === 'video-flash').at, 1.5);
+
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

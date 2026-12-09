@@ -114,10 +114,12 @@ def audit_plan(plan, check_frames=True, skip_cover=True):
         default=0.0,
     )
 
-    # 1. Video gaps (black frames) & same-track overlaps
+    # 1. Video gaps (black frames), micro-gap frame flashes & same-track overlaps
     vspans = []
+    track_sorted = []
     for tr in v_tracks:
         track_items = sorted(tr.get("items", []), key=lambda i: float(i.get("at", 0.0)))
+        track_sorted.append((tr, track_items))
         for prev, cur in zip(track_items, track_items[1:]):
             p_end = float(prev.get("at", 0.0)) + float(prev.get("dur", 0.0))
             c_at = float(cur.get("at", 0.0))
@@ -131,20 +133,47 @@ def audit_plan(plan, check_frames=True, skip_cover=True):
             if d > 0:
                 vspans.append((a, a + d))
 
+    black_gaps = []
     if vspans:
         vspans.sort()
         cur_end = vspans[0][1]
-        if vspans[0][0] > 0.05:
+        if vspans[0][0] > 0.015:
+            black_gaps.append((0.0, vspans[0][0]))
             add("video-gap", 0.0, f"Khoảng đen đầu video: 0.00s → {vspans[0][0]:.2f}s",
                 f"PICTURE GAP 0.00-{vspans[0][0]:.2f}s — cover with video/broll.")
         for s, e in vspans[1:]:
-            if s - cur_end > 0.04:
+            if s - cur_end > 0.015:
+                black_gaps.append((cur_end, s))
                 add("video-gap", cur_end, f"Khoảng đen giữa clip: {cur_end:.2f}s → {s:.2f}s",
                     f"PICTURE GAP {cur_end:.2f}-{s:.2f}s — cover with video/broll.")
             cur_end = max(cur_end, e)
         if total > 0 and cur_end < total - 0.05:
             add("video-gap", cur_end, f"Hình kết thúc sớm tại {cur_end:.2f}s < {total:.2f}s",
                 f"PICTURE ENDS at {cur_end:.2f}s < {total:.2f}s.")
+
+    # Catch brief gaps on an overlay picture track (e.g. B-roll / Hình chính) that flash the underlying A-roll for 1+ frames.
+    if len(track_sorted) > 1:
+        for idx, (tr, track_items) in enumerate(track_sorted):
+            if idx == 0:
+                continue  # base track gaps without an overlay are already caught as black video-gap above
+            tname = tr.get("name", "video")
+            is_full_pic = "hình chính" in tname.lower()
+            above_items = [it for _, its in track_sorted[idx + 1:] for it in its]
+            for prev, cur in zip(track_items, track_items[1:]):
+                p_end = float(prev.get("at", 0.0)) + float(prev.get("dur", 0.0))
+                c_at = float(cur.get("at", 0.0))
+                gap = c_at - p_end
+                if gap <= 0.01:
+                    continue
+                if not is_full_pic and gap > 0.35:
+                    continue  # longer openings on a B-roll track are intentional A-roll speaker beats
+                mid = (p_end + c_at) / 2.0
+                if any(bs <= mid <= be for bs, be in black_gaps):
+                    continue
+                if any(float(it.get("at", 0.0)) <= mid <= float(it.get("at", 0.0)) + float(it.get("dur", 0.0)) for it in above_items):
+                    continue
+                add("video-flash", p_end, f"Nháy khung hình {gap:.2f}s trên track '{tname}' ({p_end:.2f}s → {c_at:.2f}s)",
+                    f"FRAME FLASH ({gap:.2f}s gap on '{tname}' {p_end:.2f}-{c_at:.2f}s) — close gap between clips.")
 
     # Scale safe-zone bounds proportionally for non-1080x1920 canvases
     safe_top = ch * (SAFE_TOP / 1920.0)
