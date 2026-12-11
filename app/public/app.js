@@ -1284,6 +1284,61 @@ function colorPicker(initial) {
   return box;
 }
 
+// Style "learn": the CapCut projects on this machine to learn the style from, and whether to keep the style.
+function learnPicker(initial) {
+  const picked = new Set(initial?.projects ?? []);
+  const list = h('div', { class: 'learn-projects', role: 'group', 'aria-label': 'Project CapCut mẫu' }, h('p', { class: 'muted small' }, 'Đang đọc danh sách project CapCut…'));
+  const count = h('span', { class: 'muted small' });
+  const filter = h('input', { type: 'search', placeholder: 'Lọc theo tên project', 'aria-label': 'Lọc project CapCut' });
+  const save = h('input', { type: 'checkbox', checked: Boolean(initial?.save) });
+  const label = h('input', { maxLength: 120, value: initial?.label ?? '', placeholder: 'Tên style, ví dụ: BLTK phụ đề nền đen' });
+  const labelField = h('label', { class: 'field', hidden: !save.checked }, h('span', {}, 'Tên style khi lưu'), label);
+  save.addEventListener('change', () => { labelField.hidden = !save.checked; });
+  const showCount = () => { count.textContent = picked.size ? `Đã chọn ${picked.size} project` : 'Chưa chọn project nào'; };
+  let loaded = null;
+  const render = () => {
+    const q = filter.value.trim().toLowerCase();
+    // Projects named "Order N - …" were exported by this system; learning from them only copies its own output.
+    const rows = loaded.projects
+      .map((p) => ({ ...p, own: /^Order \d+ - /.test(p.name) }))
+      .filter((p) => !q || p.name.toLowerCase().includes(q))
+      .sort((a, b) => a.own - b.own || b.modifiedMs - a.modifiedMs);
+    list.replaceChildren(...(rows.length ? rows.map((p) => {
+      const box = h('input', {
+        type: 'checkbox',
+        checked: picked.has(p.path),
+        disabled: p.encrypted,
+        onchange: (e) => { e.target.checked ? picked.add(p.path) : picked.delete(p.path); showCount(); },
+      });
+      const meta = [p.durationSeconds ? `${Math.round(p.durationSeconds)}s` : '', new Date(p.modifiedMs).toLocaleDateString('vi-VN'),
+        p.encrypted ? 'bị mã hoá, không học được' : '', p.own ? 'do hệ thống xuất' : ''].filter(Boolean).join(' · ');
+      return h('label', { class: `check-label learn-project${p.own || p.encrypted ? ' dim' : ''}` }, box,
+        h('span', {}, p.name, h('span', { class: 'muted small' }, ` (${meta})`)));
+    }) : [h('p', { class: 'muted small' }, loaded.projects.length ? 'Không có project khớp.' : 'Không tìm thấy project CapCut nào trên máy.')]));
+  };
+  filter.addEventListener('input', () => loaded && render());
+  const section = h('div', { class: 'field learn-picker', hidden: true },
+    h('span', {}, 'Project CapCut mẫu', helpTip('Chọn một hoặc vài project cùng một style. Chọn nhiều project giúp hệ thống tách được phần luôn giống nhau (giữ cố định) và phần thay đổi theo nội dung.')),
+    h('div', { class: 'row' }, filter, count),
+    list,
+    h('label', { class: 'check-label' }, save, h('span', {}, 'Lưu style này để dùng cho các order sau')),
+    labelField);
+  showCount();
+  return {
+    section,
+    show(on) {
+      section.hidden = !on;
+      if (on && !loaded) {
+        api('/capcut/projects').then((data) => { loaded = data; render(); }, (err) => {
+          list.replaceChildren(h('p', { class: 'muted small' }, `Không đọc được project CapCut: ${err.message}`));
+        });
+      }
+    },
+    value: () => ({ projects: [...picked], save: save.checked, label: label.value }),
+    empty: () => !picked.size,
+  };
+}
+
 function orderForm(order, onDone) {
   const error = errorBox();
   const progressLabel = h('p', { class: 'muted small', hidden: true });
@@ -1375,6 +1430,8 @@ function orderForm(order, onDone) {
   const styleHelp = helpTip(state.styleHints[currentStyle] ?? '');
   const colors = colorPicker(order?.text_colors ?? {});
   colors.setStyle(currentStyle);
+  const learn = learnPicker(order?.style_learn);
+  learn.show(currentStyle === 'learn');
   const colorField = h('div', { class: 'field', hidden: !state.styleColors[currentStyle] },
     h('span', {}, 'Màu chữ', helpTip('Đổi màu chữ của style đã chọn. Dán mã màu dạng #RRGGBB vào ô mã, hoặc bấm ô màu để chọn. Màu hay dùng được lưu chung cho mọi tài khoản.')),
     colors);
@@ -1390,6 +1447,7 @@ function orderForm(order, onDone) {
           styleHelp.querySelector('.help-pop').textContent = state.styleHints[value] ?? '';
           colors.setStyle(value);
           colorField.hidden = !state.styleColors[value];
+          learn.show(value === 'learn');
         },
       }),
       tileLabel(label))));
@@ -1440,13 +1498,19 @@ function orderForm(order, onDone) {
         showError(error, new Error('Cần A-roll, hoặc B-roll kèm file giọng đọc.'));
         return;
       }
+      const style = styles.querySelector('input:checked').value;
+      if (style === 'learn' && learn.empty()) {
+        showError(error, new Error('Chọn ít nhất một project CapCut mẫu để học style.'));
+        return;
+      }
       submit.disabled = true;
       // Closing the tab mid-upload throws away the batch in flight; ask first.
       const guard = (ev) => ev.preventDefault();
       window.addEventListener('beforeunload', guard);
       const body = {
         title: title.value,
-        style: styles.querySelector('input:checked').value,
+        style,
+        ...(style === 'learn' ? { learn: learn.value() } : {}),
         ...(runnerSelect ? { runner: runnerSelect.value } : {}),
         brief: prompt.value,
         ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
@@ -1481,6 +1545,7 @@ function orderForm(order, onDone) {
     : h('label', { class: 'field' }, h('span', {}, 'Tên video'), title),
   h('div', { class: 'rolls-grid' }, aRoll.section, bRoll.section, voice.section),
   h('div', { class: 'field' }, h('span', {}, 'Style edit', styleHelp), styles),
+  learn.section,
   colorField,
   h('div', { class: 'field' },
     promptTitle,

@@ -24,9 +24,20 @@ function resolveSkillsDir(options) {
   return options?.skillsDir ?? DEFAULT_SKILLS_DIR;
 }
 
+// orders.style_learn: JSON { projects, save, label, skillDir } of an order that learns its style from CapCut projects.
+export function learnedStyleOf(order) {
+  try {
+    return order?.style_learn ? JSON.parse(order.style_learn) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveSkillForOrder(order, options = {}) {
   const skillsDir = resolveSkillsDir(options);
   if (options.skill) return { skill: options.skill, skillsDir };
+  const learnedDir = learnedStyleOf(order)?.skillDir;
+  if (learnedDir && fs.existsSync(learnedDir)) return { skill: getSkill(path.dirname(learnedDir), path.basename(learnedDir)), skillsDir };
   if (!order?.style || order.style === 'auto') return { skill: null, skillsDir };
   return { skill: getSkill(skillsDir, order.style), skillsDir };
 }
@@ -218,6 +229,19 @@ function understandRule(order, outputDir, options = {}) {
   4. Khi dựng, bám đúng \`storyboard.json\`: thứ tự nhịp, đoạn cắt, B-roll và chữ. Chỗ nào phải lệch thì nêu lý do trong báo cáo.${stop ? `\n${STORYBOARD_STOP}` : ''}`;
 }
 
+export const STYLE_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'style_profile.py');
+export const styleProfileOf = (skill) => (skill ? path.join(skill.dir, 'references', 'style_profile.json') : null);
+
+// A style learned from CapCut projects carries measured rules; the agent scores its plan against them before rendering.
+function styleCheckRule(skill, outputDir, options = {}) {
+  const profile = styleProfileOf(skill);
+  if (!profile || !fs.existsSync(profile)) return '';
+  const workDir = path.join(path.dirname(outputDir), 'work');
+  const python = options.pythonBin ? `"${options.pythonBin}"` : DEFAULT_PYTHON;
+  return `
+- ĐỐI CHỨNG STYLE (bắt buộc, style này học từ project CapCut mẫu): sau mỗi lần chạy \`plan.py\`, trong \`${workDir}\` chạy \`${python} "${STYLE_TOOL}" check --profile "${profile}" --plan ../capcut/plan.json --work . --out style_check.json\`. Lệnh đo bản dựng giống hệt cách đã đo các project mẫu rồi in điểm và các dòng \`[LỆCH]\` so với luật cố định của style. Sửa \`plan.py\` cho hết các dòng \`[LỆCH]\` hợp lý với nội dung (tối đa ${MAX_AUDIT_ROUNDS} vòng), rồi mới render. Lệch vì nội dung không cho phép (ví dụ thiếu B-roll) thì giữ và nêu lý do. Ghi điểm cuối vào báo cáo: \`Đối chứng style: NN/100\`.`;
+}
+
 const MAX_MULTIMODAL_BYTES = 50 * 1024 * 1024;
 
 // Self-audit rounds after the first render; more would risk the order timeout for small gains.
@@ -320,7 +344,7 @@ Quy tắc:
 - Ghi video demo vào thư mục: ${outputDir}
 ${capcutRule(order, outputDir, skill, enabledSkills)}
 ${RENDER_RULE}
-${PROGRESS_RULE}${tokenRule}${understandRule(order, outputDir, options)}${multimodalAuditRule(order, outputDir, options, { includeDemoAudit: !(options.stopAtStoryboard ?? Boolean(order.storyboard_review)) })}
+${PROGRESS_RULE}${tokenRule}${understandRule(order, outputDir, options)}${styleCheckRule(skill, outputDir, options)}${multimodalAuditRule(order, outputDir, options, { includeDemoAudit: !(options.stopAtStoryboard ?? Boolean(order.storyboard_review)) })}
 ${reportRule(false)}`;
 }
 

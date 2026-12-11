@@ -73,7 +73,7 @@ function createSampleCapcutProject(name, { encrypted = false } = {}) {
     font: fontFile,
     tracks: [
       { type: 'video', name: 'A-roll', items: [{ file: videoFile, at: 0, dur: 3, from: 0 }] },
-      { type: 'image', name: 'Logo', items: [{ file: imgFile, at: 0, dur: 3, x: 540, y: 200, width: 200 }] },
+      { type: 'image', name: 'Logo', items: [{ file: imgFile, at: 0, dur: 3, x: 540, y: 200, width: 200, keyframes: { x: [[0, 140], [0.5, 540]] } }] },
       { type: 'text', name: 'Text', items },
       { type: 'audio', name: 'SFX', items: [{ file: sfxFile, at: 0, dur: 0.5, volume: 0.6 }] },
     ],
@@ -140,7 +140,7 @@ after(async () => {
 
 test('styles and hints list the enabled skills, and a disabled skill cannot be ordered', async () => {
   const styles = (await call('/api/styles')).data;
-  assert.deepEqual(Object.keys(styles), ['auto', 'active-one', 'admin-only']);
+  assert.deepEqual(Object.keys(styles), ['auto', 'active-one', 'admin-only', 'learn']);
   const hints = (await call('/api/style-hints')).data;
   assert.equal(hints['active-one'], 'Mô tả gói một');
   assert.equal((await call('/api/orders', { method: 'POST', body: { title: 'X', style: 'hidden-one' } })).status, 400);
@@ -746,4 +746,68 @@ test('learn-capcut.py reads macOS draft_info.json projects and preprocess contac
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('an order learns its style from several CapCut projects, saves it, reuses it, and the system scores the edit', async () => {
+  const projA = createSampleCapcutProject('Style Mau A');
+  const projB = createSampleCapcutProject('Style Mau B');
+  const locked = createSampleCapcutProject('Style Mau Khoa', { encrypted: true });
+  const order = (body) => call('/api/orders', { method: 'POST', body: { title: 'Học style', style: 'learn', brief: 'MODE_STYLE_PLAN', ...body } });
+
+  assert.equal((await order({})).status, 400, 'style learn needs at least one project');
+  assert.match((await order({ learn: { projects: [locked] } })).data.error, /mã hoá/);
+  assert.equal((await order({ learn: { projects: [path.join(draftsDir, 'khong-co')] } })).status, 400);
+
+  const runToEnd = async (id) => {
+    await uploadMedia(id);
+    assert.equal((await call(`/api/orders/${id}/approve`, { method: 'POST' })).status, 200);
+    const deadline = Date.now() + 60_000;
+    let detail;
+    while (Date.now() < deadline) {
+      detail = (await call(`/api/orders/${id}`)).data;
+      if (['done', 'failed'].includes(detail.status)) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return detail;
+  };
+
+  const created = await order({ learn: { projects: [projA, projB], save: true, label: 'Style Test Hoc' } });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.style_learn.projects.length, 2);
+  const first = await runToEnd(created.data.id);
+  assert.equal(first.status, 'done', first.error ?? first.log);
+  assert.equal(first.style, 'style-test-hoc', 'a saved style becomes the order style');
+  const skillDir = path.join(skillsDir, 'style-test-hoc');
+  const profile = JSON.parse(fs.readFileSync(path.join(skillDir, 'references', 'style_profile.json'), 'utf8'));
+  assert.equal(profile.samples.length, 2);
+  assert.ok(profile.rules['brand.size'].fixed, 'both samples share the text size, so it is a fixed rule');
+  const meta = JSON.parse(fs.readFileSync(path.join(skillDir, 'skill.json'), 'utf8'));
+  assert.equal(meta.enabled, true);
+  assert.ok(meta.learnedHash);
+  assert.ok((await call('/api/styles')).data['style-test-hoc'], 'the saved style is offered on the form');
+  assert.match(fs.readFileSync(path.join(skillDir, 'scripts', 'plan_template.py'), 'utf8'), /STYLE = \{\r?\n {4}"brand": dict\(size=100/);
+  // The logo flies in from the left in both samples: a learned motion, applied with plancore.motion().
+  assert.deepEqual(profile.motions.image_1.keys.x, [[0, -400], [0.5, 0]]);
+  assert.equal(profile.motions.image_1.count, 2);
+  assert.ok(profile.rules.motion_image.fixed);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(skillDir, 'assets', 'tpl.json'), 'utf8')).motion.image_1.keys.x, [[0, -400], [0.5, 0]]);
+  assert.match(fs.readFileSync(path.join(skillDir, 'scripts', 'plan_template.py'), 'utf8'), /MOTION = load_motions\(TPL\)/);
+  assert.deepEqual(profile.rules.sfx_vocab.value, ['pop']);
+  const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(first.id), 'prompt.txt'), 'utf8');
+  assert.ok(prompt.includes('ĐỐI CHỨNG STYLE'));
+  assert.ok(prompt.includes(path.join(skillDir, 'SKILL.md')));
+  // The fake agent rebuilt the sample's own edit, so the system's check must call it the same style.
+  const note = first.messages.find((m) => m.text.startsWith('Đối chứng style:'));
+  assert.ok(note, 'the system adds its own style score');
+  assert.ok(Number(note.text.match(/(\d+)\/100/)[1]) >= 80, note.text);
+
+  // Same projects again: the saved style is reused, not learned twice; not saved: it stays inside the order.
+  const again = await runToEnd((await order({ learn: { projects: [projB, projA] } })).data.id);
+  assert.equal(again.status, 'done');
+  assert.match(again.log, /Dùng lại style đã học "style-test-hoc"/);
+  const once = await runToEnd((await order({ learn: { projects: [projA] } })).data.id);
+  assert.equal(once.status, 'done', once.error ?? once.log);
+  assert.equal(once.style, 'learn');
+  assert.ok(fs.existsSync(path.join(dataDir, 'orders', String(once.id), 'style', 'learned-style', 'references', 'style_profile.json')));
+  assert.equal(fs.readdirSync(skillsDir).filter((d) => d.startsWith('style-test-hoc')).length, 1);
 });

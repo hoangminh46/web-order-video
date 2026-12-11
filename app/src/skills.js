@@ -7,6 +7,13 @@ export const AUTO_STYLE = {
   hint: 'AI xem nội dung clip rồi tự chọn style phù hợp nhất.',
 };
 
+// Not a skill: the order learns its style from CapCut projects picked on the form.
+export const LEARN_STYLE = {
+  id: 'learn',
+  adminLabel: 'Học từ project CapCut (chọn project mẫu)',
+  hint: 'Chọn một hoặc vài project CapCut trên máy cùng một style. Hệ thống đo nhịp cắt, chữ, SFX, nhạc của các project đó, rút ra luật chung rồi dựng video theo đúng luật ấy và tự đối chứng.',
+};
+
 const SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const HEX_COLOR_RE = /^#[0-9A-F]{6}$/i;
 
@@ -174,6 +181,7 @@ export function saveSkill(skillsDir, id, patch = {}) {
     allowWebImages: 'allowWebImages' in patch ? Boolean(patch.allowWebImages) : current.allowWebImages,
     promptNote: 'promptNote' in patch ? String(patch.promptNote ?? '').trim() : current.promptNote,
     ...(meta.learnedFrom ? { learnedFrom: meta.learnedFrom } : {}),
+    ...(meta.learnedHash ? { learnedHash: meta.learnedHash } : {}),
     ...(meta.colors ? { colors: meta.colors } : {}),
     ...(meta.previewFont ? { previewFont: meta.previewFont } : {}),
   };
@@ -200,6 +208,7 @@ export function adminStylesMap(skillsDir) {
   for (const skill of loadSkills(skillsDir)) {
     if (skill.enabled) out[skill.id] = skill.adminLabel;
   }
+  out[LEARN_STYLE.id] = LEARN_STYLE.adminLabel;
   return out;
 }
 
@@ -217,6 +226,7 @@ export function styleHintsMap(skillsDir) {
     if (!skill.enabled) continue;
     out[skill.id] = skill.hint;
   }
+  out[LEARN_STYLE.id] = LEARN_STYLE.hint;
   return out;
 }
 

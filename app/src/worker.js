@@ -4,7 +4,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, wantsCapcut } from './claude.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, learnedStyleOf, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, STYLE_TOOL, styleProfileOf, wantsCapcut } from './claude.js';
+import { learnStyleForOrder } from './skill-learner.js';
 import { loadSkills } from './skills.js';
 import { editSummary } from './editor.js';
 import { outputFingerprint, saveVersion } from './versions.js';
@@ -207,6 +208,26 @@ export function createWorker(db, config, { renders } = {}) {
   const retryForCapcut = db.prepare(`UPDATE orders SET status = 'queued', pending_revision = ?, capcut_retried = 1, approved_at = datetime('now'), finished_at = NULL WHERE id = ?`);
   const waitingCapcut = db.prepare(`SELECT * FROM orders WHERE capcut_status = 'waiting' AND status NOT IN ('queued', 'running')`);
   const getOrder = db.prepare('SELECT * FROM orders WHERE id = ?');
+  const saveLearned = db.prepare('UPDATE orders SET style_learn = ?, style = ? WHERE id = ?');
+
+  // The system's own check of a learned style, so the score shown does not rest on the agent's report.
+  function noteStyleCheck(order, dir) {
+    const profile = styleProfileOf(resolveSkillForOrder(order, { skillsDir: config.skillsDir }).skill);
+    const plan = path.join(dir, 'capcut', 'plan.json');
+    if (!profile || !fs.existsSync(profile) || !fs.existsSync(plan)) return;
+    const out = path.join(dir, 'work', 'style_check.json');
+    const res = spawnSync(config.pythonBin || (process.platform === 'win32' ? 'python' : 'python3'),
+      [STYLE_TOOL, 'check', '--profile', profile, '--plan', plan, '--work', path.join(dir, 'work'), '--out', out],
+      { encoding: 'utf8', windowsHide: true, env: childEnv(), timeout: 60_000 });
+    if (res.status !== 0) return;
+    try {
+      const { score, misses, samples } = JSON.parse(fs.readFileSync(out, 'utf8'));
+      const lines = misses.slice(0, 8).map((m) => `- ${m.label}: bản dựng ${m.got}, mẫu ${m.want}`);
+      addNote.run(order.id, `Đối chứng style: ${score}/100 so với luật cố định đo từ ${samples} project CapCut mẫu.${lines.length ? `\nCòn lệch:\n${lines.join('\n')}` : ' Không còn điểm lệch.'}`);
+    } catch (err) {
+      console.error(`Không đọc được kết quả đối chứng style của order ${order.id}:`, err);
+    }
+  }
   const stageOf = (id) => path.join(orderDir(config, id), 'capcut');
 
   // Runs on a timer as well as after each order, because nothing tells the server when CapCut closes.
@@ -361,6 +382,7 @@ export function createWorker(db, config, { renders } = {}) {
         }
         if (kind === 'build' && status === 'done') setStoryboard.run('built', order.id);
         if (status === 'done') {
+          noteStyleCheck(order, dir);
           settleCapcut(order.id);
           keepAgentPlan(dir);
           db.prepare('UPDATE orders SET plan_edited_at = NULL WHERE id = ?').run(order.id);
@@ -572,91 +594,123 @@ export function createWorker(db, config, { renders } = {}) {
       });
     };
 
-    let resolvedSkill = null;
-    if (!isRevision && config.preprocess !== false) {
-      if (order.style && order.style !== 'auto') {
-        resolvedSkill = resolveSkillForOrder(order, { skillsDir: config.skillsDir }).skill;
-      } else {
-        const enabled = loadSkills(config.skillsDir).filter((s) => s.enabled);
-        if (enabled.length === 1) resolvedSkill = enabled[0];
+    const prepare = () => {
+      let resolvedSkill = null;
+      if (!isRevision && config.preprocess !== false) {
+        if (order.style && order.style !== 'auto') {
+          resolvedSkill = resolveSkillForOrder(order, { skillsDir: config.skillsDir }).skill;
+        } else {
+          const enabled = loadSkills(config.skillsDir).filter((s) => s.enabled);
+          if (enabled.length === 1) resolvedSkill = enabled[0];
+        }
       }
-    }
-    const skillPrep = resolvedSkill ? path.join(resolvedSkill.dir, 'scripts', 'preprocess.py') : null;
-    const prepScript = !isRevision && config.preprocess !== false
-      ? (skillPrep && fs.existsSync(skillPrep) ? skillPrep : (fs.existsSync(SHARED_PREPROCESS) ? SHARED_PREPROCESS : null))
-      : null;
-    const aRoll = files.filter((f) => f.roll === 'a').map((f) => f.stored_path);
-    const bRoll = files.filter((f) => f.roll === 'b').map((f) => f.stored_path);
-    const voice = files.filter((f) => f.roll === 'v').map((f) => f.stored_path);
+      const skillPrep = resolvedSkill ? path.join(resolvedSkill.dir, 'scripts', 'preprocess.py') : null;
+      const prepScript = !isRevision && config.preprocess !== false
+        ? (skillPrep && fs.existsSync(skillPrep) ? skillPrep : (fs.existsSync(SHARED_PREPROCESS) ? SHARED_PREPROCESS : null))
+        : null;
+      const aRoll = files.filter((f) => f.roll === 'a').map((f) => f.stored_path);
+      const bRoll = files.filter((f) => f.roll === 'b').map((f) => f.stored_path);
+      const voice = files.filter((f) => f.roll === 'v').map((f) => f.stored_path);
 
-    if (prepScript && hasRealMedia([...aRoll, ...voice])) {
-      const workDir = path.join(dir, 'work');
-      fs.mkdirSync(workDir, { recursive: true });
-      fs.writeFileSync(path.join(workDir, 'prep_input.json'), JSON.stringify({
-        order_id: order.id,
-        order_dir: dir,
-        capcut_tool: CAPCUT_TOOL,
-        a_roll: aRoll,
-        b_roll: bRoll,
-        voice,
-        skill_id: resolvedSkill?.id || order.style || 'auto',
-        skill_dir: resolvedSkill?.dir || '',
-        shared_assets_dir: fs.existsSync(SHARED_ASSETS) ? SHARED_ASSETS : '',
-        glossary: order.glossary || '',
-        whisper_model: config.whisperModel || 'large-v3',
-        whisper_device: config.whisperDevice || 'auto',
-        edit_proxy: Boolean(order.edit_proxy),
-      }, null, 2), 'utf8');
+      if (prepScript && hasRealMedia([...aRoll, ...voice])) {
+        const workDir = path.join(dir, 'work');
+        fs.mkdirSync(workDir, { recursive: true });
+        fs.writeFileSync(path.join(workDir, 'prep_input.json'), JSON.stringify({
+          order_id: order.id,
+          order_dir: dir,
+          capcut_tool: CAPCUT_TOOL,
+          a_roll: aRoll,
+          b_roll: bRoll,
+          voice,
+          skill_id: resolvedSkill?.id || order.style || 'auto',
+          skill_dir: resolvedSkill?.dir || '',
+          shared_assets_dir: fs.existsSync(SHARED_ASSETS) ? SHARED_ASSETS : '',
+          glossary: order.glossary || '',
+          whisper_model: config.whisperModel || 'large-v3',
+          whisper_device: config.whisperDevice || 'auto',
+          edit_proxy: Boolean(order.edit_proxy),
+        }, null, 2), 'utf8');
 
-      log.write('[Hệ thống] Đang tiền xử lý media (seed, audio, Whisper, B-roll)...\n');
-      saveStep.run('Hệ thống chuẩn bị media', order.id);
-      const prepChild = spawn(config.pythonBin || (process.platform === 'win32' ? 'python' : 'python3'), [prepScript], {
-        cwd: workDir,
-        env: {
-          ...childEnv(),
-          CAPCUT_DRAFTS: path.join(dir, 'capcut'),
-          ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
-          SKILLKIT_DIR,
-          PYTHONUTF8: '1',
-        },
-        windowsHide: true,
-        detached: process.platform !== 'win32',
-      });
-      state.child = prepChild;
-      readline.createInterface({ input: prepChild.stdout }).on('line', (line) => {
-        recordProgressMarks(line);
-        const cleaned = line.replace(PROGRESS_MARK, '').trim();
-        if (cleaned) log.write(`[prep] ${cleaned}\n`);
-      });
-      prepChild.stderr.on('data', (chunk) => log.write(chunk));
-      prepChild.on('error', (err) => {
-        log.write(`[prep] Bỏ qua tiền xử lý (${err.message}), chuyển cho AI tự xử lý.\n`);
-        launchAgent();
-      });
-      prepChild.on('close', (code) => {
-        if (code !== 0 && !state.cancelled && !state.timedOut) {
-          log.write(`[prep] Tiền xử lý kết thúc với mã ${code}, chuyển cho AI xử lý tiếp.\n`);
-        }
-        const replacedPath = path.join(workDir, 'replaced_uploads.json');
-        if (fs.existsSync(replacedPath)) {
-          try {
-            const replaced = JSON.parse(fs.readFileSync(replacedPath, 'utf8'));
-            const byPath = new Map(Object.entries(replaced).map(([k, v]) => [path.resolve(k).toLowerCase(), v]));
-            for (const file of files) {
-              const nextPath = byPath.get(path.resolve(file.stored_path).toLowerCase());
-              if (nextPath && fs.existsSync(nextPath)) {
-                updateFileStored.run(nextPath, fs.statSync(nextPath).size, file.id);
-              }
-            }
-            files = filesOf.all(order.id);
-          } catch (err) {
-            log.write(`[prep] Không cập nhật được đường dẫn file sau nén: ${err.message}\n`);
+        log.write('[Hệ thống] Đang tiền xử lý media (seed, audio, Whisper, B-roll)...\n');
+        saveStep.run('Hệ thống chuẩn bị media', order.id);
+        const prepChild = spawn(config.pythonBin || (process.platform === 'win32' ? 'python' : 'python3'), [prepScript], {
+          cwd: workDir,
+          env: {
+            ...childEnv(),
+            CAPCUT_DRAFTS: path.join(dir, 'capcut'),
+            ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
+            SKILLKIT_DIR,
+            PYTHONUTF8: '1',
+          },
+          windowsHide: true,
+          detached: process.platform !== 'win32',
+        });
+        state.child = prepChild;
+        readline.createInterface({ input: prepChild.stdout }).on('line', (line) => {
+          recordProgressMarks(line);
+          const cleaned = line.replace(PROGRESS_MARK, '').trim();
+          if (cleaned) log.write(`[prep] ${cleaned}\n`);
+        });
+        prepChild.stderr.on('data', (chunk) => log.write(chunk));
+        prepChild.on('error', (err) => {
+          log.write(`[prep] Bỏ qua tiền xử lý (${err.message}), chuyển cho AI tự xử lý.\n`);
+          launchAgent();
+        });
+        prepChild.on('close', (code) => {
+          if (code !== 0 && !state.cancelled && !state.timedOut) {
+            log.write(`[prep] Tiền xử lý kết thúc với mã ${code}, chuyển cho AI xử lý tiếp.\n`);
           }
-        }
+          const replacedPath = path.join(workDir, 'replaced_uploads.json');
+          if (fs.existsSync(replacedPath)) {
+            try {
+              const replaced = JSON.parse(fs.readFileSync(replacedPath, 'utf8'));
+              const byPath = new Map(Object.entries(replaced).map(([k, v]) => [path.resolve(k).toLowerCase(), v]));
+              for (const file of files) {
+                const nextPath = byPath.get(path.resolve(file.stored_path).toLowerCase());
+                if (nextPath && fs.existsSync(nextPath)) {
+                  updateFileStored.run(nextPath, fs.statSync(nextPath).size, file.id);
+                }
+              }
+              files = filesOf.all(order.id);
+            } catch (err) {
+              log.write(`[prep] Không cập nhật được đường dẫn file sau nén: ${err.message}\n`);
+            }
+          }
+          launchAgent();
+        });
+      } else {
         launchAgent();
+      }
+    };
+
+    // An order on style "learn" first learns its style from the picked CapCut projects, once; later runs reuse it.
+    const learn = learnedStyleOf(order);
+    if (kind === 'first' && learn && !(learn.skillDir && fs.existsSync(learn.skillDir))) {
+      saveStep.run('Học style từ project CapCut', order.id);
+      log.write(`[Hệ thống] Đang học style từ ${learn.projects.length} project CapCut...\n`);
+      learnStyleForOrder({
+        skillsDir: config.skillsDir,
+        pythonBin: config.pythonBin,
+        whisperModel: config.whisperModel || 'large-v3',
+        learn,
+        orderDir: dir,
+        onChild: (child) => { state.child = child; },
+        log: (text) => log.write(`[learn] ${text}`),
+      }).then((learned) => {
+        if (state.cancelled || state.timedOut || stopped) return done(null, 1);
+        const next = { ...learn, skillDir: learned.dir };
+        order.style_learn = JSON.stringify(next);
+        // A saved style becomes the order's style, so the form and later orders show it by name.
+        if (learned.saved) order.style = learned.id;
+        saveLearned.run(order.style_learn, order.style, order.id);
+        log.write(`[Hệ thống] ${learned.reused ? `Dùng lại style đã học "${learned.id}"` : `Đã học xong style${learned.saved ? ` và lưu thành "${learned.id}"` : ''}`}.\n`);
+        prepare();
+      }, (err) => {
+        state.resultError = `Không học được style từ project CapCut: ${err.message}`;
+        done(null, 1);
       });
     } else {
-      launchAgent();
+      prepare();
     }
   }
 

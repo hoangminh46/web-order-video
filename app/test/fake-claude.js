@@ -29,6 +29,20 @@ if (prompt.includes('MODE_CAPCUT')) {
   stageDraft('capcut', buildDraft({ canvas: [1080, 1920], font: 'C:/Windows/Fonts/arial.ttf', tracks: [{ type: 'text', items: [{ text: 'chữ', at: 0, dur: 1 }] }] }));
 }
 
+if (prompt.includes('MODE_STYLE_PLAN')) {
+  // The same edit as the sample CapCut project in skills.test.js, so the learned style should score it high.
+  fs.mkdirSync('capcut', { recursive: true });
+  fs.writeFileSync('capcut/plan.json', JSON.stringify({
+    canvas: [1080, 1920],
+    tracks: [
+      { type: 'video', name: 'A-roll', items: [{ file: 'clip.mp4', at: 0, dur: 3, from: 0 }] },
+      { type: 'image', name: 'Logo', items: [{ file: 'logo.png', at: 0, dur: 3, x: 540, y: 200, width: 200, keyframes: { x: [[0, 140], [0.5, 540]] } }] },
+      { type: 'text', name: 'Text', items: [{ text: 'Mở đầu cực cháy', at: 0, dur: 1.5, x: 540, y: 400, size: 100, color: '#FFEE00', font: 'DemoFont.ttf' }] },
+      { type: 'audio', name: 'SFX', items: [{ file: 'pop.mp3', at: 0, dur: 0.5, volume: 0.6 }] },
+    ],
+  }));
+}
+
 if (prompt.includes('MODE_STORYBOARD') || prompt.includes('Người dùng góp ý kịch bản')) {
   // Stands in for the agent and storyboard.py: a storyboard plus a passing check, and no video.
   fs.mkdirSync('work/storyboard', { recursive: true });

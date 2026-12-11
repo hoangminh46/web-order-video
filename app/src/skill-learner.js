@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { formatRunnerInput, normalizeRunner, resolveRunnerBin, SKILLKIT_DIR } from './claude.js';
-import { getSkillDetail, isValidSkillId, slugifySkillId } from './skills.js';
+import { getSkillDetail, isValidSkillId, loadSkills, slugifySkillId } from './skills.js';
 
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const LEARN_SCRIPT = path.join(SCRIPTS_DIR, 'learn-capcut.py');
@@ -42,6 +43,78 @@ function runPythonJson(script, args, pythonBin = DEFAULT_PYTHON) {
 export function listCapcutProjects(capcutDraftsDir, pythonBin = DEFAULT_PYTHON) {
   if (!capcutDraftsDir || !fs.existsSync(capcutDraftsDir)) return [];
   return runPythonJson(LEARN_SCRIPT, ['--list', capcutDraftsDir], pythonBin);
+}
+
+const draftFileOf = (dir) => ['draft_content.json', 'draft_info.json'].map((name) => path.join(dir, name)).find((file) => fs.existsSync(file));
+
+// Same projects in the same state give the same hash, so a saved style is reused instead of learned again.
+export function draftsHash(projectDirs) {
+  const parts = projectDirs.map((dir) => {
+    const file = draftFileOf(dir);
+    return file ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') : dir;
+  }).sort();
+  return crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 32);
+}
+
+function freeSkillId(skillsDir, base) {
+  const root = slugifySkillId(base).slice(0, 56) || 'style-capcut';
+  for (let n = 1; ; n += 1) {
+    const id = n === 1 ? root : `${root}-${n}`;
+    if (!fs.existsSync(path.join(skillsDir, id))) return id;
+  }
+}
+
+// Learns the style of an order's CapCut projects, in the background (Whisper may run on the samples' voice).
+// A saved style goes into the skills folder, enabled; an unsaved one lives in the order folder and nowhere else.
+export function learnStyleForOrder({ skillsDir, pythonBin = DEFAULT_PYTHON, whisperModel = '', learn, orderDir, onChild, log }) {
+  const hash = draftsHash(learn.projects);
+  const reused = loadSkills(skillsDir).find((skill) => readLearnedHash(skill) === hash);
+  if (reused) return Promise.resolve({ id: reused.id, dir: reused.dir, saved: true, reused: true });
+  const names = learn.projects.map((dir) => path.basename(dir));
+  const label = String(learn.label || '').trim() || `Style CapCut: ${names.join(', ')}`.slice(0, 120);
+  const id = learn.save ? freeSkillId(skillsDir, learn.label || names[0]) : 'learned-style';
+  const outDir = learn.save ? path.join(path.resolve(skillsDir), id) : path.join(orderDir, 'style', id);
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  const args = [
+    LEARN_SCRIPT, '--learn',
+    ...learn.projects.flatMap((dir) => ['--project-dir', dir]),
+    '--out-dir', outDir, '--skill-id', id, '--label', label,
+    '--hint', `Học từ ${learn.projects.length} project CapCut: ${names.join(', ')}`.slice(0, 500),
+    '--learned-hash', hash,
+    ...(whisperModel ? ['--whisper-model', whisperModel] : []),
+    ...(learn.save ? ['--enabled'] : []),
+  ];
+  const env = { ...process.env, PYTHONUTF8: '1' };
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+  if (fs.existsSync(VENV_BIN)) env[pathKey] = [VENV_BIN, env[pathKey]].filter(Boolean).join(path.delimiter);
+  return new Promise((resolve, reject) => {
+    const child = spawn(pythonBin, args, { env, windowsHide: true, detached: process.platform !== 'win32' });
+    onChild?.(child);
+    let stderr = '';
+    child.stdout.resume();
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString('utf8')).slice(-2000);
+      log?.(chunk.toString('utf8'));
+    });
+    const fail = (message) => {
+      fs.rmSync(outDir, { recursive: true, force: true });
+      reject(new Error(message));
+    };
+    child.on('error', (err) => fail(`Không chạy được Python (${pythonBin}): ${err.message}`));
+    child.on('close', (code) => {
+      if (code === 0) resolve({ id, dir: outDir, saved: Boolean(learn.save), reused: false });
+      else fail(stderr.trim().split('\n').pop() || `Script học style kết thúc với mã ${code}.`);
+    });
+  });
+}
+
+function readLearnedHash(skill) {
+  try {
+    return JSON.parse(fs.readFileSync(skill.metaPath, 'utf8')).learnedHash ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function learnSkillFromProject({

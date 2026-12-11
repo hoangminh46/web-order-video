@@ -139,6 +139,8 @@ export function openDb(dataDir) {
   if (!hadCapcutExport) db.exec('UPDATE orders SET capcut_export = 1 WHERE capcut_status IS NOT NULL');
   // Off by default: preprocess converts only footage the browser cannot play, not merely 4K/60fps/high-bitrate clips.
   addColumn('orders', 'edit_proxy', 'INTEGER NOT NULL DEFAULT 0');
+  // JSON { projects, save, label, skillDir } when the order learns its style from CapCut projects (style 'learn').
+  addColumn('orders', 'style_learn', 'TEXT');
   db.exec("UPDATE orders SET progress = 100 WHERE status = 'done' AND progress < 100");
   addColumn('sessions', 'client_id', 'INTEGER');
   return db;

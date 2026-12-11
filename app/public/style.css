@@ -2246,3 +2246,9 @@ button.tl-icon-button { width: 32px; min-height: 32px; padding: 0; }
 .library-item .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.library-dir { background: none; border: 0; text-align: left; color: var(--text); width: 100%; font-weight: 500; }
 .library-all { border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; margin-bottom: 2px; font-weight: 600; }
+
+/* Style "learn": the CapCut projects to learn from */
+.learn-picker .row { gap: 10px; align-items: center; }
+.learn-picker input[type="search"] { flex: 1; }
+.learn-projects { display: grid; gap: 6px; max-height: 240px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 10px; background: #fff; }
+.learn-project.dim { opacity: .6; }

@@ -8,10 +8,10 @@ import express from 'express';
 import multer from 'multer';
 import { createAuth } from './auth.js';
 import { buildStage } from './capcut.js';
-import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
+import { normalizeRunner, resolveRunnerBin, resolveSkillForOrder, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
-import { HEX_COLOR_RE, adminStylesMap, deleteSkill, getSkill, getSkillDetail, loadSkills, saveSkill, styleColorsMap, styleHintsMap, syncSkillsToHomes } from './skills.js';
+import { HEX_COLOR_RE, LEARN_STYLE, adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleColorsMap, styleHintsMap, syncSkillsToHomes } from './skills.js';
 import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
 import { createRenderQueue, planPathOf } from './render-queue.js';
@@ -592,6 +592,7 @@ export function createApp(config) {
     client_name: clientName(order.client_id),
     denials: JSON.parse(order.denials),
     text_colors: JSON.parse(order.text_colors || '{}'),
+    style_learn: order.style_learn ? JSON.parse(order.style_learn) : null,
     files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
   });
 
@@ -647,11 +648,29 @@ export function createApp(config) {
     })));
   });
 
+  // The CapCut projects an order learns its style from; only projects listed on this machine, none encrypted.
+  const MAX_LEARN_PROJECTS = 10;
+  const styleLearn = (style, learn, current = null) => {
+    if (style !== LEARN_STYLE.id) return null;
+    if (learn === undefined && current) return current;
+    const picked = [...new Set((Array.isArray(learn?.projects) ? learn.projects : []).map((p) => path.resolve(String(p))))];
+    if (!picked.length) throw new HttpError(400, 'Chọn ít nhất một project CapCut mẫu.');
+    if (picked.length > MAX_LEARN_PROJECTS) throw new HttpError(400, `Chọn tối đa ${MAX_LEARN_PROJECTS} project CapCut mẫu.`);
+    const known = new Map(listCapcutProjects(effectiveConfig.capcutDrafts, effectiveConfig.pythonBin).map((p) => [path.resolve(p.path), p]));
+    for (const dir of picked) {
+      const project = known.get(dir);
+      if (!project) throw new HttpError(400, `Không tìm thấy project CapCut: ${path.basename(dir)}`);
+      if (project.encrypted) throw new HttpError(400, `Project "${project.name}" đã bị CapCut mã hoá nên không học được.`);
+    }
+    return JSON.stringify({ projects: picked, save: Boolean(learn.save), label: text(learn.label, 'tên style', { max: 120 }) });
+  };
+
   api.post('/orders', (req, res) => {
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const style = oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style');
+    const learn = styleLearn(style, req.body?.learn);
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, client_id, text_colors) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, client_id, text_colors, style_learn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
       style,
@@ -663,6 +682,7 @@ export function createApp(config) {
       req.body?.edit_proxy ? 1 : 0,
       req.user.id,
       textColors(req.body?.text_colors, styleColorsMap(effectiveConfig.skillsDir)[style]?.slots ?? []),
+      learn,
     );
     fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
     res.status(201).json(presentOrder(getOrder.get(lastInsertRowid)));
@@ -738,7 +758,8 @@ export function createApp(config) {
     const body = req.body ?? {};
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
-    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ?, text_colors = ? WHERE id = ?').run(
+    const learn = styleLearn(nextStyle, body.learn, order.style_learn);
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ?, text_colors = ?, style_learn = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
       nextStyle,
       parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
@@ -750,6 +771,7 @@ export function createApp(config) {
       body.text_colors === undefined && nextStyle === order.style
         ? order.text_colors
         : textColors(body.text_colors, styleColorsMap(effectiveConfig.skillsDir)[nextStyle]?.slots ?? []),
+      learn,
       order.id,
     );
     res.json(presentOrder(getOrder.get(order.id)));
@@ -1051,7 +1073,7 @@ export function createApp(config) {
   // Web editor: the plan with URLs for its media, the media library, and saving the plan back.
   const editor = createEditor({
     config: effectiveConfig,
-    skillDirOf: (order) => (order.style && order.style !== 'auto' ? getSkill(effectiveConfig.skillsDir, order.style)?.dir ?? null : null),
+    skillDirOf: (order) => resolveSkillForOrder(order, { skillsDir: effectiveConfig.skillsDir }).skill?.dir ?? null,
     libraryRoot: library,
   });
   const editSessions = new Map(); // order id -> the editor session whose first save already kept a version

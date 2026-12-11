@@ -44,7 +44,7 @@ keyframes: { "x": [[giây trong đoạn, giá trị px], ...], "y": [...], "scal
 
 Animation có sẵn cho chữ (${caps.animations.length}):
 ${caps.animations.join(', ')}
-${caps.transitions.length ? `\nTransition có sẵn (${caps.transitions.length}):\n${caps.transitions.join(', ')}\n` : ''}
+${caps.transitions.length ? `\nTransition có sẵn (${caps.transitions.length}):\n${caps.transitions.join(', ')}\n` : ''}${caps.effects.length ? `\nHiệu ứng video CapCut có sẵn (${caps.effects.length}), khai báo ở cấp plan: "effects": [{ "name", "at", "dur" }] (chỉ có trong project CapCut, video xem trên web không có):\n${caps.effects.join(', ')}\n` : ''}
 Hiệu ứng riêng của hệ thống (dùng được trong plan; khi xuất CapCut tự đổi sang hiệu ứng CapCut gần nhất):
   in/out: ${Object.keys(TEXT_ANIMS).join(', ')}
   loop: ${Object.keys(TEXT_LOOPS).join(', ')}
