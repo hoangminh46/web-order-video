@@ -11,8 +11,8 @@ import { buildStage } from './capcut.js';
 import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
-import { adminStylesMap, deleteSkill, getSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
-import { createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
+import { HEX_COLOR_RE, adminStylesMap, deleteSkill, getSkill, getSkillDetail, loadSkills, saveSkill, styleColorsMap, styleHintsMap, syncSkillsToHomes } from './skills.js';
+import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
 import { createRenderQueue, planPathOf } from './render-queue.js';
 import { createWorker, orderDir } from './worker.js';
@@ -47,6 +47,22 @@ function oneOf(value, allowed, field) {
   if (!allowed.includes(value)) throw new HttpError(400, `${field} không hợp lệ.`);
   return value;
 }
+
+// Keeps only slots the style declares; an empty or bad value falls back to the skill default.
+function textColors(value, slots) {
+  if (value == null) return '{}';
+  if (typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'Màu chữ không hợp lệ.');
+  const out = {};
+  for (const slot of slots) {
+    const color = value[slot.key];
+    if (color == null || color === '') continue;
+    if (!HEX_COLOR_RE.test(color)) throw new HttpError(400, `Mã màu "${slot.label}" không hợp lệ (dạng #RRGGBB).`);
+    out[slot.key] = color.toUpperCase();
+  }
+  return JSON.stringify(out);
+}
+
+const COLOR_PRESETS_MAX = 60;
 
 function dueDate(value) {
   if (!value) return null;
@@ -304,6 +320,24 @@ export function createApp(config) {
   api.post('/logout', (req, res) => auth.logout(req, res));
   api.get('/styles', (req, res) => res.json(adminStylesMap(effectiveConfig.skillsDir)));
   api.get('/style-hints', (req, res) => res.json(styleHintsMap(effectiveConfig.skillsDir)));
+  api.get('/style-colors', (req, res) => res.json(styleColorsMap(effectiveConfig.skillsDir)));
+  api.get('/preview-font/:name', (req, res) => {
+    const name = req.params.name;
+    const file = path.join(SHARED_ASSETS, 'fonts', name);
+    if (!/^[\w .-]+\.(ttf|otf)$/i.test(name) || !fs.existsSync(file)) throw new HttpError(404, 'Không có font này.');
+    res.sendFile(file);
+  });
+  // Saved colours are shared by every account, like orders.
+  api.get('/color-presets', (req, res) => res.json(JSON.parse(getSetting('color_presets') ?? '[]')));
+  api.put('/color-presets', (req, res) => {
+    const list = req.body?.colors;
+    if (!Array.isArray(list) || list.length > COLOR_PRESETS_MAX || !list.every((c) => HEX_COLOR_RE.test(c))) {
+      throw new HttpError(400, `Danh sách màu không hợp lệ (tối đa ${COLOR_PRESETS_MAX} mã #RRGGBB).`);
+    }
+    const colors = [...new Set(list.map((c) => c.toUpperCase()))];
+    setSetting('color_presets', JSON.stringify(colors));
+    res.json(colors);
+  });
   api.get('/runners', (req, res) => res.json({ runners: RUNNERS, default: defaultRunner, capcut: Boolean(effectiveConfig.capcutDrafts) }));
   api.get('/contact', (req, res) => res.json({ zalo: effectiveConfig.zaloUrl ?? null }));
 
@@ -557,6 +591,7 @@ export function createApp(config) {
     runner: normalizeRunner(order.runner, defaultRunner),
     client_name: clientName(order.client_id),
     denials: JSON.parse(order.denials),
+    text_colors: JSON.parse(order.text_colors || '{}'),
     files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
   });
 
@@ -614,11 +649,12 @@ export function createApp(config) {
 
   api.post('/orders', (req, res) => {
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
+    const style = oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style');
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, client_id, text_colors) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
-      oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
+      style,
       parseRunner(req.body?.runner, defaultRunner),
       text(req.body?.brief, 'yêu cầu'),
       text(req.body?.glossary, 'glossary', { max: GLOSSARY_MAX }),
@@ -626,6 +662,7 @@ export function createApp(config) {
       req.body?.capcut_export ? 1 : 0,
       req.body?.edit_proxy ? 1 : 0,
       req.user.id,
+      textColors(req.body?.text_colors, styleColorsMap(effectiveConfig.skillsDir)[style]?.slots ?? []),
     );
     fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
     res.status(201).json(presentOrder(getOrder.get(lastInsertRowid)));
@@ -701,7 +738,7 @@ export function createApp(config) {
     const body = req.body ?? {};
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
-    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ? WHERE id = ?').run(
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ?, text_colors = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
       nextStyle,
       parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
@@ -710,6 +747,9 @@ export function createApp(config) {
       body.storyboard_review === undefined ? order.storyboard_review : (body.storyboard_review ? 1 : 0),
       body.capcut_export === undefined ? order.capcut_export : (body.capcut_export ? 1 : 0),
       body.edit_proxy === undefined ? order.edit_proxy : (body.edit_proxy ? 1 : 0),
+      body.text_colors === undefined && nextStyle === order.style
+        ? order.text_colors
+        : textColors(body.text_colors, styleColorsMap(effectiveConfig.skillsDir)[nextStyle]?.slots ?? []),
       order.id,
     );
     res.json(presentOrder(getOrder.get(order.id)));

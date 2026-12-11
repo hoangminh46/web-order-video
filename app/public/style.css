@@ -851,6 +851,29 @@ button.agent-option.on .icon { opacity: 1; }
 .tile-name { font-weight: 600; font-size: 13.5px; line-height: 1.3; }
 .tile-sub { font-weight: 400; font-size: 11.5px; line-height: 1.35; color: var(--muted); }
 .style-tile:has(input:checked) .tile-sub { color: color-mix(in srgb, var(--teal-dark) 80%, var(--muted)); }
+.color-picker { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 12px; align-items: start; }
+.color-controls { display: grid; gap: 6px; }
+.color-preview { position: relative; width: 180px; aspect-ratio: 9 / 16; border-radius: 10px; overflow: hidden; display: grid; grid-template-rows: 55% 45%; border: 1px solid var(--line-2); font-family: "Be Vietnam Pro", sans-serif; text-align: center; }
+.cp-top { background: linear-gradient(160deg, #4B5563, #111827); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; padding: 6px; }
+.cp-bottom { background: linear-gradient(160deg, #F5F1EA, #D6D0C4); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; padding: 6px; }
+.cp-title { font-size: 24px; font-weight: 700; line-height: 1.05; text-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+.cp-bottom .cp-title { text-shadow: none; }
+.cp-bar { font-size: 15px; font-weight: 700; padding: 3px 8px; }
+.cp-sub { font-size: 12px; font-weight: 700; padding: 3px 7px; border-radius: 6px; }
+.cp-chip { font-size: 13px; font-weight: 700; }
+.cp-note { position: absolute; top: 4px; left: 6px; font: 500 9px "Be Vietnam Pro", sans-serif; color: rgba(255, 255, 255, .7); }
+@media (max-width: 640px) { .color-picker { grid-template-columns: 1fr; } }
+.color-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 6px; border-radius: 8px; border: 1px solid transparent; }
+.color-row.on { border-color: var(--teal); background: var(--teal-bg); }
+.color-label { min-width: 150px; font-size: 13px; }
+.color-row input[type=color] { width: 36px; height: 30px; padding: 0; border: 1px solid var(--line-2); border-radius: 6px; background: none; cursor: pointer; }
+.color-row .color-hex { width: 96px; flex: none; font-family: ui-monospace, monospace; text-transform: uppercase; }
+.color-hex.bad { border-color: #DC2626; }
+.color-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.preset { position: relative; display: inline-flex; }
+.preset-swatch { width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 6px; border: 1px solid var(--line-2); cursor: pointer; }
+.preset-del { position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; min-height: 0; padding: 0; border-radius: 50%; font-size: 11px; line-height: 14px; background: var(--card); border: 1px solid var(--line-2); color: var(--muted); display: none; cursor: pointer; }
+.preset:hover .preset-del, .preset-del:focus { display: block; }
 .help-wrap { position: relative; display: inline-block; margin-left: 6px; vertical-align: middle; }
 .help-tip, .help-tip:hover {
   display: inline-grid; place-items: center; width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0;

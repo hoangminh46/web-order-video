@@ -35,6 +35,16 @@ _ENV_SHARED = os.environ.get("SHARED_ASSETS_DIR", "").replace("\\", "/")
 SHARED_DIRS = list(dict.fromkeys(r for r in (_ENV_SHARED, _REPO_SHARED) if r and os.path.isdir(r)))
 SHARED_ASSETS = SHARED_DIRS[0] if SHARED_DIRS else _REPO_SHARED
 
+def order_color(key, default):
+    """Colour picked on the order form (ORDER_COLORS env JSON, set by the worker), else the skill's default."""
+    try:
+        c = json.loads(os.environ.get("ORDER_COLORS") or "{}").get(key)
+    except (ValueError, AttributeError):
+        c = None
+    ok = isinstance(c, str) and len(c) == 7 and c[0] == "#" and all(ch in "0123456789abcdefABCDEF" for ch in c[1:])
+    return c.upper() if ok else default
+
+
 W, H = 1080, 1920
 CAPCUT_LINE = 0.922
 PX_PER_SIZE = 6.8  # capcut.js: one CapCut size unit at scale 1 on a 1080 px canvas

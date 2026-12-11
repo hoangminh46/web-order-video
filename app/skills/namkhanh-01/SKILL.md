@@ -17,7 +17,7 @@ Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md`
 
 Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md này** (`<SKILL_DIR>`):
 
-- `scripts/planlib.py`: thư viện phong cách Nam Khánh (chữ, phụ đề, kính, sticker, SFX, nhạc) dựng trên `plancore.py` dùng chung; `cover()` dựng bìa 3 frame đầu video; `finish()` ghi `work/model.json` và `capcut/plan.json`.
+- `scripts/planlib.py`: thư viện phong cách Nam Khánh (chữ, phụ đề, kính, sticker, SFX, nhạc) dựng trên `plancore.py` dùng chung; `cover()` dựng bìa 3 frame đầu video; `finish()` ghi `work/model.json` và `capcut/plan.json`. Màu chữ (`TEXT_COLOR`) và màu nền phụ đề (`SUB_BG`) lấy từ order, đã tự áp dụng; KHÔNG ghi mã màu hex trong `plan.py`.
 - `scripts/plan_template.py`: bản dựng mẫu. Bước tiền xử lý tự chép thành `work/plan.py`.
 - `scripts/glass.py`: vẽ PNG viên kính / thẻ kính (planlib tự gọi).
 - `scripts/thumbnail.py`: chỉ khi người dùng cần thêm ảnh bìa rời: cùng bố cục với `cover()`, ghi `work/thumbnail.jpg` và `draft_cover.jpg` của project CapCut nếu đã có.

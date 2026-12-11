@@ -21,7 +21,7 @@ Mọi tọa độ tính theo pixel trên khung dọc `1080x1920`, gốc `(0, 0)`
 | Thành phần | Quy chuẩn | Hàm |
 |---|---|---|
 | Font chính | **`UTM-Bebas.ttf`**, đứng thẳng (**KHÔNG nghiêng**), 100% VIẾT HOA | Mặc định `font="B"` (tự đổi `²→2`, `³→3`, `₫→Đ` tránh ký tự lỗi bảng mã UTM) |
-| Bảng màu | Chỉ đúng **3 màu**: Trắng `#FFFFFF`, Đen `#000000`, Đỏ `#FF3000` | Kiểm tra tự động `OFF-PALETTE COLOR` |
+| Bảng màu | Chỉ đúng **3 màu** của order: `WHITE` (mặc định `#FFFFFF`), `BLACK` (mặc định `#000000`), `RED` (mặc định `#FF3000`). Người order đổi được trên form; trong plan chỉ dùng hằng số, không ghi mã hex | Kiểm tra tự động `OFF-PALETTE COLOR` |
 | Hộp đỏ chữ ký | Nền `#FF3000` đặc (`alpha=1.0`), **góc vuông sắc (`radius=0.0`)**, chữ trắng UTM-Bebas, cao ~80–120px | `bar()`, `red_bar()`, tầng dưới của `stack()` / vế phải của `inline()` |
 | Chữ trên nền gạch trắng / sáng | **Đen tuyền `#000000`**, KHÔNG viền, KHÔNG bóng (kiểu in tạp chí thẳng lên mặt gạch) | `clean(..., tone="dark")` hoặc `tone="auto"` khi `luma >= 165` |
 | Chữ trên nền tối / showroom rối | **Trắng `#FFFFFF`**, viền đen mảnh (`0.025`) + bóng mềm (`0.55`) | `clean(..., tone="light")` hoặc `tone="auto"` khi nền tối |

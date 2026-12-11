@@ -273,6 +273,12 @@ export function buildPrompt(order, files, outputDir, options = {}) {
     style = `Dùng skill \`${order.style}\` và làm theo hướng dẫn của skill đó.${webImageNote(skill)}`;
   }
 
+  const picked = typeof order.text_colors === 'string' ? JSON.parse(order.text_colors || '{}') : (order.text_colors ?? {});
+  const colorLines = (skill?.colors ?? []).filter((c) => picked[c.key]).map((c) => `${c.label}: ${picked[c.key]} (thay cho ${c.default})`);
+  if (colorLines.length) {
+    style += `\nMàu chữ người order chọn (đã truyền sẵn vào thư viện skill qua biến môi trường ORDER_COLORS; dùng hằng số màu của thư viện, không ghi mã hex trong plan; khi sửa trực tiếp plan.json thì dùng đúng các mã này):\n${colorLines.map((l) => `- ${l}`).join('\n')}`;
+  }
+
   const workDir = path.join(path.dirname(outputDir), 'work');
   const prepSummary = path.join(workDir, 'prep_summary.md');
   const hasPreprocessed = fs.existsSync(prepSummary);

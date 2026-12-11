@@ -39,9 +39,10 @@ BGM = {
 }
 
 COVER_DUR = 0.10  # exact 3 frames at 30fps
-RED = "#FF3000"
-WHITE = "#FFFFFF"
-BLACK = "#000000"
+# Picked per order on the order form; these are the defaults.
+RED = order_color("accent", "#FF3000")
+WHITE = order_color("text", "#FFFFFF")
+BLACK = order_color("dark", "#000000")
 
 FONTS = {
     "B": find_font(["UTM-Bebas.ttf", "SVN-Bebas Neue.otf", "Montserrat-Bold.otf"], ROOTS),
@@ -389,7 +390,7 @@ def note_sub(a, b, text, y=1260, size=42):
         line = best[1]
     return title(
         line, a, b, x=540, y=y, font="S", size=size, color=WHITE, anim=None,
-        shadow=False, bg={"color": "#000000", "alpha": 0.55, "radius": 0.15}, kind="note_sub",
+        shadow=False, bg={"color": BLACK, "alpha": 0.55, "radius": 0.15}, kind="note_sub",
     )
 
 
@@ -536,7 +537,7 @@ def _style_audit():
         WARN.append(f"OFF-STYLE FONT {sorted(extra)} — use UTM-Bebas ('B') only.")
     cols = {t["color"].upper() for t in TEXTS}
     if cols - {WHITE, BLACK, RED}:
-        WARN.append(f"OFF-PALETTE COLOR {sorted(cols - {WHITE, BLACK, RED})} — #FFFFFF, #000000 and #FF3000 only.")
+        WARN.append(f"OFF-PALETTE COLOR {sorted(cols - {WHITE, BLACK, RED})} — {WHITE}, {BLACK} and {RED} only.")
     n_notes = sum(1 for t in TEXTS if t["_kind"] == "note_sub")
     if n_notes > 3:
         WARN.append(f"TOO MANY SUBTITLES ({n_notes}) — BLTK-01 uses concise 2-6 word headlines, not running subtitles.")

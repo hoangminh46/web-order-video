@@ -6,6 +6,7 @@ for await (const chunk of process.stdin) prompt += chunk;
 
 fs.writeFileSync('prompt.txt', prompt);
 fs.writeFileSync('args.json', JSON.stringify(process.argv.slice(2)));
+fs.writeFileSync('order_colors.json', process.env.ORDER_COLORS ?? '');
 const emit = (event) => console.log(JSON.stringify(event));
 
 if (prompt.includes('MODE_LOST_SESSION')) {

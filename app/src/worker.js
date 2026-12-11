@@ -416,6 +416,8 @@ export function createWorker(db, config, { renders } = {}) {
           CAPCUT_DRAFTS: path.join(dir, 'capcut'),
           ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
           SKILLKIT_DIR,
+          // Read by plancore.order_color() so plan.py uses the colours picked on the order form.
+          ORDER_COLORS: order.text_colors || '{}',
           ...(config.pythonBin ? { PYTHON_BIN: config.pythonBin } : {}),
         },
         windowsHide: true,

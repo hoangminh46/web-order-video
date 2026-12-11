@@ -33,6 +33,7 @@ const state = {
   local: false,
   styles: {},
   styleHints: {},
+  styleColors: {},
   runners: {},
   defaultRunner: 'claude',
   zalo: null,
@@ -1176,6 +1177,113 @@ function helpTip(content) {
   return wrap;
 }
 
+const HEX_RE = /^#?[0-9A-Fa-f]{6}$/;
+const toHex = (value) => {
+  const v = String(value ?? '').trim();
+  return HEX_RE.test(v) ? `#${v.replace('#', '').toUpperCase()}` : null;
+};
+
+// Text colour slots of the chosen style (declared in its skill.json) plus the shared saved colours.
+function colorPicker(initial) {
+  const picked = { ...initial };
+  let slots = [];
+  let active = null;
+  let presets = [];
+  let font = null;
+  const box = h('div', { class: 'color-picker' });
+  const controls = h('div', { class: 'color-controls' });
+  const preview = h('div', { class: 'color-preview', 'aria-hidden': 'true' });
+  const color = (key) => picked[key] ?? slots.find((s) => s.key === key)?.default;
+  const has = (key) => slots.some((s) => s.key === key);
+  // A 9:16 mock frame: dark half on top, bright half below, so both kinds of footage show. Keys are the slot names skills use.
+  const paint = () => {
+    const c = (key, fallback) => (has(key) ? color(key) : fallback);
+    const text = c('text', '#FFFFFF');
+    const dark = c('dark', '#000000');
+    const outline = has('dark') ? `-webkit-text-stroke: 2px ${dark}; paint-order: stroke fill;` : '';
+    preview.style.fontFamily = font ? `"${font}", "Be Vietnam Pro", sans-serif` : '';
+    preview.replaceChildren(
+      h('div', { class: 'cp-top' },
+        h('div', { class: 'cp-title', style: `color:${text};${outline}` }, 'TIÊU ĐỀ MẪU'),
+        has('accent') ? h('div', { class: 'cp-bar', style: `background:${color('accent')};color:${text}` }, 'GIÁ CHỈ 199K') : null),
+      h('div', { class: 'cp-bottom' },
+        has('dark') ? h('div', { class: 'cp-title', style: `color:${dark}` }, 'CHỮ NỀN SÁNG') : null,
+        has('sub_bg') ? h('div', { class: 'cp-sub', style: `background:${color('sub_bg')}66;color:${text}` }, 'Phụ đề mẫu trên video') : null,
+        slots.filter((s) => !['text', 'dark', 'accent', 'sub_bg'].includes(s.key))
+          .map((s) => h('div', { class: 'cp-chip', style: `color:${color(s.key)}` }, s.label))),
+      h('span', { class: 'cp-note' }, 'Xem trước'));
+  };
+  const savePresets = async (next) => {
+    presets = await api('/color-presets', { method: 'PUT', body: { colors: next } });
+    render();
+  };
+  const row = (slot) => {
+    const value = () => picked[slot.key] ?? slot.default;
+    const swatch = h('input', { type: 'color', value: value().toLowerCase(), 'aria-label': slot.label });
+    const hex = h('input', { class: 'color-hex', value: value(), maxLength: 7, spellcheck: false, 'aria-label': `Mã màu ${slot.label}` });
+    const set = (v) => {
+      picked[slot.key] = v;
+      swatch.value = v.toLowerCase();
+      hex.value = v;
+      hex.classList.remove('bad');
+      paint();
+    };
+    swatch.addEventListener('input', () => set(swatch.value.toUpperCase()));
+    hex.addEventListener('input', () => {
+      const v = toHex(hex.value);
+      if (v) { picked[slot.key] = v; swatch.value = v.toLowerCase(); paint(); }
+      hex.classList.toggle('bad', !v);
+    });
+    hex.addEventListener('blur', () => set(value()));
+    const el = h('div', { class: `color-row${active === slot.key ? ' on' : ''}`, onfocusin: () => {
+      active = slot.key;
+      for (const r of box.querySelectorAll('.color-row')) r.classList.toggle('on', r === el);
+    } },
+      h('span', { class: 'color-label' }, slot.label),
+      swatch,
+      hex,
+      h('button', { type: 'button', class: 'ghost small', title: 'Copy mã màu', onclick: () => navigator.clipboard.writeText(value()) }, 'Copy'),
+      h('button', { type: 'button', class: 'ghost small', title: 'Lưu vào màu hay dùng', onclick: () => savePresets([...presets, value()]).catch(() => {}) }, '★ Lưu'),
+      h('button', { type: 'button', class: 'ghost small', title: `Về màu mặc định ${slot.default}`, onclick: () => set(slot.default) }, 'Mặc định'));
+    el.applyColor = set;
+    return el;
+  };
+  function render() {
+    if (!slots.length) { box.replaceChildren(); return; }
+    paint();
+    if (!slots.some((s) => s.key === active)) active = slots[0].key;
+    const rows = slots.map(row);
+    const saved = presets.length
+      ? h('div', { class: 'color-presets' },
+          h('span', { class: 'muted small' }, 'Màu hay dùng (bấm để áp vào ô đang chọn):'),
+          presets.map((c) => h('span', { class: 'preset' },
+            h('button', { type: 'button', class: 'preset-swatch', style: `background:${c}`, title: c, 'aria-label': `Dùng màu ${c}`,
+              onclick: () => rows[slots.findIndex((s) => s.key === active)].applyColor(c) }),
+            h('button', { type: 'button', class: 'preset-del', title: `Xoá ${c}`, 'aria-label': `Xoá màu ${c}`,
+              onclick: () => savePresets(presets.filter((x) => x !== c)).catch(() => {}) }, '×'))))
+      : h('span', { class: 'muted small' }, 'Chưa có màu hay dùng: bấm ★ Lưu để lưu màu đang chọn.');
+    controls.replaceChildren(...rows, saved);
+    box.replaceChildren(controls, preview);
+  }
+  api('/color-presets').then((list) => { presets = list; render(); }).catch(() => {});
+  box.setStyle = (style) => {
+    const info = state.styleColors[style];
+    slots = info?.slots ?? [];
+    font = null;
+    if (info?.font) {
+      const family = `preview-${style}`;
+      const face = new FontFace(family, `url(${API_BASE}/preview-font/${encodeURIComponent(info.font)})`);
+      face.load().then(() => { document.fonts.add(face); font = family; paint(); }).catch(() => {});
+    }
+    render();
+  };
+  // Only colours that differ from the skill default; the rest follow the skill.
+  Object.defineProperty(box, 'value', {
+    get: () => Object.fromEntries(slots.filter((s) => picked[s.key] && picked[s.key] !== s.default).map((s) => [s.key, picked[s.key]])),
+  });
+  return box;
+}
+
 function orderForm(order, onDone) {
   const error = errorBox();
   const progressLabel = h('p', { class: 'muted small', hidden: true });
@@ -1265,6 +1373,11 @@ function orderForm(order, onDone) {
   const styleKeys = Object.keys(state.styles);
   const currentStyle = styleKeys.includes(order?.style) ? order.style : (styleKeys.includes('auto') ? 'auto' : styleKeys[0] ?? 'auto');
   const styleHelp = helpTip(state.styleHints[currentStyle] ?? '');
+  const colors = colorPicker(order?.text_colors ?? {});
+  colors.setStyle(currentStyle);
+  const colorField = h('div', { class: 'field', hidden: !state.styleColors[currentStyle] },
+    h('span', {}, 'Màu chữ', helpTip('Đổi màu chữ của style đã chọn. Dán mã màu dạng #RRGGBB vào ô mã, hoặc bấm ô màu để chọn. Màu hay dùng được lưu chung cho mọi tài khoản.')),
+    colors);
   const styles = h('div', { class: 'style-tiles', role: 'radiogroup', 'aria-label': 'Style edit' },
     Object.entries(state.styles).map(([value, label]) => h('label', { class: 'style-tile' },
       h('input', {
@@ -1275,6 +1388,8 @@ function orderForm(order, onDone) {
         checked: value === currentStyle,
         onchange: () => {
           styleHelp.querySelector('.help-pop').textContent = state.styleHints[value] ?? '';
+          colors.setStyle(value);
+          colorField.hidden = !state.styleColors[value];
         },
       }),
       tileLabel(label))));
@@ -1337,6 +1452,7 @@ function orderForm(order, onDone) {
         ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
         capcut_export: capcutExport.checked,
         edit_proxy: editProxy.checked,
+        text_colors: colors.value,
       };
       try {
         const saved = await api(order ? `/orders/${order.id}` : '/orders', { method: order ? 'PATCH' : 'POST', body });
@@ -1365,6 +1481,7 @@ function orderForm(order, onDone) {
     : h('label', { class: 'field' }, h('span', {}, 'Tên video'), title),
   h('div', { class: 'rolls-grid' }, aRoll.section, bRoll.section, voice.section),
   h('div', { class: 'field' }, h('span', {}, 'Style edit', styleHelp), styles),
+  colorField,
   h('div', { class: 'field' },
     promptTitle,
     prompt),
@@ -2757,7 +2874,7 @@ function updateOrder(order) {
 // Skills
 
 async function refreshStyleCache() {
-  [state.styles, state.styleHints] = await Promise.all([api('/styles'), api('/style-hints')]);
+  [state.styles, state.styleHints, state.styleColors] = await Promise.all([api('/styles'), api('/style-hints'), api('/style-colors')]);
 }
 
 function renderSkillEditor(detail, onSaved, onCancel) {
@@ -3485,9 +3602,10 @@ async function start() {
   let runnersInfo = { runners: {}, default: 'claude' };
   let library;
   let settingsInfo;
-  [state.styles, state.styleHints, runnersInfo, { zalo: state.zalo }, library, settingsInfo, initialOrders] = await Promise.all([
+  [state.styles, state.styleHints, state.styleColors, runnersInfo, { zalo: state.zalo }, library, settingsInfo, initialOrders] = await Promise.all([
     api('/styles'),
     api('/style-hints'),
+    api('/style-colors'),
     api('/runners'),
     api('/contact'),
     api('/library').catch(() => ({ configured: false })),

@@ -131,6 +131,8 @@ export function openDb(dataDir) {
   addColumn('orders', 'storyboard_status', 'TEXT');
   // Set when the owner puts an earlier version back, so the next revision knows the files changed under it.
   addColumn('orders', 'restored_from', 'INTEGER');
+  // JSON { slotKey: '#RRGGBB' }: text colours picked on the order form, slots declared in the skill's skill.json.
+  addColumn('orders', 'text_colors', "TEXT NOT NULL DEFAULT '{}'");
   // Off by default: the video is made and exported on the web. Orders from before the option keep their CapCut project.
   const hadCapcutExport = db.prepare('PRAGMA table_info(orders)').all().some((column) => column.name === 'capcut_export');
   addColumn('orders', 'capcut_export', 'INTEGER NOT NULL DEFAULT 0');

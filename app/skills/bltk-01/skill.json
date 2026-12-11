@@ -6,5 +6,23 @@
   "hint": "Phong cách Editorial Showroom Đỏ–Trắng–Đen tối giản: bìa tĩnh 3 frame đầu có logo BANLETAIKHO, giọng voice-off gọn nhanh (~19–24s), nhịp cắt sắc 0.85–1.25s/shot (Hook có thể dồn 0.43s/shot), font UTM-Bebas đứng thẳng VIẾT HOA, hộp đỏ #FF3000 góc vuông sắc, tự đổi chữ đen trên nền gạch trắng ↔ trắng bóng mềm trên nền tối, tiêu đề cô đọng 2–6 từ giữ xuyên 2–4 shot (không phụ đề chạy), chuyển hồi Light Leak cam–vàng, SFX tối giản sạch, nhạc nền Upbeat Corporate Funk, Outro mặt tiền showroom thật không chữ.",
   "capcutMode": "plan",
   "allowWebImages": false,
-  "promptNote": ""
+  "promptNote": "",
+  "colors": [
+    {
+      "key": "accent",
+      "label": "Màu hộp nhấn",
+      "default": "#FF3000"
+    },
+    {
+      "key": "text",
+      "label": "Màu chữ (nền tối)",
+      "default": "#FFFFFF"
+    },
+    {
+      "key": "dark",
+      "label": "Màu chữ nền sáng / viền",
+      "default": "#000000"
+    }
+  ],
+  "previewFont": "UTM-Bebas.ttf"
 }
