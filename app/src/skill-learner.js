@@ -9,6 +9,7 @@ import { getSkillDetail, isValidSkillId, loadSkills, slugifySkillId } from './sk
 
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const LEARN_SCRIPT = path.join(SCRIPTS_DIR, 'learn-capcut.py');
+const LEARN_VIDEO_SCRIPT = path.join(SCRIPTS_DIR, 'learn-video.py');
 const SHARED_ASSETS = path.resolve(SCRIPTS_DIR, '..', 'assets', 'shared');
 const VENV_BIN = path.resolve(SCRIPTS_DIR, '..', '.venv', process.platform === 'win32' ? 'Scripts' : 'bin');
 const DEFAULT_PYTHON = process.platform === 'win32' ? 'python' : 'python3';
@@ -36,7 +37,7 @@ function runPythonJson(script, args, pythonBin = DEFAULT_PYTHON) {
   try {
     return JSON.parse(res.stdout);
   } catch {
-    throw new SkillLearnError(500, 'Không đọc được kết quả JSON từ script phân tích CapCut.');
+    throw new SkillLearnError(500, 'Không đọc được kết quả JSON từ script phân tích style.');
   }
 }
 
@@ -64,25 +65,49 @@ function freeSkillId(skillsDir, base) {
   }
 }
 
-// Learns the style of an order's CapCut projects, in the background (Whisper may run on the samples' voice).
-// A saved style goes into the skills folder, enabled; an unsaved one lives in the order folder and nowhere else.
+// Same sample videos give the same hash. shortcut: hashes size + first 4 MB, not the whole file; enough to tell exports apart.
+export function videosHash(videos) {
+  const parts = videos.map((file) => {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const head = Buffer.alloc(4 * 1024 * 1024);
+      const n = fs.readSync(fd, head, 0, head.length, 0);
+      return `${fs.fstatSync(fd).size}:${crypto.createHash('sha256').update(head.subarray(0, n)).digest('hex')}`;
+    } finally {
+      fs.closeSync(fd);
+    }
+  }).sort();
+  return crypto.createHash('sha256').update(`video\n${parts.join('\n')}`).digest('hex').slice(0, 32);
+}
+
+// The sample videos an order uploaded for style "learn".
+export const styleSamplesDir = (orderDir) => path.join(orderDir, 'style_samples');
+
+// Learns the style of an order's CapCut projects (Whisper may run on the samples' voice) or, with no project, of its
+// sample videos; in the background. A saved style goes into the skills folder, enabled; an unsaved one lives in the order folder.
 export function learnStyleForOrder({ skillsDir, pythonBin = DEFAULT_PYTHON, whisperModel = '', learn, orderDir, onChild, log }) {
-  const hash = draftsHash(learn.projects);
+  const fromVideo = !learn.projects?.length;
+  const videos = fromVideo ? (learn.videos ?? []).map((name) => path.join(styleSamplesDir(orderDir), name)) : [];
+  const missing = videos.find((file) => !fs.existsSync(file));
+  if (missing) return Promise.reject(new Error(`Không tìm thấy video mẫu ${path.basename(missing)}.`));
+  if (fromVideo && !videos.length) return Promise.reject(new Error('Order chưa có project CapCut hay video mẫu nào.'));
+  const hash = fromVideo ? videosHash(videos) : draftsHash(learn.projects);
   const reused = loadSkills(skillsDir).find((skill) => readLearnedHash(skill) === hash);
   if (reused) return Promise.resolve({ id: reused.id, dir: reused.dir, saved: true, reused: true });
-  const names = learn.projects.map((dir) => path.basename(dir));
-  const label = String(learn.label || '').trim() || `Style CapCut: ${names.join(', ')}`.slice(0, 120);
+  const names = (fromVideo ? videos : learn.projects).map((file) => path.parse(file).name);
+  const kind = fromVideo ? 'video mẫu' : 'project CapCut';
+  const label = String(learn.label || '').trim() || `Style ${fromVideo ? 'video' : 'CapCut'}: ${names.join(', ')}`.slice(0, 120);
   const id = learn.save ? freeSkillId(skillsDir, learn.label || names[0]) : 'learned-style';
   const outDir = learn.save ? path.join(path.resolve(skillsDir), id) : path.join(orderDir, 'style', id);
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   const args = [
-    LEARN_SCRIPT, '--learn',
-    ...learn.projects.flatMap((dir) => ['--project-dir', dir]),
+    fromVideo ? LEARN_VIDEO_SCRIPT : LEARN_SCRIPT, '--learn',
+    ...(fromVideo ? videos.flatMap((file) => ['--video', file]) : learn.projects.flatMap((dir) => ['--project-dir', dir])),
     '--out-dir', outDir, '--skill-id', id, '--label', label,
-    '--hint', `Học từ ${learn.projects.length} project CapCut: ${names.join(', ')}`.slice(0, 500),
+    '--hint', `Học từ ${names.length} ${kind}: ${names.join(', ')}`.slice(0, 500),
     '--learned-hash', hash,
-    ...(whisperModel ? ['--whisper-model', whisperModel] : []),
+    ...(whisperModel && !fromVideo ? ['--whisper-model', whisperModel] : []),
     ...(learn.save ? ['--enabled'] : []),
   ];
   const env = { ...process.env, PYTHONUTF8: '1' };
@@ -128,11 +153,16 @@ export function learnSkillFromProject({
   notes = '',
   fixedRules = '',
 }) {
-  const resolvedProject = path.resolve(String(projectDir ?? '').trim());
-  if (!resolvedProject || !fs.existsSync(resolvedProject) || !fs.statSync(resolvedProject).isDirectory()) {
+  // No CapCut project: learn from the finished video alone (cut rhythm and look measured, the rest read from frames).
+  const fromVideo = !String(projectDir ?? '').trim();
+  if (fromVideo && !videoPath) {
+    throw new SkillLearnError(400, 'Cần thư mục project CapCut hoặc video mẫu (MP4).');
+  }
+  const resolvedProject = fromVideo ? '' : path.resolve(String(projectDir).trim());
+  if (!fromVideo && (!fs.existsSync(resolvedProject) || !fs.statSync(resolvedProject).isDirectory())) {
     throw new SkillLearnError(400, 'Không tìm thấy thư mục project CapCut.');
   }
-  const id = slugifySkillId(skillId || label || path.basename(resolvedProject));
+  const id = slugifySkillId(skillId || label || path.parse(resolvedProject || videoPath).name);
   if (!isValidSkillId(id)) {
     throw new SkillLearnError(400, 'Mã skill không hợp lệ (chỉ dùng chữ thường, số, gạch ngang hoặc gạch dưới).');
   }
@@ -145,7 +175,9 @@ export function learnSkillFromProject({
   }
   fs.mkdirSync(outDir, { recursive: true });
   try {
-    const result = runPythonJson(
+    const result = fromVideo
+      ? runPythonJson(LEARN_VIDEO_SCRIPT, ['--learn', '--video', videoPath, '--out-dir', outDir, '--skill-id', id, '--label', label, '--hint', hint], pythonBin)
+      : runPythonJson(
       LEARN_SCRIPT,
       [
         '--learn',
@@ -170,7 +202,35 @@ export function learnSkillFromProject({
   }
 }
 
+function buildVideoLearnPrompt(skill, { notes = '', fixedRules = '' } = {}) {
+  const shared = SHARED_ASSETS.replaceAll('\\', '/');
+  const refs = path.join(skill.dir, 'references').replaceAll('\\', '/');
+  return `Bạn đang giúp tạo một skill biên tập video trong hệ thống Web Order Video, học từ VIDEO ĐÃ XUẤT (không có project CapCut).
+
+Thư mục skill mới: ${skill.dir}
+Dữ liệu đã trích tự động:
+- \`${skill.analysisPath}\`: số đo từ video (điểm cắt \`cuts\`, độ dài shot, màu sáng/tương phản/bão hoà), danh sách font \`sharedFonts\`, SFX \`sharedSfx\`, nhạc \`sharedMusic\` có trong kho dùng chung \`${shared}\`.
+- \`${refs}/style_profile.json\`: luật nhịp cắt đo được (dùng để chấm "Đối chứng style"; KHÔNG sửa file này).
+- Ảnh trong \`${refs}/\`: \`reference_sheet*.jpg\` (tổng quan), \`frames/v*_hook_0-2s.jpg\` (2 giây đầu), \`frames/v*_end_last3s.jpg\` (đoạn kết), \`frames/v*_cut*.jpg\` (3 frame trước + 3 frame sau mỗi điểm cắt, để thấy chuyển cảnh và chữ xuất hiện). HÃY XEM HẾT CÁC ẢNH NÀY.
+- \`${skill.styleMdPath}\`, \`${skill.skillMdPath}\`, \`${path.join(skill.dir, 'scripts', 'plan_template.py')}\`: bản nháp.
+
+Yêu cầu bổ sung từ người dùng:
+- Quy chuẩn cố định (Fixed): ${fixedRules || '(suy luận từ video mẫu)'}
+- Ghi chú phong cách (Free): ${notes || '(mô tả linh hoạt theo từng nội dung video)'}
+
+Giới hạn cần nói rõ trong style.md: video không chứa tên font, hiệu ứng hay file âm thanh gốc, nên các mục này là **chọn gần nhất** từ kho dùng chung, không phải bản gốc.
+
+Nhiệm vụ:
+1. Xem ảnh, rồi viết lại \`${skill.styleMdPath}\`: giữ nguyên phần "Luật phong cách đo được"; điền bảng vai trò chữ (phụ đề / từ khoá / tiêu đề / thương hiệu) với cỡ chữ \`px\`, vị trí \`y\` \`px\` trên canvas, màu hex, nền, viền, cách hiện ra; font gần nhất trong \`${shared}/fonts/\` (ghi đường dẫn tuyệt đối); kiểu chuyển cảnh gần nhất trong \`${path.resolve(SCRIPTS_DIR, '..', 'renderer', 'src', 'registry.ts').replaceAll('\\', '/')}\`; có/không SFX và nhạc nền, gợi ý file trong kho dùng chung; bố cục khung hình và cách mở/kết video.
+2. Sửa \`scripts/plan_template.py\`: đặt \`FONT\` bằng \`find_font([...], ROOTS)\` với font đã chọn, điền \`STYLE\` (preset chữ theo vai trò) và \`SFX\`/\`BGM\` nếu có. Đọc \`${SKILLKIT_DIR.replaceAll('\\', '/')}/plancore.py\` để dùng đúng tham số; không viết lại hạ tầng.
+3. Viết lại \`${skill.skillMdPath}\`: trỏ về \`${SKILLKIT_DIR.replaceAll('\\', '/')}/PIPELINE.md\` cho các bước chung, chỉ ghi phần riêng của style này.
+4. Không sửa \`skill.json\`, \`references/style_profile.json\`, \`references/draft_analysis.json\`, không xoá ảnh.
+5. Trả lời ngắn gọn bằng tiếng Việt về những quy luật chính đã tổng hợp được.`;
+}
+
 function buildLearnPrompt(skill, { notes = '', fixedRules = '', videoPath = '' } = {}) {
+  // Learned from a video alone: there is no CapCut template, so the prompt asks for reading frames instead.
+  if (!fs.existsSync(skill.tplPath)) return buildVideoLearnPrompt(skill, { notes, fixedRules });
   const sheetPath = path.join(skill.dir, 'references', 'reference_sheet.jpg');
   const hasSheet = fs.existsSync(sheetPath);
   const tplPath = skill.tplPath.replaceAll('\\', '/');

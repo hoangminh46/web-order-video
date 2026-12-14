@@ -1284,17 +1284,100 @@ function colorPicker(initial) {
   return box;
 }
 
-// Style "learn": the CapCut projects on this machine to learn the style from, and whether to keep the style.
-function learnPicker(initial) {
+// Style "learn": the CapCut projects on this machine, or sample videos, to learn the style from, and whether to keep it.
+function learnPicker(initial, orderId) {
   const picked = new Set(initial?.projects ?? []);
-  const list = h('div', { class: 'learn-projects', role: 'group', 'aria-label': 'Project CapCut mẫu' }, h('p', { class: 'muted small' }, 'Đang đọc danh sách project CapCut…'));
-  const count = h('span', { class: 'muted small' });
-  const filter = h('input', { type: 'search', placeholder: 'Lọc theo tên project', 'aria-label': 'Lọc project CapCut' });
+  // Sample videos: files picked here are sent after the order is saved; `uploaded` are already on the server.
+  let uploaded = [...(initial?.videos ?? [])];
+  const pickedVideos = [];
+  const videoList = h('div', { class: 'roll-file-list' });
+  const videoErr = errorBox();
+  const sampleName = (stored) => stored.replace(/^[0-9a-f]{8}-/, '');
+  const renderVideos = () => {
+    videoList.replaceChildren(
+      ...uploaded.map((name) => h('div', { class: 'file-row' },
+        h('span', { class: 'file-name', title: sampleName(name) }, sampleName(name)),
+        h('span', { class: 'muted small nowrap' }, 'đã tải lên'),
+        h('button', {
+          type: 'button',
+          class: 'ghost small',
+          onclick: async (e) => {
+            e.target.disabled = true;
+            videoErr.hidden = true;
+            try {
+              await api(`/orders/${orderId}/style-samples/${encodeURIComponent(name)}`, { method: 'DELETE' });
+              uploaded = uploaded.filter((n) => n !== name);
+              renderVideos();
+            } catch (err) {
+              e.target.disabled = false;
+              showError(videoErr, err);
+            }
+          },
+        }, 'Bỏ'))),
+      ...pickedVideos.map((file) => h('div', { class: 'file-row' },
+        h('span', { class: 'file-name', title: file.name }, file.name),
+        h('span', { class: 'muted small nowrap' }, formatSize(file.size)),
+        h('button', {
+          type: 'button',
+          class: 'ghost small',
+          onclick: () => { pickedVideos.splice(pickedVideos.indexOf(file), 1); renderVideos(); },
+        }, 'Bỏ'))));
+  };
+  const addVideos = (files) => {
+    pickedVideos.push(...[...files].filter((f) => /\.(mp4|mov|m4v|webm)$/i.test(f.name)));
+    renderVideos();
+  };
+  const videoInput = h('input', {
+    type: 'file',
+    multiple: true,
+    accept: 'video/*,.mp4,.mov,.m4v,.webm',
+    class: 'visually-hidden',
+    onchange: () => { addVideos(videoInput.files); videoInput.value = ''; },
+  });
+  const videoDrop = h('label', {
+    class: 'dropzone',
+    ondragover: (e) => { e.preventDefault(); videoDrop.classList.add('over'); },
+    ondragleave: () => videoDrop.classList.remove('over'),
+    ondrop: (e) => { e.preventDefault(); videoDrop.classList.remove('over'); addVideos(e.dataTransfer.files); },
+  }, videoInput, icon('upload'), 'Kéo thả video mẫu (MP4, MOV…) vào đây, hoặc bấm để chọn');
+  renderVideos();
+  const sourceOf = () => sourceBox.querySelector('input:checked').value;
+  const sourceBox = h('div', { class: 'learn-source', role: 'radiogroup', 'aria-label': 'Học style từ' },
+    [['capcut', 'Project CapCut trên máy', 'folder'], ['video', 'Video mẫu (MP4)', 'film']].map(([value, text, ic]) =>
+      h('label', { class: 'learn-source-opt' },
+        h('input', {
+          type: 'radio',
+          name: 'learn-source',
+          value,
+          class: 'visually-hidden',
+          checked: value === (initial && !initial.projects?.length && initial.videos ? 'video' : 'capcut'),
+          onchange: () => showSource(),
+        }),
+        icon(ic),
+        h('span', {}, text))));
+  const list = h('div', { class: 'learn-projects', role: 'group', 'aria-label': 'Project CapCut mẫu' }, h('p', { class: 'learn-empty' }, 'Đang đọc danh sách project CapCut…'));
+  const count = h('span', { class: 'learn-count' });
+  const clearBtn = h('button', {
+    type: 'button',
+    class: 'ghost small learn-clear',
+    hidden: true,
+    onclick: () => {
+      picked.clear();
+      showCount();
+      if (loaded) render();
+    },
+  }, 'Bỏ chọn');
+  const filter = h('input', { type: 'search', class: 'learn-search', placeholder: 'Tìm theo tên project…', 'aria-label': 'Tìm project CapCut' });
+  const searchWrap = h('div', { class: 'learn-search-wrap' }, icon('search'), filter);
   const save = h('input', { type: 'checkbox', checked: Boolean(initial?.save) });
   const label = h('input', { maxLength: 120, value: initial?.label ?? '', placeholder: 'Tên style, ví dụ: BLTK phụ đề nền đen' });
-  const labelField = h('label', { class: 'field', hidden: !save.checked }, h('span', {}, 'Tên style khi lưu'), label);
+  const labelField = h('label', { class: 'field learn-save-label', hidden: !save.checked }, h('span', {}, 'Tên style khi lưu'), label);
   save.addEventListener('change', () => { labelField.hidden = !save.checked; });
-  const showCount = () => { count.textContent = picked.size ? `Đã chọn ${picked.size} project` : 'Chưa chọn project nào'; };
+  const showCount = () => {
+    count.textContent = picked.size ? `Đã chọn ${picked.size}` : 'Chưa chọn project';
+    count.classList.toggle('on', picked.size > 0);
+    clearBtn.hidden = picked.size === 0;
+  };
   let loaded = null;
   const render = () => {
     const q = filter.value.trim().toLowerCase();
@@ -1310,19 +1393,43 @@ function learnPicker(initial) {
         disabled: p.encrypted,
         onchange: (e) => { e.target.checked ? picked.add(p.path) : picked.delete(p.path); showCount(); },
       });
-      const meta = [p.durationSeconds ? `${Math.round(p.durationSeconds)}s` : '', new Date(p.modifiedMs).toLocaleDateString('vi-VN'),
-        p.encrypted ? 'bị mã hoá, không học được' : '', p.own ? 'do hệ thống xuất' : ''].filter(Boolean).join(' · ');
-      return h('label', { class: `check-label learn-project${p.own || p.encrypted ? ' dim' : ''}` }, box,
-        h('span', {}, p.name, h('span', { class: 'muted small' }, ` (${meta})`)));
-    }) : [h('p', { class: 'muted small' }, loaded.projects.length ? 'Không có project khớp.' : 'Không tìm thấy project CapCut nào trên máy.')]));
+      const meta = [p.durationSeconds ? `${Math.round(p.durationSeconds)}s` : '', new Date(p.modifiedMs).toLocaleDateString('vi-VN')].filter(Boolean).join(' · ');
+      return h('label', {
+        class: `learn-project${p.own || p.encrypted ? ' dim' : ''}`,
+        title: p.encrypted ? 'Project bị mã hoá, không thể học style' : p.name,
+      },
+        box,
+        h('span', { class: 'learn-project-main' },
+          h('span', { class: 'learn-project-name' }, p.name),
+          p.encrypted ? h('span', { class: 'learn-tag is-warn' }, 'Bị mã hoá') : null,
+          !p.encrypted && p.own ? h('span', { class: 'learn-tag' }, 'Do hệ thống xuất') : null),
+        meta ? h('span', { class: 'learn-project-meta' }, meta) : null);
+    }) : [h('p', { class: 'learn-empty' }, loaded.projects.length ? 'Không tìm thấy project phù hợp.' : 'Không tìm thấy project CapCut nào trên máy.')]));
   };
   filter.addEventListener('input', () => loaded && render());
-  const section = h('div', { class: 'field learn-picker', hidden: true },
-    h('span', {}, 'Project CapCut mẫu', helpTip('Chọn một hoặc vài project cùng một style. Chọn nhiều project giúp hệ thống tách được phần luôn giống nhau (giữ cố định) và phần thay đổi theo nội dung.')),
-    h('div', { class: 'row' }, filter, count),
-    list,
-    h('label', { class: 'check-label' }, save, h('span', {}, 'Lưu style này để dùng cho các order sau')),
+  const capcutPart = h('div', { class: 'learn-pane' },
+    h('div', { class: 'learn-toolbar' }, searchWrap, h('div', { class: 'learn-status' }, count, clearBtn)),
+    list);
+  const videoPart = h('div', { class: 'learn-pane' },
+    h('p', { class: 'learn-note' }, 'Từ video mẫu, AI chỉ học được nhịp cắt và tông màu; font chữ, hiệu ứng và âm thanh sẽ được chọn gần giống nhất từ kho có sẵn. Nếu có project CapCut, nên dùng project để giữ đúng style hơn.'),
+    videoErr,
+    videoDrop,
+    videoList);
+  const saveBox = h('div', { class: 'learn-save' },
+    h('label', { class: 'check-label learn-save-toggle' }, save, h('span', {}, 'Lưu style này để dùng cho các order sau')),
     labelField);
+  const section = h('div', { class: 'field learn-picker', hidden: true },
+    h('span', {}, 'Học style từ', helpTip('Chọn một hoặc nhiều mẫu cùng style. Càng nhiều mẫu, AI càng nhận diện chuẩn phần cố định của style và phần thay đổi theo nội dung.')),
+    h('div', { class: 'learn-panel' },
+      sourceBox,
+      capcutPart,
+      videoPart,
+      saveBox));
+  const showSource = () => {
+    capcutPart.hidden = sourceOf() !== 'capcut';
+    videoPart.hidden = sourceOf() !== 'video';
+  };
+  showSource();
   showCount();
   return {
     section,
@@ -1330,12 +1437,38 @@ function learnPicker(initial) {
       section.hidden = !on;
       if (on && !loaded) {
         api('/capcut/projects').then((data) => { loaded = data; render(); }, (err) => {
-          list.replaceChildren(h('p', { class: 'muted small' }, `Không đọc được project CapCut: ${err.message}`));
+          list.replaceChildren(h('p', { class: 'learn-empty' }, `Không đọc được project CapCut: ${err.message}`));
         });
       }
     },
-    value: () => ({ projects: [...picked], save: save.checked, label: label.value }),
-    empty: () => !picked.size,
+    value: () => (sourceOf() === 'video'
+      ? { source: 'video', save: save.checked, label: label.value }
+      : { projects: [...picked], save: save.checked, label: label.value }),
+    empty: () => (sourceOf() === 'video' ? !uploaded.length && !pickedVideos.length : !picked.size),
+    // Sends the picked sample videos once the order exists; kept so a retry does not send them twice.
+    async upload(id, onProgress) {
+      orderId = id;
+      if (sourceOf() !== 'video' || !pickedVideos.length) return;
+      const form = new FormData();
+      for (const file of pickedVideos) form.append('files', file);
+      const saved = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${API_BASE}/orders/${id}/style-samples`);
+        xhr.setRequestHeader('x-app-request', '1');
+        xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText); } catch { /* non-JSON error body */ }
+          if (xhr.status < 300) resolve(data);
+          else reject(new Error(data.error || 'Tải video mẫu thất bại.'));
+        };
+        xhr.onerror = () => reject(new Error('Mất kết nối khi tải video mẫu.'));
+        xhr.send(form);
+      });
+      uploaded = saved.style_learn?.videos ?? uploaded;
+      pickedVideos.length = 0;
+      renderVideos();
+    },
   };
 }
 
@@ -1430,7 +1563,7 @@ function orderForm(order, onDone) {
   const styleHelp = helpTip(state.styleHints[currentStyle] ?? '');
   const colors = colorPicker(order?.text_colors ?? {});
   colors.setStyle(currentStyle);
-  const learn = learnPicker(order?.style_learn);
+  const learn = learnPicker(order?.style_learn, order?.id);
   learn.show(currentStyle === 'learn');
   const colorField = h('div', { class: 'field', hidden: !state.styleColors[currentStyle] },
     h('span', {}, 'Màu chữ', helpTip('Đổi màu chữ của style đã chọn. Dán mã màu dạng #RRGGBB vào ô mã, hoặc bấm ô màu để chọn. Màu hay dùng được lưu chung cho mọi tài khoản.')),
@@ -1500,7 +1633,7 @@ function orderForm(order, onDone) {
       }
       const style = styles.querySelector('input:checked').value;
       if (style === 'learn' && learn.empty()) {
-        showError(error, new Error('Chọn ít nhất một project CapCut mẫu để học style.'));
+        showError(error, new Error('Chọn ít nhất một project CapCut hoặc video mẫu để học style.'));
         return;
       }
       submit.disabled = true;
@@ -1525,6 +1658,14 @@ function orderForm(order, onDone) {
         await upload(saved, 'a', aRoll);
         await upload(saved, 'b', bRoll);
         await upload(saved, 'v', voice);
+        if (style === 'learn') {
+          await learn.upload(saved.id, (ratio) => {
+            progress.hidden = false;
+            progressLabel.hidden = false;
+            progress.value = ratio;
+            progressLabel.textContent = `Đang tải video mẫu lên: ${Math.round(ratio * 100)}%`;
+          });
+        }
         await api(`/orders/${saved.id}/approve`, { method: 'POST' });
         await onDone(saved);
       } catch (err) {
@@ -3086,7 +3227,7 @@ function sampleVideoInput() {
   const section = h('section', { class: 'roll' },
     h('h3', {},
       'Video thành phẩm mẫu',
-      h('span', { class: 'muted' }, 'tuỳ chọn — giúp AI nhìn bố cục chữ & màu')),
+      h('span', { class: 'muted' }, 'kèm project: giúp AI nhìn bố cục chữ & màu; không có project: học style từ chính video này')),
     drop,
     wrap,
     h('details', { class: 'path-fold' },
@@ -3115,8 +3256,7 @@ function renderLearnCard(projectsData, onLearned) {
     projects.map((p) => h('option', { value: p.path, disabled: p.encrypted },
       `${p.name} (${p.durationSeconds}s${p.width ? `, ${p.width}x${p.height}` : ''})${p.encrypted ? ' [Đã mã hoá]' : ''}`)));
   const projectDir = h('input', {
-    required: true,
-    placeholder: 'Dán đường dẫn thư mục project CapCut (có draft_content.json hoặc draft_info.json)',
+    placeholder: 'Dán đường dẫn thư mục project CapCut (để trống nếu chỉ có video mẫu)',
   });
   const skillId = h('input', { placeholder: 'Ví dụ: editshopabc (để trống sẽ tự tạo từ tên)' });
   const label = h('input', { placeholder: 'Ví dụ: Shop ABC (review nhanh)' });
@@ -3135,10 +3275,11 @@ function renderLearnCard(projectsData, onLearned) {
     if (picked && !label.value.trim()) label.value = picked.name;
   });
 
-  const submitBtn = h('button', { type: 'submit', class: 'primary' }, 'Học từ dự án CapCut');
+  const submitBtn = h('button', { type: 'submit', class: 'primary' }, 'Học style');
 
   return h('section', { class: 'card learn-card', hidden: true },
-    h('h2', {}, 'Học Skill mới từ dự án CapCut có sẵn'),
+    h('h2', {}, 'Học Skill mới từ dự án CapCut hoặc video mẫu'),
+    h('p', { class: 'muted small' }, 'Có project CapCut thì học chính xác font, chữ, hiệu ứng, âm thanh. Chỉ có video MP4 thì đo được nhịp cắt và màu; font, chữ, hiệu ứng là AI nhìn ảnh rồi chọn gần nhất trong kho dùng chung.'),
     h('p', { class: 'muted small' }, projectsData.draftsDir
       ? `Thư mục CapCut đang đọc: ${projectsData.draftsDir}`
       : 'Chưa tự động phát hiện thư mục CapCut Drafts trên máy, anh có thể dán trực tiếp đường dẫn thư mục project bên dưới.'),
@@ -3147,8 +3288,12 @@ function renderLearnCard(projectsData, onLearned) {
         e.preventDefault();
         errBox.hidden = true;
         okBox.hidden = true;
-        submitBtn.disabled = true;
         const pickedFile = sampleVideo.file();
+        if (!projectDir.value.trim() && !pickedFile && !sampleVideo.path()) {
+          showError(errBox, new Error('Chọn project CapCut hoặc đưa video mẫu (MP4).'));
+          return;
+        }
+        submitBtn.disabled = true;
         uploadProgress.hidden = !pickedFile;
         uploadProgress.value = 0;
         try {

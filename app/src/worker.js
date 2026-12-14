@@ -223,7 +223,7 @@ export function createWorker(db, config, { renders } = {}) {
     try {
       const { score, misses, samples } = JSON.parse(fs.readFileSync(out, 'utf8'));
       const lines = misses.slice(0, 8).map((m) => `- ${m.label}: bản dựng ${m.got}, mẫu ${m.want}`);
-      addNote.run(order.id, `Đối chứng style: ${score}/100 so với luật cố định đo từ ${samples} project CapCut mẫu.${lines.length ? `\nCòn lệch:\n${lines.join('\n')}` : ' Không còn điểm lệch.'}`);
+      addNote.run(order.id, `Đối chứng style: ${score}/100 so với luật cố định đo từ ${samples} mẫu.${lines.length ? `\nCòn lệch:\n${lines.join('\n')}` : ' Không còn điểm lệch.'}`);
     } catch (err) {
       console.error(`Không đọc được kết quả đối chứng style của order ${order.id}:`, err);
     }
@@ -683,11 +683,12 @@ export function createWorker(db, config, { renders } = {}) {
       }
     };
 
-    // An order on style "learn" first learns its style from the picked CapCut projects, once; later runs reuse it.
+    // An order on style "learn" first learns its style from the picked CapCut projects or sample videos, once; later runs reuse it.
     const learn = learnedStyleOf(order);
     if (kind === 'first' && learn && !(learn.skillDir && fs.existsSync(learn.skillDir))) {
-      saveStep.run('Học style từ project CapCut', order.id);
-      log.write(`[Hệ thống] Đang học style từ ${learn.projects.length} project CapCut...\n`);
+      const what = learn.projects?.length ? `${learn.projects.length} project CapCut` : `${learn.videos?.length ?? 0} video mẫu`;
+      saveStep.run(`Học style từ ${what}`, order.id);
+      log.write(`[Hệ thống] Đang học style từ ${what}...\n`);
       learnStyleForOrder({
         skillsDir: config.skillsDir,
         pythonBin: config.pythonBin,
@@ -706,7 +707,7 @@ export function createWorker(db, config, { renders } = {}) {
         log.write(`[Hệ thống] ${learned.reused ? `Dùng lại style đã học "${learned.id}"` : `Đã học xong style${learned.saved ? ` và lưu thành "${learned.id}"` : ''}`}.\n`);
         prepare();
       }, (err) => {
-        state.resultError = `Không học được style từ project CapCut: ${err.message}`;
+        state.resultError = `Không học được style từ ${what}: ${err.message}`;
         done(null, 1);
       });
     } else {

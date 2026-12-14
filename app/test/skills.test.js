@@ -811,3 +811,60 @@ test('an order learns its style from several CapCut projects, saves it, reuses i
   assert.ok(fs.existsSync(path.join(dataDir, 'orders', String(once.id), 'style', 'learned-style', 'references', 'style_profile.json')));
   assert.equal(fs.readdirSync(skillsDir).filter((d) => d.startsWith('style-test-hoc')).length, 1);
 });
+
+test('an order learns its style from several uploaded sample videos', { timeout: 120000 }, async () => {
+  // Two short videos of three moving pictures each: cuts at 1.5 s and 2.5 s.
+  const makeVideo = (name, seed) => {
+    const file = path.join(dataDir, name);
+    const res = spawnSync('ffmpeg', ['-v', 'error', '-y',
+      '-f', 'lavfi', '-i', `testsrc2=s=180x320:r=30:d=1.5`,
+      '-f', 'lavfi', '-i', 'mandelbrot=s=180x320:r=30',
+      '-f', 'lavfi', '-i', `life=s=180x320:r=30:mold=10:ratio=0.5:seed=${seed}`,
+      '-filter_complex', '[1]trim=duration=1,setpts=PTS-STARTPTS[b];[2]trim=duration=2,setpts=PTS-STARTPTS,format=yuv420p[c];[0]format=yuv420p[a];[a][b][c]concat=n=3:v=1[v]',
+      '-map', '[v]', '-c:v', 'libx264', '-crf', '35', '-pix_fmt', 'yuv420p', file], { encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr);
+    return file;
+  };
+  const videos = [makeVideo('mẫu một.mp4', 1), makeVideo('mau-hai.mp4', 2)];
+  const sendSamples = async (id, files) => {
+    const form = new FormData();
+    for (const file of files) form.append('files', new Blob([fs.readFileSync(file)]), path.basename(file));
+    form.append('files', new Blob(['x']), 'ghi-chu.txt');
+    const res = await fetch(`${base}/api/orders/${id}/style-samples`, { method: 'POST', headers: { 'x-app-request': '1', cookie: adminCookie }, body: form });
+    return { status: res.status, data: await res.json() };
+  };
+
+  const created = await call('/api/orders', { method: 'POST', body: { title: 'Học style video', style: 'learn', brief: 'dựng thử', learn: { source: 'video', save: true, label: 'Style Video Test' } } });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const id = created.data.id;
+  await uploadMedia(id);
+  assert.match((await call(`/api/orders/${id}/approve`, { method: 'POST' })).data.error, /video mẫu/, 'no sample yet');
+
+  const sent = await sendSamples(id, [...videos, videos[0]]);
+  assert.equal(sent.status, 201, JSON.stringify(sent.data));
+  const names = sent.data.style_learn.videos;
+  assert.equal(names.length, 3, 'only the videos are kept, not the text file');
+  assert.equal((await call(`/api/orders/${id}/style-samples/${encodeURIComponent(names[2])}`, { method: 'DELETE' })).status, 200);
+  assert.ok(!fs.existsSync(path.join(dataDir, 'orders', String(id), 'style_samples', names[2])));
+  assert.equal((await call(`/api/orders/${id}`)).data.files.length, 1, 'samples are not footage');
+
+  assert.equal((await call(`/api/orders/${id}/approve`, { method: 'POST' })).status, 200);
+  const deadline = Date.now() + 90_000;
+  let detail;
+  while (Date.now() < deadline) {
+    detail = (await call(`/api/orders/${id}`)).data;
+    if (['done', 'failed'].includes(detail.status)) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(detail.status, 'done', detail.error ?? detail.log);
+  assert.match(detail.log, /Đang học style từ 2 video mẫu/);
+  assert.equal(detail.style, 'style-video-test');
+  const skillDir = path.join(skillsDir, 'style-video-test');
+  const profile = JSON.parse(fs.readFileSync(path.join(skillDir, 'references', 'style_profile.json'), 'utf8'));
+  assert.equal(profile.samples.length, 2);
+  assert.equal(profile.rules.shot_median.value, 1.5);
+  assert.ok(profile.rules.shot_median.fixed, 'both samples cut at the same rhythm');
+  assert.ok(fs.existsSync(path.join(skillDir, 'references', 'frames', 'v2_cut01_1.50s.jpg')));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(skillDir, 'skill.json'), 'utf8')).learnedHash);
+  assert.match(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8'), /cần điền/);
+});

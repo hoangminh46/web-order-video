@@ -10,7 +10,7 @@ import { createAuth } from './auth.js';
 import { buildStage } from './capcut.js';
 import { normalizeRunner, resolveRunnerBin, resolveSkillForOrder, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
-import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
+import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError, styleSamplesDir } from './skill-learner.js';
 import { HEX_COLOR_RE, LEARN_STYLE, adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleColorsMap, styleHintsMap, syncSkillsToHomes } from './skills.js';
 import { checkSystem } from './system-check.js';
 import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
@@ -466,7 +466,7 @@ export function createApp(config) {
     };
 
     try {
-      const projectDir = text(body.projectDir, 'thư mục project CapCut', { required: true, max: 1000 });
+      const projectDir = text(body.projectDir, 'thư mục project CapCut', { max: 1000 });
       const skillId = text(body.skillId, 'mã skill', { max: 64 });
       const label = text(body.label, 'tên hiển thị', { max: 120 });
       const hint = text(body.hint, 'mô tả ngắn', { max: 500 });
@@ -651,11 +651,17 @@ export function createApp(config) {
     })));
   });
 
-  // The CapCut projects an order learns its style from; only projects listed on this machine, none encrypted.
+  // What an order learns its style from: CapCut projects listed on this machine (none encrypted), or with source 'video'
+  // the sample videos uploaded to POST /orders/:id/style-samples after the order is saved.
   const MAX_LEARN_PROJECTS = 10;
+  const MAX_STYLE_SAMPLES = 10;
   const styleLearn = (style, learn, current = null) => {
     if (style !== LEARN_STYLE.id) return null;
     if (learn === undefined && current) return current;
+    if (learn?.source === 'video') {
+      const videos = (current ? JSON.parse(current).videos : null) ?? [];
+      return JSON.stringify({ projects: [], videos, save: Boolean(learn.save), label: text(learn.label, 'tên style', { max: 120 }) });
+    }
     const picked = [...new Set((Array.isArray(learn?.projects) ? learn.projects : []).map((p) => path.resolve(String(p))))];
     if (!picked.length) throw new HttpError(400, 'Chọn ít nhất một project CapCut mẫu.');
     if (picked.length > MAX_LEARN_PROJECTS) throw new HttpError(400, `Chọn tối đa ${MAX_LEARN_PROJECTS} project CapCut mẫu.`);
@@ -849,11 +855,64 @@ export function createApp(config) {
     res.status(201).json(presentOrder(getOrder.get(order.id)));
   });
 
+  // Sample videos of style "learn": kept beside the order's input, not in it, so they never reach the edit as footage.
+  const sampleUpload = multer({
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        const dir = styleSamplesDir(orderDir(config, req.params.id));
+        fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
+      },
+      filename: (req, file, cb) => {
+        file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
+        cb(null, safeFileName(file.originalname));
+      },
+    }),
+    fileFilter: (req, file, cb) => cb(null, VIDEO_EXT.has(path.extname(file.originalname).toLowerCase())),
+    limits: { fileSize: config.maxUploadBytes, files: MAX_STYLE_SAMPLES },
+  });
+  const sampleOrder = (req) => {
+    const order = requireOrder(req.params.id);
+    if (order.status !== 'pending') throw new HttpError(409, 'Chỉ đổi video mẫu khi order đang chờ duyệt.');
+    if (order.style !== LEARN_STYLE.id) throw new HttpError(400, 'Order không dùng style học từ mẫu.');
+    return order;
+  };
+  const saveSamples = (order, videos) => {
+    const learn = JSON.parse(order.style_learn || '{}');
+    db.prepare('UPDATE orders SET style_learn = ? WHERE id = ?').run(JSON.stringify({ ...learn, projects: [], videos }), order.id);
+  };
+
+  api.post('/orders/:id/style-samples', (req, res, next) => {
+    sampleOrder(req);
+    next();
+  }, sampleUpload.array('files'), (req, res) => {
+    const order = sampleOrder(req);
+    const added = (req.files ?? []).map((file) => path.basename(file.path));
+    const videos = [...(JSON.parse(order.style_learn || '{}').videos ?? []), ...added];
+    if (!added.length) throw new HttpError(400, 'Chưa có video mẫu nào (nhận .mp4, .mov, .m4v, .webm).');
+    if (videos.length > MAX_STYLE_SAMPLES) {
+      for (const file of req.files) fs.rmSync(file.path, { force: true });
+      throw new HttpError(400, `Tối đa ${MAX_STYLE_SAMPLES} video mẫu.`);
+    }
+    saveSamples(order, videos);
+    res.status(201).json(presentOrder(getOrder.get(order.id)));
+  });
+
+  api.delete('/orders/:id/style-samples/:name', (req, res) => {
+    const order = sampleOrder(req);
+    const videos = JSON.parse(order.style_learn || '{}').videos ?? [];
+    if (!videos.includes(req.params.name)) throw new HttpError(404, 'Không tìm thấy video mẫu.');
+    fs.rmSync(path.join(styleSamplesDir(orderDir(config, order.id)), req.params.name), { force: true });
+    saveSamples(order, videos.filter((name) => name !== req.params.name));
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
   api.post('/orders/:id/approve', (req, res) => {
     const order = requireOrder(req.params.id);
     const rolls = new Set(filesOf.all(order.id).map((file) => file.roll));
     const problem = sourceError(rolls.has('a'), rolls.has('b'), rolls.has('v'));
     if (problem) throw new HttpError(400, problem);
+    const learn = order.style === LEARN_STYLE.id ? JSON.parse(order.style_learn || '{}') : null;
+    if (learn && !learn.projects?.length && !learn.videos?.length) throw new HttpError(400, 'Chọn project CapCut hoặc tải lên video mẫu để học style.');
     transition(order.id, ['pending'], 'queued', ", approved_at = datetime('now')");
     worker.tick();
     res.json(presentOrder(getOrder.get(order.id)));

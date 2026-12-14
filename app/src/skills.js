@@ -10,8 +10,8 @@ export const AUTO_STYLE = {
 // Not a skill: the order learns its style from CapCut projects picked on the form.
 export const LEARN_STYLE = {
   id: 'learn',
-  adminLabel: 'Học từ project CapCut (chọn project mẫu)',
-  hint: 'Chọn một hoặc vài project CapCut trên máy cùng một style. Hệ thống đo nhịp cắt, chữ, SFX, nhạc của các project đó, rút ra luật chung rồi dựng video theo đúng luật ấy và tự đối chứng.',
+  adminLabel: 'Học từ mẫu (project CapCut hoặc video)',
+  hint: 'Chọn một hoặc vài project CapCut trên máy, hoặc tải lên một hoặc vài video MP4, cùng một style. Project CapCut cho luật đầy đủ (nhịp cắt, chữ, SFX, nhạc). Video chỉ đo được nhịp cắt và màu; font, chữ, hiệu ứng do AI nhìn ảnh rồi chọn gần nhất. Hệ thống rút ra luật chung rồi dựng video theo luật ấy và tự đối chứng.',
 };
 
 const SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;

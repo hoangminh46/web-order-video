@@ -24,7 +24,8 @@ function resolveSkillsDir(options) {
   return options?.skillsDir ?? DEFAULT_SKILLS_DIR;
 }
 
-// orders.style_learn: JSON { projects, save, label, skillDir } of an order that learns its style from CapCut projects.
+// orders.style_learn: JSON { projects, videos, save, label, skillDir } of an order that learns its style from CapCut projects
+// or from sample videos (uploaded into <order>/style_samples, `videos` holds their names).
 export function learnedStyleOf(order) {
   try {
     return order?.style_learn ? JSON.parse(order.style_learn) : null;
@@ -239,7 +240,7 @@ function styleCheckRule(skill, outputDir, options = {}) {
   const workDir = path.join(path.dirname(outputDir), 'work');
   const python = options.pythonBin ? `"${options.pythonBin}"` : DEFAULT_PYTHON;
   return `
-- ĐỐI CHỨNG STYLE (bắt buộc, style này học từ project CapCut mẫu): sau mỗi lần chạy \`plan.py\`, trong \`${workDir}\` chạy \`${python} "${STYLE_TOOL}" check --profile "${profile}" --plan ../capcut/plan.json --work . --out style_check.json\`. Lệnh đo bản dựng giống hệt cách đã đo các project mẫu rồi in điểm và các dòng \`[LỆCH]\` so với luật cố định của style. Sửa \`plan.py\` cho hết các dòng \`[LỆCH]\` hợp lý với nội dung (tối đa ${MAX_AUDIT_ROUNDS} vòng), rồi mới render. Lệch vì nội dung không cho phép (ví dụ thiếu B-roll) thì giữ và nêu lý do. Ghi điểm cuối vào báo cáo: \`Đối chứng style: NN/100\`.`;
+- ĐỐI CHỨNG STYLE (bắt buộc, style này học từ mẫu: project CapCut hoặc video): sau mỗi lần chạy \`plan.py\`, trong \`${workDir}\` chạy \`${python} "${STYLE_TOOL}" check --profile "${profile}" --plan ../capcut/plan.json --work . --out style_check.json\`. Lệnh đo bản dựng giống hệt cách đã đo các mẫu rồi in điểm và các dòng \`[LỆCH]\` so với luật cố định của style. Sửa \`plan.py\` cho hết các dòng \`[LỆCH]\` hợp lý với nội dung (tối đa ${MAX_AUDIT_ROUNDS} vòng), rồi mới render. Lệch vì nội dung không cho phép (ví dụ thiếu B-roll) thì giữ và nêu lý do. Ghi điểm cuối vào báo cáo: \`Đối chứng style: NN/100\`.`;
 }
 
 const MAX_MULTIMODAL_BYTES = 50 * 1024 * 1024;
