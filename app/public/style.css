@@ -2235,6 +2235,15 @@ button.tl-icon-button { width: 32px; min-height: 32px; padding: 0; }
 .settings-status { padding: 8px 12px; border-radius: var(--r-sm); font-size: 12.5px; overflow-wrap: anywhere; }
 .settings-status.ok { background: var(--teal-bg); color: var(--teal-dark); }
 .settings-status.warn { background: var(--amber-bg); color: var(--amber-text); }
+.settings-status.err { background: var(--red-bg); color: var(--red-text); }
+.syscheck { display: grid; gap: 8px; }
+.syscheck-row { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; padding: 8px 0; border-top: 1px solid var(--line); }
+.syscheck-row .small { overflow-wrap: anywhere; }
+.syscheck-mark { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.syscheck-row.ok .syscheck-mark { background: var(--teal-bg); color: var(--teal-dark); }
+.syscheck-row.warn .syscheck-mark { background: var(--amber-bg); color: var(--amber-text); }
+.syscheck-row.error .syscheck-mark { background: var(--red-bg); color: var(--red-text); }
+.syscheck-row.info .syscheck-mark { background: var(--line); color: var(--muted); }
 .settings-pw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .settings-pw-grid .field { margin-bottom: 0; }
 .settings-card .bo-mau { justify-content: flex-start; }

@@ -32,21 +32,30 @@ def analyze_quality(roots):
         n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         dur = n / fps
         out = []
+
+        def gray(fr):
+            h, w = fr.shape[:2]
+            return cv2.cvtColor(cv2.resize(fr, (540, max(2, int(540 * h / w)))), cv2.COLOR_BGR2GRAY).astype(np.float32)
+
         for t in np.linspace(0.5, max(0.6, dur - 0.8), 8):
-            pair = []
-            for dt in (0, 0.1):
-                cap.set(cv2.CAP_PROP_POS_MSEC, (t + dt) * 1000)
+            cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+            run = []
+            for _ in range(4):
                 ok, fr = cap.read()
                 if not ok:
                     break
-                h, w = fr.shape[:2]
-                g = cv2.cvtColor(cv2.resize(fr, (540, max(2, int(540 * h / w)))), cv2.COLOR_BGR2GRAY)
-                pair.append(g.astype(np.float32))
-            if len(pair) < 2:
+                run.append(gray(fr))
+            cap.set(cv2.CAP_PROP_POS_MSEC, (t + 0.1) * 1000)
+            ok, fr = cap.read()
+            if len(run) < 4 or not ok:
                 continue
-            sharp = cv2.Laplacian(pair[0], cv2.CV_32F).var()
-            (dx, dy), _ = cv2.phaseCorrelate(pair[0], pair[1])
-            out.append((t, sharp, (dx * dx + dy * dy) ** 0.5))
+            sharp = cv2.Laplacian(run[0], cv2.CV_32F).var()
+            (dx, dy), _ = cv2.phaseCorrelate(run[0], gray(fr))
+            # Jitter: change of motion between consecutive frames. A smooth pan moves a lot but steadily (~0),
+            # a hand-held shake keeps changing direction. Real footage: pans <= 0.7, hand-held shake >= 1.
+            d = [np.array(cv2.phaseCorrelate(run[k], run[k + 1])[0]) for k in range(3)]
+            jit = max(np.linalg.norm(d[1] - d[0]), np.linalg.norm(d[2] - d[1]))
+            out.append((t, sharp, (dx * dx + dy * dy) ** 0.5, jit))
         cap.release()
         return p, dur, out
 
@@ -64,6 +73,7 @@ def analyze_quality(roots):
             dur=round(dur, 1),
             sharp=round(float(np.median(s))),
             shake=round(float(np.median(m)), 2),
+            jitter=round(float(np.median([o[3] for o in out])), 2),
             per=[(round(o[0], 1), round(o[1]), round(o[2], 1)) for o in out],
         ))
     json.dump(rows, open("quality.json", "w", encoding="utf-8"), ensure_ascii=False, indent=0)

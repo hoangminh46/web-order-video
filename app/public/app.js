@@ -3575,7 +3575,41 @@ async function showTheme() {
     h('div', { class: 'row end' }, h('button', { type: 'submit', class: 'primary' }, 'Đổi mật khẩu'))));
   }
 
-  // 3. Theme palette card
+  // 3. System check card: what this machine lacks to run orders, with the fix for each.
+  const sysList = h('div', { class: 'syscheck' }, h('p', { class: 'muted small' }, 'Đang kiểm tra...'));
+  const sysBtn = h('button', { type: 'button', class: 'ghost' }, 'Kiểm tra lại');
+  const SYS_MARK = { ok: '✓', warn: '!', error: '✕', info: 'i' };
+  const runSysCheck = async () => {
+    sysBtn.disabled = true;
+    sysList.replaceChildren(h('p', { class: 'muted small' }, 'Đang kiểm tra (có thể mất vài giây)...'));
+    try {
+      const rows = await api('/system-check');
+      const bad = rows.filter((r) => r.status === 'error').length;
+      const warn = rows.filter((r) => r.status === 'warn').length;
+      sysList.replaceChildren(
+        h('div', { class: `settings-status ${bad ? 'err' : warn ? 'warn' : 'ok'}` },
+          bad ? `Có ${bad} lỗi cần sửa thì order mới chạy được.` : warn ? `Chạy được, có ${warn} điểm nên sửa.` : 'Máy đã sẵn sàng.'),
+        ...rows.map((r) => h('div', { class: `syscheck-row ${r.status}` },
+          h('span', { class: 'syscheck-mark', 'aria-hidden': 'true' }, SYS_MARK[r.status] ?? ''),
+          h('div', {},
+            h('strong', {}, r.label),
+            h('div', { class: 'small' }, r.detail),
+            r.fix && r.status !== 'ok' ? h('div', { class: 'small muted' }, `Cách sửa: ${r.fix}`) : null))));
+    } catch (err) {
+      const box = errorBox();
+      showError(box, err);
+      sysList.replaceChildren(box);
+    } finally {
+      sysBtn.disabled = false;
+    }
+  };
+  sysBtn.onclick = runSysCheck;
+  cards.push(h('section', { class: 'card settings-card' },
+    head('Kiểm tra hệ thống', 'Máy này còn thiếu gì để chạy order và xuất video, kèm cách sửa.'),
+    sysList,
+    h('div', { class: 'row end' }, sysBtn)));
+
+  // 4. Theme palette card
   const themeCard = h('section', { class: 'card settings-card' });
   const renderGrid = () => {
     const active = currentTheme();
@@ -3604,6 +3638,7 @@ async function showTheme() {
   page = { kind: 'theme' };
   shell(h('div', { class: 'settings-page' }, ...cards), { title: 'Cài đặt', navKey: 'theme' });
   renderGrid();
+  runSysCheck();
 }
 
 // Keeps statuses and the open order current while something is in progress.

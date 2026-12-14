@@ -12,6 +12,7 @@ import { normalizeRunner, resolveRunnerBin, resolveSkillForOrder, RUNNERS } from
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
 import { HEX_COLOR_RE, LEARN_STYLE, adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleColorsMap, styleHintsMap, syncSkillsToHomes } from './skills.js';
+import { checkSystem } from './system-check.js';
 import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
 import { createRenderQueue, planPathOf } from './render-queue.js';
@@ -389,6 +390,8 @@ export function createApp(config) {
     auth.setAdminPassword(newPassword);
     res.json({ ok: true });
   });
+
+  api.get('/system-check', async (req, res) => res.json(await checkSystem(effectiveConfig)));
 
   // Skills & CapCut Learning
 

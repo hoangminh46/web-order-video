@@ -128,24 +128,36 @@ const MAX_LONG_SIDE = 1920;
 const MAX_FPS = 31;
 const HEAVY_BITRATE_BPS = 20_000_000;
 
+// HDR10 / Dolby Vision (PQ) and iPhone HDR (HLG) look grey on SDR screens; keep in step with run.py HDR_TRANSFERS / hdr_to_sdr.
+const HDR_TRANSFERS = new Set(['smpte2084', 'arib-std-b67']);
+const hdrToSdr = (transfer) => `zscale=tin=${transfer}:pin=bt2020:min=bt2020nc:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,`
+  + 'tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,';
+let zscale;
+const hasZscale = () => (zscale ??= new Promise((ok) => {
+  execFile('ffmpeg', ['-hide_banner', '-filters'], { windowsHide: true, timeout: 20_000, maxBuffer: 8 << 20 }, (err, out) => ok(!err && / zscale /.test(out)));
+}));
+
+const videoStream = (file, entries) => new Promise((ok) => {
+  execFile('ffprobe', ['-v', 'error', '-show_entries', entries, '-of', 'json', file], { windowsHide: true, timeout: 20_000 }, (err, out) => {
+    try {
+      ok(err ? null : JSON.parse(out));
+    } catch {
+      ok(null);
+    }
+  });
+});
+
 const fpsOf = (r) => {
   const [a, b] = String(r ?? '').split('/').map(Number);
   return b ? a / b : Number(a) || 0;
 };
 
-/** True when a video is over 1080p, 30fps or 20Mbps, or not 8-bit 4:2:0: slow to scrub in the editor. */
+/** True when a video is over 1080p, 30fps or 20Mbps, not 8-bit 4:2:0, or HDR: slow to scrub or wrong colours in the editor. */
 export async function isHeavyVideo(file) {
-  const j = await new Promise((ok) => {
-    execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=bit_rate:stream=codec_type,pix_fmt,width,height,bit_rate,r_frame_rate,avg_frame_rate', '-of', 'json', file], { windowsHide: true, timeout: 20_000 }, (err, out) => {
-      try {
-        ok(err ? null : JSON.parse(out));
-      } catch {
-        ok(null);
-      }
-    });
-  });
+  const j = await videoStream(file, 'format=bit_rate:stream=codec_type,pix_fmt,width,height,bit_rate,r_frame_rate,avg_frame_rate,color_transfer');
   const v = j?.streams?.find((s) => s.codec_type === 'video');
   if (!v?.width || !v?.height) return false;
+  if (HDR_TRANSFERS.has(String(v.color_transfer ?? '').toLowerCase())) return true;
   const pix = String(v.pix_fmt ?? '').toLowerCase();
   if (['422', '444', '10', '12', '16'].some((t) => pix.includes(t))) return true;
   if (Math.min(v.width, v.height) > MAX_SHORT_SIDE || Math.max(v.width, v.height) > MAX_LONG_SIDE) return true;
@@ -155,17 +167,21 @@ export async function isHeavyVideo(file) {
 
 /**
  * Writes a heavy video as 1080p 30fps 8-bit H.264 with a keyframe every second (as preprocess does), so it scrubs
- * smoothly; hardware encoder first (VideoToolbox on macOS, NVENC on Windows/Linux), then libx264.
+ * smoothly; hardware encoder first (VideoToolbox on macOS, NVENC on Windows/Linux), then libx264. HDR is tone-mapped to SDR.
  */
 export async function toEditMp4(src, out) {
-  const vf = `fps=30,scale='if(gte(ih,iw),min(${MAX_SHORT_SIDE},iw),min(${MAX_LONG_SIDE},iw))':'if(gte(ih,iw),min(${MAX_LONG_SIDE},ih),min(${MAX_SHORT_SIDE},ih))':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`;
+  const v = (await videoStream(src, 'stream=codec_type,color_transfer'))?.streams?.find((s) => s.codec_type === 'video');
+  const transfer = String(v?.color_transfer ?? '').toLowerCase();
+  const hdr = HDR_TRANSFERS.has(transfer) && await hasZscale();
+  const tags = hdr ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'] : [];
+  const vf = `${hdr ? hdrToSdr(transfer) : ''}fps=30,scale='if(gte(ih,iw),min(${MAX_SHORT_SIDE},iw),min(${MAX_LONG_SIDE},iw))':'if(gte(ih,iw),min(${MAX_LONG_SIDE},ih),min(${MAX_SHORT_SIDE},ih))':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`;
   const hw = process.platform === 'darwin'
     ? ['-c:v', 'h264_videotoolbox', '-b:v', '8M']
     : ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '21'];
   let last;
   for (const vcodec of [hw, ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20']]) {
     try {
-      await run(['-i', src, '-vf', vf, '-pix_fmt', 'yuv420p', ...vcodec, '-g', '30', '-keyint_min', '30', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', out], { timeout: 0 });
+      await run(['-i', src, '-vf', vf, '-pix_fmt', 'yuv420p', ...vcodec, ...tags, '-g', '30', '-keyint_min', '30', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', out], { timeout: 0 });
       return;
     } catch (err) {
       last = err;
