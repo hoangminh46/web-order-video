@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +53,7 @@ assert 7 not in n, n.get(7)  # "à" in the middle is a particle, not a filler
 });
 
 test('remap_sources swaps stabilized files in, listing a folder file by file only when it holds one', () => {
-  const dir = fs.mkdtempSync(path.join(APP_ROOT, 'data', 'tmp-remap-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-remap-'));
   try {
     for (const d of ['a', 'b']) fs.mkdirSync(path.join(dir, d));
     for (const f of ['a/1.mp4', 'a/2.mp4', 'b/3.mp4', '4.mov']) fs.writeFileSync(path.join(dir, f), '');
@@ -69,7 +70,7 @@ assert out == [os.path.join(d, "a", "1.mp4"), "S2", os.path.join(d, "b"), "S4"],
 });
 
 test('stabilize_shaky stabilizes a shaky clip and points quality.json at the copy', { timeout: 120000 }, () => {
-  const dir = fs.mkdtempSync(path.join(APP_ROOT, 'data', 'tmp-stab-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-stab-'));
   try {
     const src = path.join(dir, 'shaky.mp4');
     // A test pattern with a crop window that jumps around every frame: hand-held shake.
@@ -94,7 +95,7 @@ assert "orig" not in rows[1], rows[1]
 });
 
 test('preprocess spots an HDR (HLG) clip and tone-maps it to 8-bit BT.709', { timeout: 120000 }, (t) => {
-  const dir = fs.mkdtempSync(path.join(APP_ROOT, 'data', 'tmp-hdr-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-hdr-'));
   try {
     const src = path.join(dir, 'hlg.mp4');
     const gen = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=30:d=0.5', '-c:v', 'libx265', '-pix_fmt', 'yuv420p10le',
