@@ -111,7 +111,7 @@ assert run.needs_edit_proxy(spec, full=False)  # converted even with the edit pr
 out = run.transcode_to_edit_mp4(src, os.path.join(d, "out.mp4"), [], spec["transfer"])
 tags = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt,color_transfer",
                        "-of", "csv=p=0", out], capture_output=True, text=True).stdout.strip()
-assert tags == ("yuv420p,bt709" if run.has_zscale() else "yuv420p"), tags
+assert tags == ("yuv420p,bt709" if run.has_zscale() else "yuv420p,arib-std-b67"), tags
 sdr = dict(spec, hdr=False, transfer="bt709", pix_fmt="yuv420p", codec="h264")
 assert not run.needs_edit_proxy(sdr, full=False)
 `);
