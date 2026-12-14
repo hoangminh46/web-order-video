@@ -13,8 +13,8 @@ import { DRAG_TYPE } from './Timeline.tsx';
 import { Scrub } from './Preview.tsx';
 import { Icon } from './icons.tsx';
 
-type Tab = LibKind | 'text' | 'effects' | 'transitions' | 'kho';
-const TABS: [Tab, string][] = [['video', 'Video'], ['image', 'Ảnh'], ['text', 'Chữ'], ['effects', 'Hiệu ứng chữ'], ['transitions', 'Chuyển cảnh'], ['sfx', 'SFX'], ['music', 'Nhạc'], ['kho', 'Kho']];
+type Tab = LibKind | 'motion' | 'text' | 'effects' | 'transitions' | 'kho';
+const TABS: [Tab, string][] = [['video', 'Video'], ['motion', 'Hoạt họa AI'], ['image', 'Ảnh'], ['text', 'Chữ'], ['effects', 'Hiệu ứng chữ'], ['transitions', 'Chuyển cảnh'], ['sfx', 'SFX'], ['music', 'Nhạc'], ['kho', 'Kho']];
 
 const cache = new Map<string, Promise<{ items: LibItem[]; kho: boolean }>>();
 const load = (orderId: number, kind: LibKind, fresh = false) => {
@@ -59,6 +59,7 @@ export function Library() {
       <TabBar tab={tab} setTab={setTab} />
       <div className="ed-lib-body">
         {(tab === 'video' || tab === 'image' || tab === 'sfx' || tab === 'music') && <MediaList key={tab} kind={tab} />}
+        {tab === 'motion' && <MotionPanel />}
         {tab === 'text' && <TextList />}
         {tab === 'effects' && <EffectList />}
         {tab === 'transitions' && <TransitionList />}
@@ -426,5 +427,283 @@ function Kho({ onDone }: { onDone: (kind: LibKind) => void }) {
       ))}
       {data.more && <p className="ed-hint">Thư mục có nhiều file, chỉ hiện một phần.</p>}
     </>
+  );
+}
+
+type MotionClip = {
+  id: number;
+  title: string;
+  prompt: string;
+  mode: 'full' | 'transparent';
+  duration: number;
+  at: number | null;
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  error: string | null;
+  name: string;
+  path: string | null;
+  url: string | null;
+  mtime: number | null;
+  dur: number;
+  w: number | null;
+  h: number | null;
+};
+
+const MOTION_STATUS: Record<MotionClip['status'], string> = {
+  queued: 'Đang chờ…',
+  running: 'Đang tạo…',
+  done: 'Sẵn sàng',
+  failed: 'Lỗi',
+  cancelled: 'Đã huỷ',
+};
+
+function nearbySpeech(t: number): string {
+  const plan = get().plan;
+  const out: string[] = [];
+  for (const tr of plan.tracks) {
+    if (tr.type !== 'text') continue;
+    for (const it of tr.items) {
+      if (it.at + it.dur >= t - 1 && it.at <= t + 5) {
+        const txt = (it.runs ? it.runs.map((r) => r.text).join('') : (it.text ?? '')).trim();
+        if (txt && !out.includes(txt)) out.push(txt);
+      }
+    }
+  }
+  return out.slice(0, 4).join(' ');
+}
+
+function MotionPanel() {
+  const orderId = useStore((s) => s.orderId);
+  const selId = useStore((s) => s.selected);
+  const sel = useStore((s) => (s.selected ? findItem(s.plan, s.selected) : null));
+  const peeked = useStore((s) => s.peek?.item.path);
+  const [clips, setClips] = useState<MotionClip[] | null>(null);
+  const [mode, setMode] = useState<'full' | 'transparent'>('full');
+  const [duration, setDuration] = useState(4);
+  const [prompt, setPrompt] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [reviseText, setReviseText] = useState('');
+  const hadActive = useRef(false);
+
+  const refresh = async () => {
+    try {
+      const r = await api<{ clips: MotionClip[] }>(`/orders/${orderId}/motion`);
+      setClips(r.clips);
+      const active = r.clips.some((c) => c.status === 'queued' || c.status === 'running');
+      if (hadActive.current && !active) cache.delete('video');
+      hadActive.current = active;
+    } catch (err) {
+      showError(err);
+      setClips([]);
+    }
+  };
+
+  useEffect(() => {
+    refresh();
+  }, [orderId]);
+
+  const hasActive = Boolean(clips?.some((c) => c.status === 'queued' || c.status === 'running'));
+  useEffect(() => {
+    if (!hasActive) return;
+    const t = setInterval(refresh, 3000);
+    return () => clearInterval(t);
+  }, [hasActive, orderId]);
+
+  const create = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prompt.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      const created = await api<MotionClip>(`/orders/${orderId}/motion`, {
+        method: 'POST',
+        body: { prompt: prompt.trim(), mode, duration, at: get().time },
+      });
+      setPrompt('');
+      setClips((prev) => [created, ...(prev ?? [])]);
+      hadActive.current = true;
+    } catch (err) {
+      showError(err);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const revise = async (clip: MotionClip) => {
+    if (!reviseText.trim()) return;
+    try {
+      const updated = await api<MotionClip>(`/orders/${orderId}/motion/${clip.id}/revise`, {
+        method: 'POST',
+        body: { prompt: reviseText.trim() },
+      });
+      setEditingId(null);
+      setReviseText('');
+      setClips((prev) => (prev ?? []).map((c) => (c.id === clip.id ? updated : c)));
+      hadActive.current = true;
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const cancel = async (id: number) => {
+    try {
+      const updated = await api<MotionClip>(`/orders/${orderId}/motion/${id}/cancel`, { method: 'POST' });
+      setClips((prev) => (prev ?? []).map((c) => (c.id === id ? updated : c)));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const remove = async (id: number) => {
+    try {
+      await api(`/orders/${orderId}/motion/${id}`, { method: 'DELETE' });
+      setClips((prev) => (prev ?? []).filter((c) => c.id !== id));
+      cache.delete('video');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const toLib = (c: MotionClip): LibItem => ({
+    group: 'Hoạt họa AI',
+    name: c.title || c.name,
+    path: c.path!,
+    url: c.url!,
+    dur: c.dur,
+    w: c.w,
+    h: c.h,
+    transparent: c.mode === 'transparent',
+    fullDur: true,
+  });
+
+  const canReplace = sel?.track.type === 'video';
+  const replaceWith = (c: MotionClip) => {
+    if (!sel || !c.path || !c.url) return;
+    const lib = toLib(c);
+    set({ media: { ...get().media, [lib.path]: lib.url }, info: { ...get().info, [lib.path]: { dur: lib.dur, w: lib.w, h: lib.h } } });
+    const speed = sel.item.speed ?? 1;
+    const dur = lib.dur ? Math.max(MIN_DUR, Math.min(sel.item.dur, lib.dur / speed)) : sel.item.dur;
+    edit((p) => updateItem(p, sel.item.id, { file: lib.path, from: 0, dur, transparent: c.mode === 'transparent' ? true : undefined }));
+  };
+
+  return (
+    <div className="ed-motion">
+      <form className="ed-motion-form" onSubmit={create}>
+        <div className="ed-motion-row">
+          <div className="ed-seg" role="radiogroup" aria-label="Kiểu nền hoạt họa">
+            <button type="button" className={mode === 'full' ? 'is-on' : ''} onClick={() => setMode('full')} title="Che kín cả màn hình (thay thế đoạn thiếu B-roll)">Kín màn hình</button>
+            <button type="button" className={mode === 'transparent' ? 'is-on' : ''} onClick={() => setMode('transparent')} title="Nền trong suốt để đặt đè lên cảnh người nói / cảnh quay">Nền trong suốt</button>
+          </div>
+          <label className="ed-num" title="Thời lượng clip (1–30 giây)">
+            <input type="number" min={1} max={30} step={0.5} value={duration} onChange={(e) => setDuration(Math.max(1, Math.min(30, Number(e.target.value) || 4)))} />
+            <em>giây</em>
+          </label>
+        </div>
+        <textarea
+          className="ed-text ed-motion-prompt"
+          rows={3}
+          placeholder={mode === 'transparent'
+            ? 'Ví dụ: Thẻ thông số nổi góc phải hiện 3 gạch đầu dòng: Chống thấm 100%, Bảo hành 5 năm, Miễn phí vận chuyển'
+            : 'Ví dụ: Minh họa so sánh độ bền gạch 60x120 với gạch thường, hiện 3 thông số nổi bật'}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+        />
+        <div className="ed-motion-actions">
+          <button
+            type="button"
+            onClick={() => {
+              const speech = nearbySpeech(get().time);
+              if (speech) setPrompt(`Minh họa trực quan cho đoạn lời thoại: "${speech}"`);
+              else showError('Không có phụ đề gần mốc đầu phát hiện tại.');
+            }}
+            title="Lấy nội dung phụ đề quanh mốc hiện tại để gợi ý mô tả"
+          >
+            Gợi ý từ lời thoại
+          </button>
+          {selId && sel && (
+            <button type="button" onClick={() => setDuration(Math.max(1, Math.min(30, Math.round(sel.item.dur * 2) / 2)))} title="Lấy đúng độ dài clip đang chọn trên timeline">
+              Độ dài clip ({sel.item.dur.toFixed(1)}s)
+            </button>
+          )}
+          <span className="ed-spacer" />
+          <button type="submit" className="primary" disabled={submitting || !prompt.trim()}>
+            {submitting ? 'Đang gửi…' : 'Tạo hoạt họa'}
+          </button>
+        </div>
+      </form>
+
+      {clips === null && <p className="ed-hint">Đang tải…</p>}
+      {clips && !clips.length && (
+        <p className="ed-hint">Chưa có clip hoạt họa nào. Mô tả đoạn nội dung thiếu cảnh quay ở trên để AI tạo bằng HyperFrames (~1 phút/clip).</p>
+      )}
+      <div className="ed-motion-list">
+        {(clips ?? []).map((c) => {
+          const active = c.status === 'queued' || c.status === 'running';
+          const ready = c.status === 'done' && Boolean(c.path && c.url);
+          const lib = ready ? toLib(c) : null;
+          return (
+            <div key={c.id} className={`ed-motion-card${ready && peeked === c.path ? ' is-on' : ''}`}>
+              <div className="ed-motion-head">
+                {ready && lib ? (
+                  <button
+                    type="button"
+                    className={`ed-motion-thumb${c.mode === 'transparent' ? ' is-alpha' : ''}`}
+                    data-peek
+                    {...dragProps('video', lib)}
+                    onClick={() => peekAt('video', lib)}
+                    title="Bấm để xem trước, hoặc kéo vào timeline"
+                  >
+                    <img src={`${lib.url}/poster${c.mtime ? `?v=${c.mtime}` : ''}`} alt="" loading="lazy" />
+                    <span className="ed-dur">{clock(c.dur)}</span>
+                  </button>
+                ) : (
+                  <div className={`ed-motion-thumb is-state is-${c.status}`}>
+                    <span>{MOTION_STATUS[c.status]}</span>
+                  </div>
+                )}
+                <div className="ed-motion-info">
+                  <div className="ed-motion-title" title={c.prompt}>{c.title || c.prompt}</div>
+                  <div className="ed-motion-meta">
+                    <span className={`ed-motion-badge${c.mode === 'transparent' ? ' is-alpha' : ''}`}>
+                      {c.mode === 'transparent' ? 'Trong suốt' : 'Kín màn hình'}
+                    </span>
+                    <span>{c.dur.toFixed(1)}s</span>
+                    {!ready && <span>· {MOTION_STATUS[c.status]}</span>}
+                  </div>
+                  {c.error && <div className="ed-motion-err">{c.error}</div>}
+                  <div className="ed-motion-btns">
+                    {ready && lib && (
+                      <>
+                        <button type="button" className="primary" onClick={() => addMedia('video', lib, get().time)}>+ Chèn</button>
+                        {canReplace && <button type="button" onClick={() => replaceWith(c)} title="Thay clip đang chọn trên timeline">Thay</button>}
+                      </>
+                    )}
+                    {!active && (
+                      <button type="button" onClick={() => { setEditingId(editingId === c.id ? null : c.id); setReviseText(''); }}>
+                        {c.status === 'failed' || c.status === 'cancelled' ? 'Thử lại' : 'Sửa'}
+                      </button>
+                    )}
+                    {active
+                      ? <button type="button" className="danger" onClick={() => cancel(c.id)}>Huỷ</button>
+                      : <button type="button" className="danger" onClick={() => remove(c.id)}>Xoá</button>}
+                  </div>
+                </div>
+              </div>
+              {editingId === c.id && (
+                <div className="ed-motion-revise">
+                  <input
+                    type="text"
+                    placeholder="Ví dụ: Đổi chữ sang màu vàng, chạy chậm hơn một chút…"
+                    value={reviseText}
+                    onChange={(e) => setReviseText(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); revise(c); } }}
+                  />
+                  <button type="button" className="primary" disabled={!reviseText.trim()} onClick={() => revise(c)}>Gửi sửa</button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }

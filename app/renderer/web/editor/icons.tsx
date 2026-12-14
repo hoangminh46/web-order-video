@@ -3,6 +3,7 @@ import React from 'react';
 
 const PATHS = {
   video: 'M3 6h12v12H3z M15 10l6-3v10l-6-3',
+  motion: 'M4 5h16v14H4z M10 9l5 3-5 3z M2 9h2 M2 15h2 M20 9h2 M20 15h2',
   image: 'M3 5h18v14H3z M3 16l5-5 4 4 3-3 6 6 M15.5 9.5h.01',
   text: 'M5 6V4h14v2 M12 4v16 M9 20h6',
   effects: 'M12 3l1.8 4.7L18 9.5l-4.2 1.8L12 16l-1.8-4.7L6 9.5l4.2-1.8z M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z',

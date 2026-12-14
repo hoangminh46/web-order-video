@@ -17,7 +17,7 @@ Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md`
 
 Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md này** (`<SKILL_DIR>`):
 
-- `scripts/planlib.py`: thư viện phong cách Nam Khánh (chữ, phụ đề, kính, sticker, SFX, nhạc) dựng trên `plancore.py` dùng chung; `cover()` dựng bìa 3 frame đầu video; `finish()` ghi `work/model.json` và `capcut/plan.json`.
+- `scripts/planlib.py`: thư viện phong cách Nam Khánh (chữ, phụ đề, kính, sticker, SFX, nhạc) dựng trên `plancore.py` dùng chung; `cover()` dựng bìa 3 frame đầu video; `finish()` ghi `work/model.json` và `capcut/plan.json`. Màu chữ (`TEXT_COLOR`) và màu nền phụ đề (`SUB_BG`) lấy từ order, đã tự áp dụng; KHÔNG ghi mã màu hex trong `plan.py`.
 - `scripts/plan_template.py`: bản dựng mẫu. Bước tiền xử lý tự chép thành `work/plan.py`.
 - `scripts/glass.py`: vẽ PNG viên kính / thẻ kính (planlib tự gọi).
 - `scripts/thumbnail.py`: chỉ khi người dùng cần thêm ảnh bìa rời: cùng bố cục với `cover()`, ghi `work/thumbnail.jpg` và `draft_cover.jpg` của project CapCut nếu đã có.
@@ -46,7 +46,7 @@ Thay toàn bộ các bảng, dùng `C(clip, giây)` cho thời gian gốc và `T
 **API cốt lõi của `planlib`:**
 - `cover(raw, image, small, big, img_w=700)`: **bắt buộc**, bìa tĩnh 3 frame (`0.00–0.10s`) để nền tảng video lấy làm ảnh đại diện: khung người nói ở giây gốc `raw` (chọn khung đang cầm máy, mặt rõ), ảnh sản phẩm ngay dưới logo, câu hỏi của hook (`small`, Product Sans) và tên máy (`big`, SFU Futura). Giọng vẫn chạy dưới bìa; `finish()` tự dời mọi lớp khác bắt đầu trước `0.10s` sang `0.10s`. Thu nhỏ `img_w` nếu ảnh sản phẩm che đầu người nói. Cảnh báo `NO COVER` nghĩa là quên gọi `cover()`.
 - `set_aroll([(raw_a, raw_b, zoom, options), ...])`: cắt sát, bỏ khoảng lặng. Mở thẳng vào câu hook, không mượn câu từ lần quay khác. `zoom=[(giây trong đoạn, scale), ...]` ở các đoạn thấy người nói; `options`: `transition="Sóng cuộn"` ở shot cuối của một phần. Video kết ở CTA: không có đoạn phát lại tắt tiếng ở cuối.
-- `BROLL.append(dict(f=file, src=giây nguồn, a=bắt đầu, b=kết thúc))`: phủ kín thân bài. Ưu tiên shake < 2.5 và độ nét >= 800. Chọn shot đúng điều đang nói. Thêm `zoom=2.0, oy=0.32` để đẩy vào chủ thể nhỏ (`oy` dương đưa hình lên), `push=(1.0, 1.1)` để trôi vào/ra.
+- `BROLL.append(dict(f=file, src=giây nguồn, a=bắt đầu, b=kết thúc))`: phủ kín thân bài. Ưu tiên clip không gắn `[SHAKY]` (clip `[ĐÃ CHỐNG RUNG]` dùng bình thường) và độ nét >= 800. Chọn shot đúng điều đang nói. Thêm `zoom=2.0, oy=0.32` để đẩy vào chủ thể nhỏ (`oy` dương đưa hình lên), `push=(1.0, 1.1)` để trôi vào/ra.
 - `sub(a, b, text)`: phụ đề, mỗi câu nói một dòng (tối đa 10 từ, 3–5 từ ở hook), bỏ câu mà tiêu đề đã nói.
 - `title(text, a, b, x, y, font="F", scale=..., anim=..., sfx=...)`: từ khoá. Mặc định SFU Futura (chữ nhấn viết hoa); `font="P"` cho chữ mềm, con số, giá. Một lớp có nhiều cỡ: `[("chỉ từ ", 6), ("18", 10), ("TR", 13)]`; thêm trường thứ ba `"S"` cho chữ viết tay.
 - `accent("Nam Khánh")`: chữ hoa đầu viết tay, phần còn lại Product Sans.

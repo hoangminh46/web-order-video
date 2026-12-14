@@ -8,6 +8,9 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
+import speech_slips
+import stabilize_media
+
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
@@ -79,7 +82,7 @@ def probe_video_spec(path):
     res = subprocess.run(
         [
             "ffprobe", "-v", "error",
-            "-show_entries", "format=bit_rate:stream=codec_type,codec_name,pix_fmt,width,height,bit_rate,r_frame_rate,avg_frame_rate:stream_side_data=rotation:stream_tags=rotate",
+            "-show_entries", "format=bit_rate:stream=codec_type,codec_name,pix_fmt,width,height,bit_rate,r_frame_rate,avg_frame_rate,color_transfer:stream_side_data=rotation:stream_tags=rotate",
             "-of", "json", path,
         ],
         capture_output=True, text=True,
@@ -114,7 +117,29 @@ def probe_video_spec(path):
         "fps": fps,
         "bit_rate": bit_rate,
         "has_audio": any(s.get("codec_type") == "audio" for s in streams),
+        "transfer": str(v.get("color_transfer") or "").lower(),
+        "hdr": str(v.get("color_transfer") or "").lower() in HDR_TRANSFERS,
     }
+
+
+# HDR10 / Dolby Vision (PQ) and iPhone HDR (HLG): shown as-is on an SDR screen they look grey and washed out.
+HDR_TRANSFERS = ("smpte2084", "arib-std-b67")
+
+
+def hdr_to_sdr(transfer):
+    """Tone-maps HDR to normal (BT.709) colour; keep in step with hdrToSdr in src/editor.js. Needs ffmpeg's zscale.
+    The input is named outright so a file tagged only with its transfer (no primaries/matrix) still converts."""
+    return (f"zscale=tin={transfer}:pin=bt2020:min=bt2020nc:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+            "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,")
+_HAS_ZSCALE = None
+
+
+def has_zscale():
+    global _HAS_ZSCALE
+    if _HAS_ZSCALE is None:
+        res = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, errors="replace")
+        _HAS_ZSCALE = " zscale " in (res.stdout or "")
+    return _HAS_ZSCALE
 
 
 # Codecs the browser (web editor, Remotion render) decodes; anything else must be converted.
@@ -126,6 +151,8 @@ def needs_edit_proxy(spec, full=True):
     or, with full, also when it merely exceeds 1080p/30fps/20Mbps."""
     if not spec or spec["width"] <= 0 or spec["height"] <= 0:
         return False
+    if spec.get("hdr"):
+        return True
     pix = spec["pix_fmt"]
     if any(tok in pix for tok in ("422", "444", "10", "12", "16")):
         return True
@@ -156,8 +183,8 @@ def detect_hw_encoder():
     return _HW_ENCODER
 
 
-def transcode_to_edit_mp4(src_path, out_path, hw_vcodec):
-    """Transcode heavy footage to 1080p 30fps 8-bit 4:2:0 H.264/AAC with 1s GOP (no upscaling)."""
+def transcode_to_edit_mp4(src_path, out_path, hw_vcodec, hdr_transfer=""):
+    """Transcode heavy footage to 1080p 30fps 8-bit 4:2:0 H.264/AAC with 1s GOP (no upscaling); HDR is tone-mapped to SDR."""
     if os.path.isfile(out_path) and probe_valid_media(out_path):
         return out_path
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -167,8 +194,15 @@ def transcode_to_edit_mp4(src_path, out_path, hw_vcodec):
     encoders = ([hw_vcodec] if hw_vcodec else []) + [
         ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-threads", str(cpu_threads)]
     ]
+    tonemap = ""
+    if hdr_transfer:
+        if has_zscale():
+            tonemap = hdr_to_sdr(hdr_transfer)
+        else:
+            print(f"[CANH_BAO] ffmpeg thiếu bộ lọc zscale: video HDR {os.path.basename(src_path)} sẽ bị bệt màu. "
+                  "Xem mục Kiểm tra hệ thống trong Cài đặt.", flush=True)
     vf = (
-        f"fps=30,"
+        f"{tonemap}fps=30,"
         f"scale='if(gte(ih,iw),min({MAX_SHORT_SIDE},iw),min({MAX_LONG_SIDE},iw))':"
         f"'if(gte(ih,iw),min({MAX_LONG_SIDE},ih),min({MAX_SHORT_SIDE},ih))':"
         f"force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1"
@@ -179,6 +213,7 @@ def transcode_to_edit_mp4(src_path, out_path, hw_vcodec):
             "ffmpeg", "-v", "error", "-y", "-i", src_path,
             "-vf", vf,
             "-pix_fmt", "yuv420p", *vcodec, "-g", "30", "-keyint_min", "30",
+            *(["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"] if tonemap else []),
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
             tmp_path,
         ]
@@ -237,7 +272,7 @@ def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None, full=True)
     mapped = {}
     workers = 3 if hw_vcodec else min(6, max(2, (os.cpu_count() or 4) // 2))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = {src: pool.submit(transcode_to_edit_mp4, src, dst, hw_vcodec) for src, dst in targets.items()}
+        futs = {src: pool.submit(transcode_to_edit_mp4, src, dst, hw_vcodec, specs[src]["transfer"] if specs[src]["hdr"] else "") for src, dst in targets.items()}
         for src, fut in futs.items():
             mapped[src] = fut.result()
 
@@ -262,6 +297,39 @@ def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None, full=True)
             norm_b.append(orig)
     converted = sum(1 for src, dst in mapped.items() if dst != src)
     return norm_a, norm_b, converted
+
+
+def _key(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def remap_sources(roots, mapped):
+    """roots (files or folders) with mapped files swapped in; a folder holding one is listed file by file."""
+    out = []
+    for root in roots:
+        if os.path.isdir(root):
+            files = [os.path.join(d, f) for d, _, fs in sorted(os.walk(root)) for f in sorted(fs) if f.lower().endswith(VIDEO_EXT)]
+            if any(_key(f) in mapped for f in files):
+                out.extend(mapped.get(_key(f), f) for f in files)
+                continue
+        out.append(mapped.get(_key(root), root))
+    return out
+
+
+def stabilize_shaky(qual_path, out_dir):
+    """Stabilize every B-roll clip quality.json rates shaky; its row then points at the copy and keeps the source in orig."""
+    rows = json.load(open(qual_path, encoding="utf-8"))
+    shaky = [q for q in rows if q.get("jitter", 0) >= stabilize_media.SHAKY_JITTER]
+    if not shaky:
+        return
+    progress(30, f"Chống rung {len(shaky)} clip B-roll")
+    vcodec = detect_hw_encoder()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        done = list(pool.map(lambda q: stabilize_media.stabilize(q["f"], stabilize_media.stable_path(q["f"], out_dir), vcodec), shaky))
+    for q, dst in zip(shaky, done):
+        if _key(dst) != _key(q["f"]):
+            q["orig"], q["f"], q["stabilized"] = q["f"], dst.replace("\\", "/"), True
+    json.dump(rows, open(qual_path, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
 
 
 def main():
@@ -323,12 +391,16 @@ def main():
         run_cmd([PY, os.path.join(HERE, "transcribe_media.py"), "audio.wav", model_name, "--device", device_pref], cwd=work_dir)
 
     def run_broll_scan():
+        # Shake is measured first so the catalog, grids and plan all point at the stabilized copies.
+        qual_path = os.path.join(broll_dir, "quality.json")
+        if not os.path.exists(qual_path):
+            run_cmd([PY, os.path.join(HERE, "quality_media.py"), *b_roll], cwd=broll_dir)
+            stabilize_shaky(qual_path, os.path.join(broll_dir, "stable"))
         if not os.path.exists(os.path.join(broll_dir, "catalog.json")):
-            run_cmd([PY, os.path.join(HERE, "catalog_media.py"), *b_roll], cwd=broll_dir)
+            stable = {_key(q["orig"]): q["f"] for q in json.load(open(qual_path, encoding="utf-8")) if q.get("orig")}
+            run_cmd([PY, os.path.join(HERE, "catalog_media.py"), *remap_sources(b_roll, stable)], cwd=broll_dir)
         if not os.path.isdir(os.path.join(broll_dir, "grids")):
             run_cmd([PY, os.path.join(HERE, "catalog_media.py"), "--grids"], cwd=broll_dir)
-        if not os.path.exists(os.path.join(broll_dir, "quality.json")):
-            run_cmd([PY, os.path.join(HERE, "quality_media.py"), *b_roll], cwd=broll_dir)
 
     if need_whisper and b_roll:
         progress(22, "Phân tích lời thoại (Whisper) & quét B-roll")
@@ -413,15 +485,20 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
             open(os.path.join(work_dir, "words.txt"), "w", encoding="utf-8").write("\n".join(word_lines) + "\n")
         lines.append("_`onset_s -> onset_e` đã căn tự động theo ngưỡng -35dB. Khoảng lặng >= 0.35s đánh dấu `[NGẮT]` để lọc take lặp._"
                      + (" _Mốc từng từ chi tiết có sẵn trong `work/words.txt` — đọc trực tiếp thay vì viết script lọc `transcript.json`._" if word_lines else ""))
+        lines.append("_Nhãn `[TAKE LẶP]`, `[TAKE DỞ]`, `[NGHI WHISPER BỊA LỜI]`, `[TỪ ĐỆM]`, `[LẶP TỪ]` do máy tự dò từ transcript: chỉ là gợi ý, nghe lại `audio.wav` trước khi cắt._")
+        slips = speech_slips.annotate(transcript)
         prev_end = 0.0
-        for seg in transcript:
+        for i, seg in enumerate(transcript):
             os_s = seg.get("onset_s", seg["s"])
             os_e = seg.get("onset_e", seg["e"])
             gap = os_s - prev_end
             if gap >= 0.35 and prev_end > 0:
                 lines.append(f"  [NGẮT {gap:.2f}s]")
-            warn = " [NGHI VẤP/NÓI LẠI — kiểm tra & bỏ take dở]" if seg.get("suspect_retake") else ""
+            notes = slips.get(i, [])
+            # The slip tags say more than the generic retake flag, so it shows only when none applies.
+            warn = " [NGHI VẤP/NÓI LẠI — kiểm tra & bỏ take dở]" if seg.get("suspect_retake") and not notes else ""
             lines.append(f"- `{os_s:.2f} -> {os_e:.2f}` (whisper {seg['s']:.2f}-{seg['e']:.2f}){warn}: {seg['t']}")
+            lines.extend(f"  {n}" for n in notes)
             for a, b in seg.get("noise") or []:
                 lines.append(f"  [TIẾNG KHÔNG RÕ LỜI {a:.2f}-{b:.2f}s — có thể là đếm/vỗ tay trước/sau take; KHÔNG cắt vào đoạn này]")
             prev_end = os_e
@@ -438,11 +515,13 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
             sharp = q.get("sharp", "?")
             shake = q.get("shake", "?")
             flag = "OK"
-            if isinstance(shake, (int, float)) and shake >= 3.0:
+            if q.get("stabilized"):
+                flag = f"ĐÃ CHỐNG RUNG, gốc: {q['orig']}"
+            elif q.get("jitter", 0) >= stabilize_media.SHAKY_JITTER or ("jitter" not in q and isinstance(shake, (int, float)) and shake >= 3.0):
                 flag = "SHAKY"
             elif isinstance(sharp, (int, float)) and sharp < 800:
                 flag = "SOFT"
-            lines.append(f"- `#{c['i']}` `{c['path']}` | {c['dur']}s | {c['dw']}x{c['dh']} | sharp={sharp}, shake={shake} [{flag}]")
+            lines.append(f"- `#{c['i']}` `{c['path']}` | {c['dur']}s | {c['dw']}x{c['dh']} | sharp={sharp}, shake={shake}, jitter={q.get('jitter', '?')} [{flag}]")
 
     has_grids = os.path.isdir(os.path.join(broll_dir, "grids"))
     lines += [

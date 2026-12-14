@@ -73,6 +73,7 @@ SKIP_PYTHON_SETUP=1 npm install --no-fund --no-audit || fail "npm install thất
 node scripts/setup-python.mjs || fail "Cài thư viện Python thất bại (kiểm tra mạng rồi chạy lại)."
 # Video renderer (Remotion) and the headless Chromium it draws frames with.
 (cd "$APP/renderer" && npm ci --no-fund --no-audit && npx remotion browser ensure) || fail "Cài bộ render video thất bại (kiểm tra mạng rồi chạy lại)."
+[ -f "$APP/node_modules/hyperframes/bin/hyperframes.mjs" ] && (node "$APP/node_modules/hyperframes/bin/hyperframes.mjs" browser ensure || echo "Chưa tải được Chromium cho HyperFrames (sẽ tự tải ở lần tạo hoạt họa đầu tiên).")
 
 # From here on, never abort abruptly before showing the readiness checklist.
 set +e

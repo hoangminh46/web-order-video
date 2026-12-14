@@ -22,6 +22,8 @@ export type Item = {
   freeze?: boolean;
   /** Video: snap zoom (e.g. 1.12) in the first frames of the item. */
   punch?: number;
+  /** Video: clip has an alpha channel (e.g. WebM/MOV motion overlay), drawn above lower video tracks. */
+  transparent?: boolean;
   /** Text: highlight colour for the karaoke loop. */
   karaokeColor?: string;
   /** Text: optional per-word timings (seconds relative to item.at) from Whisper for word-synced karaoke. */

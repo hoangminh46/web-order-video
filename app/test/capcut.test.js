@@ -803,3 +803,22 @@ finish()`;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('video effects learned into a template become effect tracks above the footage, and unknown ones are refused', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-fx-'));
+  const tpl = path.join(dir, 'tpl.json');
+  fs.writeFileSync(tpl, JSON.stringify({
+    effect: { 'Zoom Lens': { mat: { id: 'old', name: 'Zoom Lens', type: 'video_effect', path: '/Users/x/gone', value: 1 }, seg: { id: 'old', render_index: 11000, target_timerange: {} } } },
+  }));
+  const plan = { ...samplePlan(), template: tpl, effects: [{ name: 'Zoom Lens', at: 0.5, dur: 0.6 }, { name: 'Zoom Lens', at: 0.8, dur: 0.6 }] };
+  assert.deepEqual(validatePlan(plan, probe, exists), []);
+  assert.match(validatePlan({ ...plan, effects: [{ name: 'Không có', at: 0, dur: 1 }] }, probe, exists).join('\n'), /không có hiệu ứng "Không có"/);
+  const draft = buildDraft(plan, probe);
+  const fx = draft.tracks.filter((t) => t.type === 'effect');
+  assert.equal(fx.length, 2, 'overlapping effects go on separate effect tracks');
+  assert.equal(draft.tracks.indexOf(fx[0]), 1, 'right above the main footage');
+  assert.equal(draft.materials.video_effects.length, 2);
+  assert.equal(draft.materials.video_effects[0].path, '', 'a dead cache path from another machine is cleared');
+  assert.equal(fx[0].segments[0].material_id, draft.materials.video_effects[0].id);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

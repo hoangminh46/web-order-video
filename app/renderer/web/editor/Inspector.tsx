@@ -304,6 +304,14 @@ export function Inspector() {
 
       {track.type === 'video' && (
         <Section title="Hình ảnh">
+          {!isA && (
+            <Check
+              label="Nền trong suốt"
+              value={Boolean(v((it) => !!it.transparent))}
+              onChange={(on) => p({ transparent: on || undefined })}
+              title="Giữ kênh trong suốt để đặt đè lên cảnh quay phía dưới (dùng cho clip hoạt họa nền trong suốt)"
+            />
+          )}
           <Check label="Chỉnh màu theo style" value={Boolean(v((it) => Boolean('grade' in it ? it.grade : plan.grade)))} onChange={(v) => p({ grade: v })} />
           <Check label="Dừng hình" value={Boolean(v((it) => !!it.freeze))} onChange={(v) => p({ freeze: v || undefined })} title="Giữ khung hình đầu tiên suốt clip" />
           <Num label="Zoom giật đầu clip" unit="x" step={0.02} min={1} max={1.5} slider={[1, 1.5]} value={v((it) => it.punch ?? 1)} onChange={(v) => p({ punch: v > 1.001 ? r3(v) : undefined }, 'punch')} />

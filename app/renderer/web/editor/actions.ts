@@ -173,7 +173,14 @@ export function addMedia(kind: LibKind, lib: LibItem, at: number, ti = -1): stri
   let item: Omit<EItem, 'id'>;
   if (kind === 'video') {
     type = 'video';
-    item = { file: lib.path, at, dur: Math.min(srcDur, 3), from: 0, volume: 0 };
+    item = {
+      file: lib.path,
+      at,
+      dur: lib.fullDur ? srcDur : Math.min(srcDur, 3),
+      from: 0,
+      volume: 0,
+      ...(lib.transparent ? { transparent: true } : {}),
+    };
   } else if (kind === 'image') {
     type = 'image';
     const w = lib.w && lib.h ? Math.min(cw * 0.5, lib.w) : cw * 0.4;

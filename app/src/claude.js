@@ -24,9 +24,21 @@ function resolveSkillsDir(options) {
   return options?.skillsDir ?? DEFAULT_SKILLS_DIR;
 }
 
+// orders.style_learn: JSON { projects, videos, save, label, skillDir } of an order that learns its style from CapCut projects
+// or from sample videos (uploaded into <order>/style_samples, `videos` holds their names).
+export function learnedStyleOf(order) {
+  try {
+    return order?.style_learn ? JSON.parse(order.style_learn) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveSkillForOrder(order, options = {}) {
   const skillsDir = resolveSkillsDir(options);
   if (options.skill) return { skill: options.skill, skillsDir };
+  const learnedDir = learnedStyleOf(order)?.skillDir;
+  if (learnedDir && fs.existsSync(learnedDir)) return { skill: getSkill(path.dirname(learnedDir), path.basename(learnedDir)), skillsDir };
   if (!order?.style || order.style === 'auto') return { skill: null, skillsDir };
   return { skill: getSkill(skillsDir, order.style), skillsDir };
 }
@@ -195,6 +207,7 @@ function autoStyleInstruction(enabledSkills) {
 }
 
 const STORYBOARD_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'storyboard.py');
+const HYPERFRAMES_RENDER = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'hyperframes-render.mjs');
 // The tools and pipeline every plan skill shares (plancore.py, onset.py, preview.py, PIPELINE.md).
 export const SKILLKIT_DIR = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'skillkit');
 const PREVIEW_CMD = `${DEFAULT_PYTHON} "${path.join(SKILLKIT_DIR, 'preview.py')}" ../capcut/plan.json`;
@@ -218,7 +231,36 @@ function understandRule(order, outputDir, options = {}) {
   4. Khi dựng, bám đúng \`storyboard.json\`: thứ tự nhịp, đoạn cắt, B-roll và chữ. Chỗ nào phải lệch thì nêu lý do trong báo cáo.${stop ? `\n${STORYBOARD_STOP}` : ''}`;
 }
 
+export const STYLE_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'style_profile.py');
+export const styleProfileOf = (skill) => (skill ? path.join(skill.dir, 'references', 'style_profile.json') : null);
+
+// A style learned from CapCut projects carries measured rules; the agent scores its plan against them before rendering.
+function styleCheckRule(skill, outputDir, options = {}) {
+  const profile = styleProfileOf(skill);
+  if (!profile || !fs.existsSync(profile)) return '';
+  const workDir = path.join(path.dirname(outputDir), 'work');
+  const python = options.pythonBin ? `"${options.pythonBin}"` : DEFAULT_PYTHON;
+  return `
+- ĐỐI CHỨNG STYLE (bắt buộc, style này học từ mẫu: project CapCut hoặc video): sau mỗi lần chạy \`plan.py\`, trong \`${workDir}\` chạy \`${python} "${STYLE_TOOL}" check --profile "${profile}" --plan ../capcut/plan.json --work . --out style_check.json\`. Lệnh đo bản dựng giống hệt cách đã đo các mẫu rồi in điểm và các dòng \`[LỆCH]\` so với luật cố định của style. Sửa \`plan.py\` cho hết các dòng \`[LỆCH]\` hợp lý với nội dung (tối đa ${MAX_AUDIT_ROUNDS} vòng), rồi mới render. Lệch vì nội dung không cho phép (ví dụ thiếu B-roll) thì giữ và nêu lý do. Ghi điểm cuối vào báo cáo: \`Đối chứng style: NN/100\`.`;
+}
+
 const MAX_MULTIMODAL_BYTES = 50 * 1024 * 1024;
+
+// Optional HyperFrames motion graphics: only active when the order explicitly opts in.
+function motionRule(order, outputDir) {
+  if (!order?.motion_graphics) return '';
+  const workDir = path.join(path.dirname(outputDir), 'work');
+  const motionDir = path.join(workDir, 'motion');
+  const mediaDir = path.join(workDir, 'motion_media');
+  return `
+- HOẠT HỌA MOTION GRAPHICS (HyperFrames — đã bật cho order này):
+  • Khi có đoạn lời thoại thiếu B-roll quay thật sạch/phù hợp, hoặc nội dung dạng số liệu/so sánh/liệt kê điểm nổi bật sẽ rõ hơn bằng đồ hoạ động, bạn ĐƯỢC tạo clip hoạt họa bằng HyperFrames (tối đa 3–4 clip/video để không kéo dài thời gian chạy).
+  • Hỗ trợ 2 chế độ tuỳ cảnh:
+    1. **Kín màn hình (B-roll thay thế)**: viết \`${motionDir}/<ten>/index.html\`, xuất \`node "${HYPERFRAMES_RENDER}" "${motionDir}/<ten>" "${mediaDir}/<ten>.mp4" --mode=full --fps=30\`, chèn lên track \`video\` B-roll như clip thường.
+    2. **Nền trong suốt (overlay đè lên người nói/cảnh quay)**: đặt \`html, body { background: transparent !important; }\`, xuất \`node "${HYPERFRAMES_RENDER}" "${motionDir}/<ten>" "${mediaDir}/<ten>.webm" --mode=transparent --fps=30\`, đặt lên track \`video\` phía trên A-roll và gắn \`"transparent": true\` trên item đó trong \`plan.json\`.
+  • Chuẩn HyperFrames v0.10: wrapper \`<div id="root" data-composition-id="root" data-width="1080" data-height="1920" data-fps="30" data-duration="<giay>">\` (đúng kích thước canvas), animation dùng GSAP \`gsap.timeline({ paused: true })\` gán vào \`window.__timelines["root"]\`, không thêm âm thanh, font hỗ trợ tiếng Việt chuẩn dấu, tuân thủ safe-zone video dọc và màu sắc của style. Script render đã tự chạy \`check\` và \`--workers 1\`.
+  • Nêu ngắn gọn trong báo cáo những mốc đã chèn hoạt họa (nếu có).`;
+}
 
 // Self-audit rounds after the first render; more would risk the order timeout for small gains.
 const MAX_AUDIT_ROUNDS = 2;
@@ -273,6 +315,12 @@ export function buildPrompt(order, files, outputDir, options = {}) {
     style = `Dùng skill \`${order.style}\` và làm theo hướng dẫn của skill đó.${webImageNote(skill)}`;
   }
 
+  const picked = typeof order.text_colors === 'string' ? JSON.parse(order.text_colors || '{}') : (order.text_colors ?? {});
+  const colorLines = (skill?.colors ?? []).filter((c) => picked[c.key]).map((c) => `${c.label}: ${picked[c.key]} (thay cho ${c.default})`);
+  if (colorLines.length) {
+    style += `\nMàu chữ người order chọn (đã truyền sẵn vào thư viện skill qua biến môi trường ORDER_COLORS; dùng hằng số màu của thư viện, không ghi mã hex trong plan; khi sửa trực tiếp plan.json thì dùng đúng các mã này):\n${colorLines.map((l) => `- ${l}`).join('\n')}`;
+  }
+
   const workDir = path.join(path.dirname(outputDir), 'work');
   const prepSummary = path.join(workDir, 'prep_summary.md');
   const hasPreprocessed = fs.existsSync(prepSummary);
@@ -312,9 +360,9 @@ Quy tắc:
 - Dùng prompt ở trên để hiểu nguồn: nội dung, người nói, thứ tự clip, đoạn cần giữ hoặc cắt. Nếu prompt không khớp với nguồn thực tế, làm theo nguồn và nêu chỗ khác trong báo cáo.
 - Không sửa hay xoá file nguồn.
 - Ghi video demo vào thư mục: ${outputDir}
-${capcutRule(order, outputDir, skill, enabledSkills)}
+${capcutRule(order, outputDir, skill, enabledSkills)}${motionRule(order, outputDir)}
 ${RENDER_RULE}
-${PROGRESS_RULE}${tokenRule}${understandRule(order, outputDir, options)}${multimodalAuditRule(order, outputDir, options, { includeDemoAudit: !(options.stopAtStoryboard ?? Boolean(order.storyboard_review)) })}
+${PROGRESS_RULE}${tokenRule}${understandRule(order, outputDir, options)}${styleCheckRule(skill, outputDir, options)}${multimodalAuditRule(order, outputDir, options, { includeDemoAudit: !(options.stopAtStoryboard ?? Boolean(order.storyboard_review)) })}
 ${reportRule(false)}`;
 }
 
@@ -342,7 +390,7 @@ Quy tắc cho lần sửa này:
 ${wantsCapcut(order, skill)
     ? `- Project CapCut phải khớp với bản sửa: cập nhật plan.json rồi build lại, hoặc nếu dùng skill tự ghi project thì sửa bằng cách của skill trên project \`${STAGE_NAME}\`.`
     : '- Bản sửa phải nằm trong `capcut/plan.json`: cập nhật plan.json rồi build lại để kiểm tra.'}
-${capcutRule(order, outputDir, skill, enabledSkills)}
+${capcutRule(order, outputDir, skill, enabledSkills)}${motionRule(order, outputDir)}
 - Nếu render lại, ghi đè đúng file sản phẩm cũ trong ${outputDir}, không tạo thêm file tên khác như -v2. Chạy lại cả \`${PREVIEW_CMD}\` (trong thư mục \`work\`) lẫn \`render.mjs --draft\` rồi đọc hết ảnh kiểm duyệt mới (\`preview_*.jpg\` và \`demo_qa_*.jpg\`) trước khi kết thúc.
 - Không dừng lại chờ trả lời trong lúc chạy. Nếu còn phân vân, hãy tự chọn phương án hợp lý rồi nêu câu hỏi ở mục **Câu hỏi:** của báo cáo; người dùng sẽ trả lời ở tin nhắn sau.
 - Vẫn không sửa hay xoá file video nguồn và B-roll.
@@ -372,7 +420,7 @@ export function buildStoryboardPrompt(order, files, outputDir, request, options 
 Quy tắc cho lượt này:
 - Giờ dựng video theo đúng \`storyboard.json\` đã duyệt, theo quy trình của skill (viết \`plan.py\`, xuất plan.json${wantsCapcut(order, skill) ? ' và project CapCut' : ''}, render demo). Đọc lại file này: cảnh người duyệt đổi đã được ghi sẵn vào \`shots\`, còn \`alts\` chỉ là cảnh dự phòng, không dựng. Không viết lại kịch bản; chỗ nào buộc phải lệch thì nêu lý do trong báo cáo.
 - Ghi video demo vào thư mục: ${outputDir}
-${capcutRule(order, outputDir, skill, enabledSkills)}
+${capcutRule(order, outputDir, skill, enabledSkills)}${motionRule(order, outputDir)}
 ${RENDER_RULE}
 ${PROGRESS_RULE}${multimodalAuditRule(order, outputDir, options)}
 ${reportRule(false)}`

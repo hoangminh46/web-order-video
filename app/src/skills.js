@@ -7,7 +7,23 @@ export const AUTO_STYLE = {
   hint: 'AI xem nội dung clip rồi tự chọn style phù hợp nhất.',
 };
 
+// Not a skill: the order learns its style from CapCut projects picked on the form.
+export const LEARN_STYLE = {
+  id: 'learn',
+  adminLabel: 'Học từ mẫu (project CapCut hoặc video)',
+  hint: 'Chọn một hoặc vài project CapCut trên máy, hoặc tải lên một hoặc vài video MP4, cùng một style. Project CapCut cho luật đầy đủ (nhịp cắt, chữ, SFX, nhạc). Video chỉ đo được nhịp cắt và màu; font, chữ, hiệu ứng do AI nhìn ảnh rồi chọn gần nhất. Hệ thống rút ra luật chung rồi dựng video theo luật ấy và tự đối chứng.',
+};
+
 const SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const HEX_COLOR_RE = /^#[0-9A-F]{6}$/i;
+
+// skill.json "colors": the text colours an order may override; each { key, label, default }.
+function normalizeColors(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((c) => c && /^[a-z0-9_]{1,32}$/.test(c.key) && HEX_COLOR_RE.test(c.default))
+    .map((c) => ({ key: c.key, label: String(c.label || c.key), default: c.default.toUpperCase() }));
+}
 
 export function isValidSkillId(id) {
   return SKILL_ID_RE.test(String(id ?? ''));
@@ -93,6 +109,9 @@ function normalizeSkill(id, dir) {
     allowWebImages: Boolean(meta.allowWebImages),
     promptNote: String(meta.promptNote ?? '').trim(),
     learnedFrom: meta.learnedFrom ? String(meta.learnedFrom) : null,
+    colors: normalizeColors(meta.colors),
+    // A font file in assets/shared/fonts, used for the colour preview on the order form.
+    previewFont: /^[\w .-]+\.(ttf|otf)$/i.test(meta.previewFont ?? '') ? meta.previewFont : null,
     dir,
     metaPath,
     skillMdPath,
@@ -162,6 +181,9 @@ export function saveSkill(skillsDir, id, patch = {}) {
     allowWebImages: 'allowWebImages' in patch ? Boolean(patch.allowWebImages) : current.allowWebImages,
     promptNote: 'promptNote' in patch ? String(patch.promptNote ?? '').trim() : current.promptNote,
     ...(meta.learnedFrom ? { learnedFrom: meta.learnedFrom } : {}),
+    ...(meta.learnedHash ? { learnedHash: meta.learnedHash } : {}),
+    ...(meta.colors ? { colors: meta.colors } : {}),
+    ...(meta.previewFont ? { previewFont: meta.previewFont } : {}),
   };
   fs.writeFileSync(current.metaPath, JSON.stringify(nextMeta, null, 2) + '\n', 'utf8');
   if (typeof patch.skillMd === 'string') {
@@ -186,6 +208,15 @@ export function adminStylesMap(skillsDir) {
   for (const skill of loadSkills(skillsDir)) {
     if (skill.enabled) out[skill.id] = skill.adminLabel;
   }
+  out[LEARN_STYLE.id] = LEARN_STYLE.adminLabel;
+  return out;
+}
+
+export function styleColorsMap(skillsDir) {
+  const out = {};
+  for (const skill of loadSkills(skillsDir)) {
+    if (skill.enabled && skill.colors.length) out[skill.id] = { slots: skill.colors, font: skill.previewFont };
+  }
   return out;
 }
 
@@ -195,6 +226,7 @@ export function styleHintsMap(skillsDir) {
     if (!skill.enabled) continue;
     out[skill.id] = skill.hint;
   }
+  out[LEARN_STYLE.id] = LEARN_STYLE.hint;
   return out;
 }
 

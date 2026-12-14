@@ -65,6 +65,7 @@ const loadTemplate = (templatePath = null) => {
   const base = JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8'));
   base.trans ??= {};
   base.grade ??= {};
+  base.effect ??= {};
   if (templatePath && fs.existsSync(templatePath)) {
     const extra = JSON.parse(fs.readFileSync(templatePath, 'utf8'));
     for (const [name, entry] of Object.entries(extra.anim ?? {})) {
@@ -79,10 +80,15 @@ const loadTemplate = (templatePath = null) => {
     if (extra.grade && typeof extra.grade === 'object') {
       base.grade = extra.grade;
     }
+    // Video effects learned from a CapCut project: { name: { mat, seg } } as the sample had them.
+    if (extra.effect && typeof extra.effect === 'object') {
+      Object.assign(base.effect, extra.effect);
+    }
   }
   for (const entry of Object.values(base.anim ?? {})) clearMissingCachePath(entry);
   for (const entry of Object.values(base.trans ?? {})) clearMissingCachePath(entry);
   for (const entry of Object.values(base.grade ?? {})) clearMissingCachePath(entry);
+  for (const entry of Object.values(base.effect)) clearMissingCachePath(entry?.mat);
   return base;
 };
 export const templateCapabilities = (templatePath = null) => {
@@ -91,6 +97,7 @@ export const templateCapabilities = (templatePath = null) => {
     animations: Object.keys(tpl.anim),
     transitions: Object.keys(tpl.trans),
     grade: Object.keys(tpl.grade),
+    effects: Object.keys(tpl.effect),
   };
 };
 const clone = (value) => structuredClone(value);
@@ -246,6 +253,13 @@ export function validatePlan(plan, probe = probeMedia, exists = fs.existsSync) {
         errors.push(`${label}: hai item chồng nhau tại ${spans[i].at}s, hãy chuyển một item sang track khác`);
       }
     }
+  });
+  if (plan.effects !== undefined && !Array.isArray(plan.effects)) errors.push('effects phải là danh sách');
+  (Array.isArray(plan.effects) ? plan.effects : []).forEach((effect, i) => {
+    const where = `effects ${i}`;
+    if (!effect?.name || !caps.effects.includes(effect.name)) errors.push(`${where}: không có hiệu ứng "${effect?.name}" trong template`);
+    if (!isNumber(effect?.at) || effect.at < 0) errors.push(`${where}: thiếu at`);
+    if (!isNumber(effect?.dur) || effect.dur <= 0) errors.push(`${where}: dur phải lớn hơn 0`);
   });
   return errors;
 }
@@ -445,8 +459,26 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
     return material;
   };
 
+  // CapCut Desktop drops VP9 alpha in .webm; keep a sibling ProRes 4444 .mov alongside for transparent overlays.
+  const capcutVideoFile = (item) => {
+    if (!item.transparent || !item.file || path.extname(item.file).toLowerCase() !== '.webm' || !fs.existsSync(item.file)) return item.file;
+    const mov = item.file.replace(/\.webm$/i, '.mov');
+    if (fs.existsSync(mov) && fs.statSync(mov).mtimeMs >= fs.statSync(item.file).mtimeMs) return mov;
+    const part = `${mov}.part.mov`;
+    for (const inputArgs of [['-c:v', 'libvpx-vp9', '-i', item.file], ['-i', item.file]]) {
+      const r = spawnSync('ffmpeg', ['-v', 'error', '-y', ...inputArgs, '-an', '-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le', part], { windowsHide: true, timeout: 120_000 });
+      if (r.status === 0 && fs.existsSync(part)) {
+        fs.renameSync(part, mov);
+        return mov;
+      }
+      fs.rmSync(part, { force: true });
+    }
+    return item.file;
+  };
+
   const visualSegment = (item, kind, render, isMain) => {
-    const material = visualMaterial(item.file, kind);
+    const file = kind === 'video' ? capcutVideoFile(item) : item.file;
+    const material = visualMaterial(file, kind);
     const speed = kind === 'image' ? 1 : item.speed ?? 1;
     const from = kind === 'image' ? 0 : item.from ?? 0;
     const segment = clone(tpl.video.seg);
@@ -742,6 +774,22 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
       });
     }
   }
+  // CapCut video effects (plan.effects), on effect tracks right above the footage like the learned sample had them.
+  const effectLanes = [];
+  for (const effect of [...(plan.effects ?? [])].filter((e) => tpl.effect[e?.name]?.mat && tpl.effect[e.name]?.seg).sort((a, b) => a.at - b.at)) {
+    const material = clone(tpl.effect[effect.name].mat);
+    material.id = newId();
+    (store.video_effects ??= []).push(material);
+    const segment = clone(tpl.effect[effect.name].seg);
+    Object.assign(segment, { id: newId(), material_id: material.id, extra_material_refs: [], common_keyframes: [], visible: true, target_timerange: targetRange(effect.at, effect.dur) });
+    const start = segment.target_timerange.start;
+    let lane = effectLanes.find((l) => l.end <= start);
+    if (!lane) effectLanes.push(lane = { end: 0, track: { attribute: 0, flag: 0, id: newId(), is_default_name: false, name: 'Hiệu ứng', segments: [], type: 'effect' } });
+    lane.track.segments.push(segment);
+    lane.end = start + segment.target_timerange.duration;
+    total = Math.max(total, lane.end);
+  }
+  if (effectLanes.length) draft.tracks.splice(adjustInsertAt > 0 ? adjustInsertAt : draft.tracks.length, 0, ...effectLanes.map((l) => l.track));
   draft.tracks.forEach((track, idx) => {
     for (const segment of track.segments) segment.track_render_index = idx;
   });

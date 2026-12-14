@@ -33,7 +33,9 @@ FONTS = {
 }
 UNIT, SPACING = 5.05, -0.05
 SUB_Y, SUB_MAX_WORDS = 1402, 10
-SUB_BG = {"color": "#000000", "alpha": 0.4, "radius": 0.2, "width": 0.0, "height": 0.0}
+# Picked per order on the order form; these are the defaults.
+TEXT_COLOR = order_color("text", "#FFFFFF")
+SUB_BG = {"color": order_color("sub_bg", "#000000"), "alpha": 0.4, "radius": 0.2, "width": 0.0, "height": 0.0}
 MONEY, LENS, RED_LINE = EL + "money_bag.webp", EL + "magnifier.webp", EL + "red_line.png"
 
 STICKERS = {}
@@ -356,7 +358,7 @@ def _text_item(t):
         "at": t["a"], "dur": round(t["b"] - t["a"], 4), "x": t["x"], "y": t["y"],
         "font": t["font"], "size": runs[0]["size"], "runs": runs,
         "align": {0: "left", 2: "right"}.get(t.get("align", 1), "center"),
-        "tracking": SPACING, "shadow": t["shadow"] if t.get("shadow") else 0.45,
+        "tracking": SPACING, "shadow": t["shadow"] if t.get("shadow") else 0.45, "color": TEXT_COLOR,
     }
     if t.get("anim"):
         it["in"] = t["anim"]

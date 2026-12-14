@@ -225,6 +225,26 @@ test('A-roll and B-roll stay separate in the prompt', async () => {
   assert.ok(!aPart.includes('chen-them.mp4'));
 });
 
+test('text colours picked on the order reach the prompt and the skill env, and saved colours are shared', async () => {
+  const bad = await call('/api/orders', { method: 'POST', body: { title: 'C', style: 'bltk-01', text_colors: { accent: 'red' } } });
+  assert.equal(bad.status, 400);
+  const { data: order } = await call('/api/orders', {
+    method: 'POST',
+    body: { title: 'C', style: 'bltk-01', brief: 'MODE_OK', text_colors: { accent: '#00aaff', unknown: '#123456' } },
+  });
+  assert.deepEqual(order.text_colors, { accent: '#00AAFF' });
+  await uploadFile(order.id, 'a.mp4');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  await waitForStatus(order.id, 'done');
+  const dir = path.join(dataDir, 'orders', String(order.id));
+  assert.match(fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8'), /Màu hộp nhấn: #00AAFF \(thay cho #FF3000\)/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'order_colors.json'), 'utf8')), { accent: '#00AAFF' });
+
+  assert.equal((await call('/api/color-presets', { method: 'PUT', body: { colors: ['nope'] } })).status, 400);
+  await call('/api/color-presets', { method: 'PUT', body: { colors: ['#ff3000', '#FF3000', '#00AAFF'] } });
+  assert.deepEqual((await call('/api/color-presets')).data, ['#FF3000', '#00AAFF']);
+});
+
 test('an order with only B-roll cannot run', async () => {
   const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'B' } });
   await uploadFile(order.id, 'chi-b.mp4', { roll: 'b' });

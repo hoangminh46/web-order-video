@@ -131,12 +131,18 @@ export function openDb(dataDir) {
   addColumn('orders', 'storyboard_status', 'TEXT');
   // Set when the owner puts an earlier version back, so the next revision knows the files changed under it.
   addColumn('orders', 'restored_from', 'INTEGER');
+  // JSON { slotKey: '#RRGGBB' }: text colours picked on the order form, slots declared in the skill's skill.json.
+  addColumn('orders', 'text_colors', "TEXT NOT NULL DEFAULT '{}'");
   // Off by default: the video is made and exported on the web. Orders from before the option keep their CapCut project.
   const hadCapcutExport = db.prepare('PRAGMA table_info(orders)').all().some((column) => column.name === 'capcut_export');
   addColumn('orders', 'capcut_export', 'INTEGER NOT NULL DEFAULT 0');
   if (!hadCapcutExport) db.exec('UPDATE orders SET capcut_export = 1 WHERE capcut_status IS NOT NULL');
   // Off by default: preprocess converts only footage the browser cannot play, not merely 4K/60fps/high-bitrate clips.
   addColumn('orders', 'edit_proxy', 'INTEGER NOT NULL DEFAULT 0');
+  // Off by default: allows the agent to generate HyperFrames motion graphics clips for segments lacking footage.
+  addColumn('orders', 'motion_graphics', 'INTEGER NOT NULL DEFAULT 0');
+  // JSON { projects, save, label, skillDir } when the order learns its style from CapCut projects (style 'learn').
+  addColumn('orders', 'style_learn', 'TEXT');
   db.exec("UPDATE orders SET progress = 100 WHERE status = 'done' AND progress < 100");
   addColumn('sessions', 'client_id', 'INTEGER');
   return db;

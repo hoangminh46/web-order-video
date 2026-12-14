@@ -20,3 +20,7 @@ Trình chỉnh sửa trên web (`web/editor/`) lấy **cách tổ chức** từ 
 Mã nguồn của các chuyển cảnh và của trình chỉnh sửa được **viết lại**, không chép từ repo đó. Nếu sau này có file nào chép hoặc chuyển thể trực tiếp từ video-shotcraft, ghi rõ ở đầu file đó, liệt kê thêm vào đây, và kèm toàn văn giấy phép Apache-2.0 của họ.
 
 Nhạc và SFX của video-shotcraft **không được dùng**, vì mỗi file có giấy phép riêng.
+
+## HyperFrames (heygen-com/hyperframes, Apache-2.0)
+
+Thuật toán phát hiện điểm cắt trong `scripts/learn-video.py` (các hàm `cuts_in`, `cut_kind`, `find_cuts` và các ngưỡng `CUT_LEVEL`…`IN_MOTION`) được **chuyển thể** từ `src/measure/cuts.ts` của HyperFrames, https://github.com/heygen-com/hyperframes, giấy phép Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Bản chuyển thể viết lại bằng Python/numpy và bỏ phần nhận biết vật thể đi ra khỏi khung (`isEdgeExit`).

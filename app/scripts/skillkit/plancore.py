@@ -35,6 +35,16 @@ _ENV_SHARED = os.environ.get("SHARED_ASSETS_DIR", "").replace("\\", "/")
 SHARED_DIRS = list(dict.fromkeys(r for r in (_ENV_SHARED, _REPO_SHARED) if r and os.path.isdir(r)))
 SHARED_ASSETS = SHARED_DIRS[0] if SHARED_DIRS else _REPO_SHARED
 
+def order_color(key, default):
+    """Colour picked on the order form (ORDER_COLORS env JSON, set by the worker), else the skill's default."""
+    try:
+        c = json.loads(os.environ.get("ORDER_COLORS") or "{}").get(key)
+    except (ValueError, AttributeError):
+        c = None
+    ok = isinstance(c, str) and len(c) == 7 and c[0] == "#" and all(ch in "0123456789abcdefABCDEF" for ch in c[1:])
+    return c.upper() if ok else default
+
+
 W, H = 1080, 1920
 CAPCUT_LINE = 0.922
 PX_PER_SIZE = 6.8  # capcut.js: one CapCut size unit at scale 1 on a 1080 px canvas
@@ -478,6 +488,39 @@ def report(summary):
         print("  [WARN]", w)
 
 
+# --- learned motion presets (tpl.json "motion", written by learn-capcut.py) -----------------------------------
+def load_motions(tpl_path):
+    """Motion presets learned from the sample CapCut projects: {name: {"target", "desc", "keys"}}."""
+    try:
+        with open(tpl_path, encoding="utf-8") as f:
+            return json.load(f).get("motion") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def motion(item, preset):
+    """Give a plan item a learned motion, around where the item rests (its x, y, scale, rotate).
+
+    Preset keys hold [t, v]: t from the item's start (negative: from its end); x/y/rotate are offsets,
+    scale a factor, opacity the value itself.
+    """
+    dur = float(item["dur"])
+    rest = {"x": item.get("x", W / 2), "y": item.get("y", H / 2), "scale": item.get("scale", 1.0), "rotate": item.get("rotate", 0.0)}
+    keyframes = {}
+    for prop, points in (preset.get("keys") or {}).items():
+        out = []
+        for t, v in points:
+            t = min(max(t if t >= 0 else dur + t, 0.0), dur)
+            value = v if prop == "opacity" else rest[prop] * v if prop == "scale" else rest[prop] + v
+            out.append([round(t, 3), round(value, 4)])
+        out.sort()
+        if len(out) >= 2:
+            keyframes[prop] = out
+    if keyframes:
+        item["keyframes"] = keyframes
+    return item
+
+
 # --- lightweight Plan builder (for learned / simple skills that need no custom lib) ----------------------------
 class Plan:
     """Generic plan builder on top of plancore, so new or learned skills need only their assets/config."""
@@ -493,6 +536,7 @@ class Plan:
         self.images = []
         self.texts = []
         self.sfxs = []
+        self.effects = []
         self.bgm = None
 
     def aroll(self, rows):
@@ -551,6 +595,12 @@ class Plan:
             self.sfxs.append(it)
         return it
 
+    def effect(self, name, a, b):
+        """A CapCut video effect from the template (tpl.json "effect"); CapCut project only, the web video has none."""
+        it = {"name": name, "at": round(float(a), 4), "dur": round(float(b) - float(a), 4)}
+        self.effects.append(it)
+        return it
+
     def music(self, name_or_path, src=0.0, vol=0.25, fade_in=0.0, fade_out=0.7):
         fp = self.bgm_map.get(name_or_path, name_or_path)
         self.bgm = make_music_item(fp, src=src, volume=vol, fade_in=fade_in, fade_out=fade_out, choices=self.bgm_map)
@@ -588,6 +638,8 @@ class Plan:
             tracks.append({"type": "audio", "name": "BGM", "music": True, "items": [self.bgm]})
 
         plan = {"canvas": [W, H], "grade": self.grade, "tracks": [tr for tr in tracks if tr["items"]]}
+        if self.effects:
+            plan["effects"] = self.effects
         if self.template:
             plan["template"] = self.template
         if self.font:

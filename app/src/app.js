@@ -8,12 +8,14 @@ import express from 'express';
 import multer from 'multer';
 import { createAuth } from './auth.js';
 import { buildStage } from './capcut.js';
-import { normalizeRunner, resolveRunnerBin, RUNNERS } from './claude.js';
+import { normalizeRunner, resolveRunnerBin, resolveSkillForOrder, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
-import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError } from './skill-learner.js';
-import { adminStylesMap, deleteSkill, getSkill, getSkillDetail, loadSkills, saveSkill, styleHintsMap, syncSkillsToHomes } from './skills.js';
-import { createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
+import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError, styleSamplesDir } from './skill-learner.js';
+import { HEX_COLOR_RE, LEARN_STYLE, adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleColorsMap, styleHintsMap, syncSkillsToHomes } from './skills.js';
+import { checkSystem } from './system-check.js';
+import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
+import { createMotionQueue } from './motion.js';
 import { createRenderQueue, planPathOf } from './render-queue.js';
 import { createWorker, orderDir } from './worker.js';
 import { LibraryError, libraryFile, libraryRoot, listLibrary } from './library.js';
@@ -47,6 +49,22 @@ function oneOf(value, allowed, field) {
   if (!allowed.includes(value)) throw new HttpError(400, `${field} không hợp lệ.`);
   return value;
 }
+
+// Keeps only slots the style declares; an empty or bad value falls back to the skill default.
+function textColors(value, slots) {
+  if (value == null) return '{}';
+  if (typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'Màu chữ không hợp lệ.');
+  const out = {};
+  for (const slot of slots) {
+    const color = value[slot.key];
+    if (color == null || color === '') continue;
+    if (!HEX_COLOR_RE.test(color)) throw new HttpError(400, `Mã màu "${slot.label}" không hợp lệ (dạng #RRGGBB).`);
+    out[slot.key] = color.toUpperCase();
+  }
+  return JSON.stringify(out);
+}
+
+const COLOR_PRESETS_MAX = 60;
 
 function dueDate(value) {
   if (!value) return null;
@@ -234,6 +252,7 @@ export function createApp(config) {
   const db = openDb(effectiveConfig.dataDir);
   const auth = createAuth(db, effectiveConfig.password);
   const renders = createRenderQueue(db, effectiveConfig);
+  const motions = createMotionQueue(db, effectiveConfig);
   const preview = createPreview();
   const worker = createWorker(db, effectiveConfig, { renders });
   const learner = createSkillLearner(effectiveConfig);
@@ -304,6 +323,24 @@ export function createApp(config) {
   api.post('/logout', (req, res) => auth.logout(req, res));
   api.get('/styles', (req, res) => res.json(adminStylesMap(effectiveConfig.skillsDir)));
   api.get('/style-hints', (req, res) => res.json(styleHintsMap(effectiveConfig.skillsDir)));
+  api.get('/style-colors', (req, res) => res.json(styleColorsMap(effectiveConfig.skillsDir)));
+  api.get('/preview-font/:name', (req, res) => {
+    const name = req.params.name;
+    const file = path.join(SHARED_ASSETS, 'fonts', name);
+    if (!/^[\w .-]+\.(ttf|otf)$/i.test(name) || !fs.existsSync(file)) throw new HttpError(404, 'Không có font này.');
+    res.sendFile(file);
+  });
+  // Saved colours are shared by every account, like orders.
+  api.get('/color-presets', (req, res) => res.json(JSON.parse(getSetting('color_presets') ?? '[]')));
+  api.put('/color-presets', (req, res) => {
+    const list = req.body?.colors;
+    if (!Array.isArray(list) || list.length > COLOR_PRESETS_MAX || !list.every((c) => HEX_COLOR_RE.test(c))) {
+      throw new HttpError(400, `Danh sách màu không hợp lệ (tối đa ${COLOR_PRESETS_MAX} mã #RRGGBB).`);
+    }
+    const colors = [...new Set(list.map((c) => c.toUpperCase()))];
+    setSetting('color_presets', JSON.stringify(colors));
+    res.json(colors);
+  });
   api.get('/runners', (req, res) => res.json({ runners: RUNNERS, default: defaultRunner, capcut: Boolean(effectiveConfig.capcutDrafts) }));
   api.get('/contact', (req, res) => res.json({ zalo: effectiveConfig.zaloUrl ?? null }));
 
@@ -355,6 +392,8 @@ export function createApp(config) {
     auth.setAdminPassword(newPassword);
     res.json({ ok: true });
   });
+
+  api.get('/system-check', async (req, res) => res.json(await checkSystem(effectiveConfig)));
 
   // Skills & CapCut Learning
 
@@ -429,7 +468,7 @@ export function createApp(config) {
     };
 
     try {
-      const projectDir = text(body.projectDir, 'thư mục project CapCut', { required: true, max: 1000 });
+      const projectDir = text(body.projectDir, 'thư mục project CapCut', { max: 1000 });
       const skillId = text(body.skillId, 'mã skill', { max: 64 });
       const label = text(body.label, 'tên hiển thị', { max: 120 });
       const hint = text(body.hint, 'mô tả ngắn', { max: 500 });
@@ -557,6 +596,8 @@ export function createApp(config) {
     runner: normalizeRunner(order.runner, defaultRunner),
     client_name: clientName(order.client_id),
     denials: JSON.parse(order.denials),
+    text_colors: JSON.parse(order.text_colors || '{}'),
+    style_learn: order.style_learn ? JSON.parse(order.style_learn) : null,
     files: filesOf.all(order.id).map(({ stored_path, ...file }) => file),
   });
 
@@ -612,20 +653,48 @@ export function createApp(config) {
     })));
   });
 
+  // What an order learns its style from: CapCut projects listed on this machine (none encrypted), or with source 'video'
+  // the sample videos uploaded to POST /orders/:id/style-samples after the order is saved.
+  const MAX_LEARN_PROJECTS = 10;
+  const MAX_STYLE_SAMPLES = 10;
+  const styleLearn = (style, learn, current = null) => {
+    if (style !== LEARN_STYLE.id) return null;
+    if (learn === undefined && current) return current;
+    if (learn?.source === 'video') {
+      const videos = (current ? JSON.parse(current).videos : null) ?? [];
+      return JSON.stringify({ projects: [], videos, save: Boolean(learn.save), label: text(learn.label, 'tên style', { max: 120 }) });
+    }
+    const picked = [...new Set((Array.isArray(learn?.projects) ? learn.projects : []).map((p) => path.resolve(String(p))))];
+    if (!picked.length) throw new HttpError(400, 'Chọn ít nhất một project CapCut mẫu.');
+    if (picked.length > MAX_LEARN_PROJECTS) throw new HttpError(400, `Chọn tối đa ${MAX_LEARN_PROJECTS} project CapCut mẫu.`);
+    const known = new Map(listCapcutProjects(effectiveConfig.capcutDrafts, effectiveConfig.pythonBin).map((p) => [path.resolve(p.path), p]));
+    for (const dir of picked) {
+      const project = known.get(dir);
+      if (!project) throw new HttpError(400, `Không tìm thấy project CapCut: ${path.basename(dir)}`);
+      if (project.encrypted) throw new HttpError(400, `Project "${project.name}" đã bị CapCut mã hoá nên không học được.`);
+    }
+    return JSON.stringify({ projects: picked, save: Boolean(learn.save), label: text(learn.label, 'tên style', { max: 120 }) });
+  };
+
   api.post('/orders', (req, res) => {
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
+    const style = oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style');
+    const learn = styleLearn(style, req.body?.learn);
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, motion_graphics, client_id, text_colors, style_learn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
-      oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style'),
+      style,
       parseRunner(req.body?.runner, defaultRunner),
       text(req.body?.brief, 'yêu cầu'),
       text(req.body?.glossary, 'glossary', { max: GLOSSARY_MAX }),
       req.body?.storyboard_review ? 1 : 0,
       req.body?.capcut_export ? 1 : 0,
       req.body?.edit_proxy ? 1 : 0,
+      req.body?.motion_graphics ? 1 : 0,
       req.user.id,
+      textColors(req.body?.text_colors, styleColorsMap(effectiveConfig.skillsDir)[style]?.slots ?? []),
+      learn,
     );
     fs.mkdirSync(path.join(orderDir(effectiveConfig, lastInsertRowid), 'input'), { recursive: true });
     res.status(201).json(presentOrder(getOrder.get(lastInsertRowid)));
@@ -701,7 +770,8 @@ export function createApp(config) {
     const body = req.body ?? {};
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
-    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ? WHERE id = ?').run(
+    const learn = styleLearn(nextStyle, body.learn, order.style_learn);
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ?, motion_graphics = ?, text_colors = ?, style_learn = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
       nextStyle,
       parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
@@ -710,6 +780,11 @@ export function createApp(config) {
       body.storyboard_review === undefined ? order.storyboard_review : (body.storyboard_review ? 1 : 0),
       body.capcut_export === undefined ? order.capcut_export : (body.capcut_export ? 1 : 0),
       body.edit_proxy === undefined ? order.edit_proxy : (body.edit_proxy ? 1 : 0),
+      body.motion_graphics === undefined ? order.motion_graphics : (body.motion_graphics ? 1 : 0),
+      body.text_colors === undefined && nextStyle === order.style
+        ? order.text_colors
+        : textColors(body.text_colors, styleColorsMap(effectiveConfig.skillsDir)[nextStyle]?.slots ?? []),
+      learn,
       order.id,
     );
     res.json(presentOrder(getOrder.get(order.id)));
@@ -784,11 +859,64 @@ export function createApp(config) {
     res.status(201).json(presentOrder(getOrder.get(order.id)));
   });
 
+  // Sample videos of style "learn": kept beside the order's input, not in it, so they never reach the edit as footage.
+  const sampleUpload = multer({
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        const dir = styleSamplesDir(orderDir(config, req.params.id));
+        fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
+      },
+      filename: (req, file, cb) => {
+        file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
+        cb(null, safeFileName(file.originalname));
+      },
+    }),
+    fileFilter: (req, file, cb) => cb(null, VIDEO_EXT.has(path.extname(file.originalname).toLowerCase())),
+    limits: { fileSize: config.maxUploadBytes, files: MAX_STYLE_SAMPLES },
+  });
+  const sampleOrder = (req) => {
+    const order = requireOrder(req.params.id);
+    if (order.status !== 'pending') throw new HttpError(409, 'Chỉ đổi video mẫu khi order đang chờ duyệt.');
+    if (order.style !== LEARN_STYLE.id) throw new HttpError(400, 'Order không dùng style học từ mẫu.');
+    return order;
+  };
+  const saveSamples = (order, videos) => {
+    const learn = JSON.parse(order.style_learn || '{}');
+    db.prepare('UPDATE orders SET style_learn = ? WHERE id = ?').run(JSON.stringify({ ...learn, projects: [], videos }), order.id);
+  };
+
+  api.post('/orders/:id/style-samples', (req, res, next) => {
+    sampleOrder(req);
+    next();
+  }, sampleUpload.array('files'), (req, res) => {
+    const order = sampleOrder(req);
+    const added = (req.files ?? []).map((file) => path.basename(file.path));
+    const videos = [...(JSON.parse(order.style_learn || '{}').videos ?? []), ...added];
+    if (!added.length) throw new HttpError(400, 'Chưa có video mẫu nào (nhận .mp4, .mov, .m4v, .webm).');
+    if (videos.length > MAX_STYLE_SAMPLES) {
+      for (const file of req.files) fs.rmSync(file.path, { force: true });
+      throw new HttpError(400, `Tối đa ${MAX_STYLE_SAMPLES} video mẫu.`);
+    }
+    saveSamples(order, videos);
+    res.status(201).json(presentOrder(getOrder.get(order.id)));
+  });
+
+  api.delete('/orders/:id/style-samples/:name', (req, res) => {
+    const order = sampleOrder(req);
+    const videos = JSON.parse(order.style_learn || '{}').videos ?? [];
+    if (!videos.includes(req.params.name)) throw new HttpError(404, 'Không tìm thấy video mẫu.');
+    fs.rmSync(path.join(styleSamplesDir(orderDir(config, order.id)), req.params.name), { force: true });
+    saveSamples(order, videos.filter((name) => name !== req.params.name));
+    res.json(presentOrder(getOrder.get(order.id)));
+  });
+
   api.post('/orders/:id/approve', (req, res) => {
     const order = requireOrder(req.params.id);
     const rolls = new Set(filesOf.all(order.id).map((file) => file.roll));
     const problem = sourceError(rolls.has('a'), rolls.has('b'), rolls.has('v'));
     if (problem) throw new HttpError(400, problem);
+    const learn = order.style === LEARN_STYLE.id ? JSON.parse(order.style_learn || '{}') : null;
+    if (learn && !learn.projects?.length && !learn.videos?.length) throw new HttpError(400, 'Chọn project CapCut hoặc tải lên video mẫu để học style.');
     transition(order.id, ['pending'], 'queued', ", approved_at = datetime('now')");
     worker.tick();
     res.json(presentOrder(getOrder.get(order.id)));
@@ -1011,7 +1139,7 @@ export function createApp(config) {
   // Web editor: the plan with URLs for its media, the media library, and saving the plan back.
   const editor = createEditor({
     config: effectiveConfig,
-    skillDirOf: (order) => (order.style && order.style !== 'auto' ? getSkill(effectiveConfig.skillsDir, order.style)?.dir ?? null : null),
+    skillDirOf: (order) => resolveSkillForOrder(order, { skillsDir: effectiveConfig.skillsDir }).skill?.dir ?? null,
     libraryRoot: library,
   });
   const editSessions = new Map(); // order id -> the editor session whose first save already kept a version
@@ -1129,6 +1257,98 @@ export function createApp(config) {
     res.json({ hash: sha(fs.readFileSync(planPath)), render: renders.status(order.id), capcut });
   });
 
+  // AI Motion Graphics clips (HyperFrames): generate, revise, cancel and delete per order.
+  const presentMotion = async (clip) => {
+    const ready = clip.status === 'done' && clip.output_path && fs.existsSync(clip.output_path);
+    const meta = ready ? (await editor.probeAll([clip.output_path])).get(clip.output_path) : null;
+    const mtime = ready ? Math.round(fs.statSync(clip.output_path).mtimeMs) : null;
+    return {
+      id: clip.id,
+      order_id: clip.order_id,
+      title: clip.title,
+      prompt: clip.prompt,
+      mode: clip.mode,
+      duration: clip.duration,
+      at: clip.at,
+      status: clip.status,
+      error: clip.error,
+      created_at: clip.created_at,
+      finished_at: clip.finished_at,
+      name: clip.output_path ? path.basename(clip.output_path) : '',
+      path: ready ? clip.output_path : null,
+      url: ready ? preview.urlFor(clip.order_id, clip.output_path) : null,
+      mtime,
+      dur: meta?.dur ?? clip.duration,
+      w: meta?.w ?? null,
+      h: meta?.h ?? null,
+    };
+  };
+
+  const requireMotionClip = (orderId, clipId) => {
+    const clip = motions.get(Number(clipId));
+    if (!clip || clip.order_id !== orderId) throw new HttpError(404, 'Không tìm thấy clip hoạt họa.');
+    return clip;
+  };
+
+  api.get('/orders/:id/motion', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const clips = await Promise.all(motions.list(order.id).map(presentMotion));
+    res.json({ clips });
+  });
+
+  api.post('/orders/:id/motion', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const prompt = text(req.body?.prompt, 'mô tả hoạt họa', { required: true, max: 2000 });
+    const mode = req.body?.mode === 'transparent' ? 'transparent' : 'full';
+    const rawDur = req.body?.duration === undefined ? 4 : Number(req.body.duration);
+    if (!Number.isFinite(rawDur) || rawDur < 1 || rawDur > 30) throw new HttpError(400, 'Thời lượng hoạt họa phải từ 1 đến 30 giây.');
+    const at = req.body?.at === undefined || req.body?.at === null ? null : Number(req.body.at);
+    const title = text(req.body?.title, 'tên clip', { max: 120 });
+    const clip = motions.enqueue(order.id, { prompt, mode, duration: rawDur, at: Number.isFinite(at) ? at : null, title });
+    res.status(201).json(await presentMotion(clip));
+  });
+
+  api.post('/orders/:id/motion/:clipId/revise', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const clip = requireMotionClip(order.id, req.params.clipId);
+    const instruction = text(req.body?.prompt, 'yêu cầu sửa', { required: true, max: 2000 });
+    const mode = req.body?.mode === 'transparent' || req.body?.mode === 'full' ? req.body.mode : undefined;
+    const rawDur = req.body?.duration === undefined ? undefined : Number(req.body.duration);
+    if (rawDur !== undefined && (!Number.isFinite(rawDur) || rawDur < 1 || rawDur > 30)) {
+      throw new HttpError(400, 'Thời lượng hoạt họa phải từ 1 đến 30 giây.');
+    }
+    try {
+      const updated = motions.revise(clip.id, instruction, { mode, duration: rawDur });
+      res.json(await presentMotion(updated));
+    } catch (err) {
+      throw new HttpError(409, err.message);
+    }
+  });
+
+  api.post('/orders/:id/motion/:clipId/cancel', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const clip = requireMotionClip(order.id, req.params.clipId);
+    res.json(await presentMotion(motions.cancel(clip.id)));
+  });
+
+  api.delete('/orders/:id/motion/:clipId', (req, res) => {
+    const order = requireOrder(req.params.id);
+    const clip = requireMotionClip(order.id, req.params.clipId);
+    const planPath = planPathOf(config, order.id);
+    if (clip.output_path && fs.existsSync(planPath)) {
+      const used = new Set(planFiles(JSON.parse(fs.readFileSync(planPath, 'utf8'))));
+      if (used.has(path.resolve(clip.output_path))) {
+        throw new HttpError(409, 'Clip đang được dùng trên timeline. Hãy gỡ khỏi timeline và lưu trước khi xoá.');
+      }
+    }
+    try {
+      motions.remove(clip.id);
+    } catch (err) {
+      throw new HttpError(409, err.message);
+    }
+    res.status(204).end();
+  });
+
   api.post('/orders/:id/render/cancel', (req, res) => {
     const order = requireOrder(req.params.id);
     renders.cancel(order.id);
@@ -1151,6 +1371,7 @@ export function createApp(config) {
 
   worker.tick();
   renders.tick();
+  motions.tick();
 
   return {
     app,
@@ -1158,6 +1379,7 @@ export function createApp(config) {
       learner.stop();
       worker.stop();
       renders.stop();
+      motions.stop();
       db.close();
     },
   };
