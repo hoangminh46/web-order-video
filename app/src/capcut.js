@@ -459,8 +459,26 @@ export function buildDraft(plan, probe = probeMedia, platform = process.platform
     return material;
   };
 
+  // CapCut Desktop drops VP9 alpha in .webm; keep a sibling ProRes 4444 .mov alongside for transparent overlays.
+  const capcutVideoFile = (item) => {
+    if (!item.transparent || !item.file || path.extname(item.file).toLowerCase() !== '.webm' || !fs.existsSync(item.file)) return item.file;
+    const mov = item.file.replace(/\.webm$/i, '.mov');
+    if (fs.existsSync(mov) && fs.statSync(mov).mtimeMs >= fs.statSync(item.file).mtimeMs) return mov;
+    const part = `${mov}.part.mov`;
+    for (const inputArgs of [['-c:v', 'libvpx-vp9', '-i', item.file], ['-i', item.file]]) {
+      const r = spawnSync('ffmpeg', ['-v', 'error', '-y', ...inputArgs, '-an', '-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le', part], { windowsHide: true, timeout: 120_000 });
+      if (r.status === 0 && fs.existsSync(part)) {
+        fs.renameSync(part, mov);
+        return mov;
+      }
+      fs.rmSync(part, { force: true });
+    }
+    return item.file;
+  };
+
   const visualSegment = (item, kind, render, isMain) => {
-    const material = visualMaterial(item.file, kind);
+    const file = kind === 'video' ? capcutVideoFile(item) : item.file;
+    const material = visualMaterial(file, kind);
     const speed = kind === 'image' ? 1 : item.speed ?? 1;
     const from = kind === 'image' ? 0 : item.from ?? 0;
     const segment = clone(tpl.video.seg);

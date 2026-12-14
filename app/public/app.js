@@ -1551,6 +1551,7 @@ function orderForm(order, onDone) {
   // Off by default: the video is edited and exported on the web; CapCut is only an extra copy to edit there.
   const capcutExport = h('input', { type: 'checkbox', name: 'capcut_export', checked: Boolean(order?.capcut_export), disabled: !state.capcut });
   const editProxy = h('input', { type: 'checkbox', name: 'edit_proxy', checked: Boolean(order?.edit_proxy) });
+  const motionGraphics = h('input', { type: 'checkbox', name: 'motion_graphics', checked: Boolean(order?.motion_graphics) });
   const aRoll = rollInput('A-roll', 'cảnh người nói', 'video');
   const bRoll = rollInput('B-roll', 'cảnh chèn', 'film');
   const voice = rollInput('Giọng đọc', 'file ghi âm, tuỳ chọn', 'mic');
@@ -1649,6 +1650,7 @@ function orderForm(order, onDone) {
         ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
         capcut_export: capcutExport.checked,
         edit_proxy: editProxy.checked,
+        motion_graphics: motionGraphics.checked,
         text_colors: colors.value,
       };
       try {
@@ -1707,7 +1709,10 @@ function orderForm(order, onDone) {
         : 'Máy chủ chưa cài CapCut nên không xuất được project CapCut. Video vẫn được làm, sửa và xuất MP4 trên web như thường.')),
     h('div', { class: 'check-field' },
       h('label', { class: 'check-label' }, editProxy, h('span', {}, 'Chuẩn hoá video cho trình chỉnh sửa web')),
-      helpTip('Đổi mọi video 4K, 60fps hoặc dung lượng lớn về 1080p 30fps để tua và sửa mượt trên web. Mất thêm vài phút khi có nhiều file nặng. Video định dạng trình duyệt không phát được (10-bit, HEVC...) luôn được đổi, dù có tick hay không.'))),
+      helpTip('Đổi mọi video 4K, 60fps hoặc dung lượng lớn về 1080p 30fps để tua và sửa mượt trên web. Mất thêm vài phút khi có nhiều file nặng. Video định dạng trình duyệt không phát được (10-bit, HEVC...) luôn được đổi, dù có tick hay không.')),
+    h('div', { class: 'check-field' },
+      h('label', { class: 'check-label' }, motionGraphics, h('span', {}, 'Cho phép AI tự tạo hoạt họa cho đoạn thiếu cảnh quay')),
+      helpTip('Khi thiếu cảnh B-roll phù hợp (hoặc cần minh hoạ số liệu, so sánh), AI tự tạo clip motion graphics (kín màn hình hoặc nền trong suốt) bằng HyperFrames rồi chèn vào video. Đơn sẽ chạy lâu hơn một chút. Dù không tick, bạn vẫn luôn tự tạo được clip hoạt họa trong trình chỉnh sửa web.'))),
   error,
   progressLabel,
   progress,

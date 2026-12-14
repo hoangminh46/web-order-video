@@ -239,6 +239,46 @@ const CutLayer: React.FC<{ cut: Cut }> = ({ cut }) => {
   );
 };
 
+// Transparent video overlay (e.g. WebM/MOV with alpha): drawn above lower tracks without a black fill.
+const TransparentVideoLayer: React.FC<{ item: Item; canvas: [number, number] }> = ({ item, canvas }) => {
+  const { fps } = useVideoConfig();
+  const frame = useCurrentFrame();
+  const lt = frame / fps;
+  const [cw, ch] = canvas;
+  const kf = item.keyframes ?? {};
+  const sc = Math.max(0.05, interp(kf.scale, lt, item.scale ?? 1));
+  const rot = interp(kf.rotate, lt, item.rotate ?? 0);
+  const tx = interp(kf.x, lt, item.x ?? cw / 2) - cw / 2;
+  const ty = interp(kf.y, lt, item.y ?? ch / 2) - ch / 2;
+  const op = Math.max(0, Math.min(1, interp(kf.opacity, lt, item.opacity ?? 1)));
+  const speed = item.speed ?? 1;
+  const trimBefore = Math.max(0, Math.round((item.from ?? 0) * fps));
+  const video = (
+    <OffthreadVideo
+      src={item.file!}
+      muted
+      transparent
+      trimBefore={trimBefore}
+      playbackRate={speed}
+      style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+    />
+  );
+  const content = item.freeze ? <Freeze frame={0}>{video}</Freeze> : video;
+  return (
+    <AbsoluteFill
+      data-item={(item as { id?: string }).id}
+      style={{
+        overflow: 'hidden',
+        opacity: op,
+        transform: `translate(${tx}px, ${ty}px) scale(${sc}) rotate(${rot}deg)`,
+        pointerEvents: 'none',
+      }}
+    >
+      {content}
+    </AbsoluteFill>
+  );
+};
+
 // Images and text: centred on (x, y), keyframes on top of the in/out/loop animation.
 const Overlay: React.FC<{ item: Item; props: RenderProps; children: (anim: AnimState) => React.ReactNode }> = ({ item, props, children }) => {
   const { fps } = useVideoConfig();
@@ -294,15 +334,25 @@ export const PlanVideo: React.FC<RenderProps> = (all) => {
   };
 
   const videoTracks = props.tracks.filter((t) => t.type === 'video');
-  const segments = flattenVideo(videoTracks.map((t) => t.items), props.tpl.trans);
+  // Transparent video items float above lower tracks instead of replacing them in flattenVideo.
+  const segments = flattenVideo(videoTracks.map((t) => t.items.filter((it) => !it.transparent)), props.tpl.trans);
   const cuts = segments.flatMap((s) => (s.cutOut ? [s.cutOut] : []));
   const span = (a: number, b: number) => frameSpan(a, b, fps);
 
-  // All video tracks become one layer where the first one sits (video tracks are the bottom of every plan).
+  // All opaque video tracks become one flattened layer at firstVideo; transparent video items render in their own track's z-order.
   const firstVideo = props.tracks.findIndex((t) => t.type === 'video');
   const layers = props.tracks.map((track, ti) => {
-    if (track.type === 'audio' || (track.type === 'video' && ti !== firstVideo)) return null;
+    if (track.type === 'audio') return null;
     if (track.type === 'video') {
+      const alphas = track.items.filter((it) => it.transparent);
+      const alphaLayer = alphas.map((it, i) => (
+        <Sequence key={`a${i}`} {...span(it.at, it.at + it.dur)} premountFor={fps}>
+          <TransparentVideoLayer item={it} canvas={props.canvas} />
+        </Sequence>
+      ));
+      if (ti !== firstVideo) {
+        return alphaLayer.length ? <AbsoluteFill key={ti}>{alphaLayer}</AbsoluteFill> : null;
+      }
       return (
         <AbsoluteFill key={ti} style={{ isolation: 'isolate' }}>
           {segments.map((s, i) => (
@@ -317,6 +367,7 @@ export const PlanVideo: React.FC<RenderProps> = (all) => {
               <CutLayer cut={c} />
             </Sequence>
           ))}
+          {alphaLayer}
         </AbsoluteFill>
       );
     }

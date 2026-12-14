@@ -224,7 +224,7 @@ export function createEditor({ config, skillDirOf, libraryRoot }) {
     const skill = skillDirOf(order);
     const asset = (sub) => (skill ? path.join(skill, 'assets', sub) : null);
     return {
-      video: [['Video của order', path.join(dir, 'work', 'edit_media')], ['Lấy từ kho', path.join(dir, 'work', 'editor_media')], ['File gốc', path.join(dir, 'input')]],
+      video: [['Hoạt họa AI', path.join(dir, 'work', 'motion_media')], ['Video của order', path.join(dir, 'work', 'edit_media')], ['Lấy từ kho', path.join(dir, 'work', 'editor_media')], ['File gốc', path.join(dir, 'input')]],
       image: [['Ảnh của style', asset('el')], ['Ảnh của order', path.join(dir, 'input')], ['Lấy từ kho', path.join(dir, 'work', 'editor_media')]],
       sfx: [['SFX của style', asset('sfx')], ['SFX dùng chung', path.join(SHARED_ASSETS, 'sfx')]],
       music: [['Nhạc của style', asset('music')], ['Nhạc dùng chung', path.join(SHARED_ASSETS, 'music')], ['Lấy từ kho', path.join(dir, 'work', 'editor_media')]],
@@ -271,6 +271,7 @@ export function createEditor({ config, skillDirOf, libraryRoot }) {
         if (it.at === undefined || it.dur === undefined) throw new Error('Item thiếu thời gian.');
         for (const k of ['from', 'x', 'y', 'size', 'width', 'scale', 'opacity', 'volume', 'fadeIn', 'fadeOut', 'inDur', 'outDur', 'tracking', 'punch', 'rotate']) num(it[k], k);
         if (it.textCase !== undefined && !['upper', 'lower', 'title'].includes(it.textCase)) throw new Error('Kiểu chữ hoa/thường không hợp lệ.');
+        if (it.transparent !== undefined && typeof it.transparent !== 'boolean') throw new Error('Thuộc tính nền trong suốt không hợp lệ.');
         num(it.speed, 'speed', { min: 0.05, max: 20 });
         if (t.type !== 'text' && typeof it.file !== 'string') throw new Error('Clip thiếu file.');
         if (it.text !== undefined && typeof it.text !== 'string') throw new Error('Chữ không hợp lệ.');

@@ -15,6 +15,7 @@ import { HEX_COLOR_RE, LEARN_STYLE, adminStylesMap, deleteSkill, getSkillDetail,
 import { checkSystem } from './system-check.js';
 import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
+import { createMotionQueue } from './motion.js';
 import { createRenderQueue, planPathOf } from './render-queue.js';
 import { createWorker, orderDir } from './worker.js';
 import { LibraryError, libraryFile, libraryRoot, listLibrary } from './library.js';
@@ -251,6 +252,7 @@ export function createApp(config) {
   const db = openDb(effectiveConfig.dataDir);
   const auth = createAuth(db, effectiveConfig.password);
   const renders = createRenderQueue(db, effectiveConfig);
+  const motions = createMotionQueue(db, effectiveConfig);
   const preview = createPreview();
   const worker = createWorker(db, effectiveConfig, { renders });
   const learner = createSkillLearner(effectiveConfig);
@@ -679,7 +681,7 @@ export function createApp(config) {
     const style = oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style');
     const learn = styleLearn(style, req.body?.learn);
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, client_id, text_colors, style_learn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, motion_graphics, client_id, text_colors, style_learn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
       style,
@@ -689,6 +691,7 @@ export function createApp(config) {
       req.body?.storyboard_review ? 1 : 0,
       req.body?.capcut_export ? 1 : 0,
       req.body?.edit_proxy ? 1 : 0,
+      req.body?.motion_graphics ? 1 : 0,
       req.user.id,
       textColors(req.body?.text_colors, styleColorsMap(effectiveConfig.skillsDir)[style]?.slots ?? []),
       learn,
@@ -768,7 +771,7 @@ export function createApp(config) {
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
     const learn = styleLearn(nextStyle, body.learn, order.style_learn);
-    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ?, text_colors = ?, style_learn = ? WHERE id = ?').run(
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ?, motion_graphics = ?, text_colors = ?, style_learn = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
       nextStyle,
       parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
@@ -777,6 +780,7 @@ export function createApp(config) {
       body.storyboard_review === undefined ? order.storyboard_review : (body.storyboard_review ? 1 : 0),
       body.capcut_export === undefined ? order.capcut_export : (body.capcut_export ? 1 : 0),
       body.edit_proxy === undefined ? order.edit_proxy : (body.edit_proxy ? 1 : 0),
+      body.motion_graphics === undefined ? order.motion_graphics : (body.motion_graphics ? 1 : 0),
       body.text_colors === undefined && nextStyle === order.style
         ? order.text_colors
         : textColors(body.text_colors, styleColorsMap(effectiveConfig.skillsDir)[nextStyle]?.slots ?? []),
@@ -1253,6 +1257,98 @@ export function createApp(config) {
     res.json({ hash: sha(fs.readFileSync(planPath)), render: renders.status(order.id), capcut });
   });
 
+  // AI Motion Graphics clips (HyperFrames): generate, revise, cancel and delete per order.
+  const presentMotion = async (clip) => {
+    const ready = clip.status === 'done' && clip.output_path && fs.existsSync(clip.output_path);
+    const meta = ready ? (await editor.probeAll([clip.output_path])).get(clip.output_path) : null;
+    const mtime = ready ? Math.round(fs.statSync(clip.output_path).mtimeMs) : null;
+    return {
+      id: clip.id,
+      order_id: clip.order_id,
+      title: clip.title,
+      prompt: clip.prompt,
+      mode: clip.mode,
+      duration: clip.duration,
+      at: clip.at,
+      status: clip.status,
+      error: clip.error,
+      created_at: clip.created_at,
+      finished_at: clip.finished_at,
+      name: clip.output_path ? path.basename(clip.output_path) : '',
+      path: ready ? clip.output_path : null,
+      url: ready ? preview.urlFor(clip.order_id, clip.output_path) : null,
+      mtime,
+      dur: meta?.dur ?? clip.duration,
+      w: meta?.w ?? null,
+      h: meta?.h ?? null,
+    };
+  };
+
+  const requireMotionClip = (orderId, clipId) => {
+    const clip = motions.get(Number(clipId));
+    if (!clip || clip.order_id !== orderId) throw new HttpError(404, 'Không tìm thấy clip hoạt họa.');
+    return clip;
+  };
+
+  api.get('/orders/:id/motion', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const clips = await Promise.all(motions.list(order.id).map(presentMotion));
+    res.json({ clips });
+  });
+
+  api.post('/orders/:id/motion', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const prompt = text(req.body?.prompt, 'mô tả hoạt họa', { required: true, max: 2000 });
+    const mode = req.body?.mode === 'transparent' ? 'transparent' : 'full';
+    const rawDur = req.body?.duration === undefined ? 4 : Number(req.body.duration);
+    if (!Number.isFinite(rawDur) || rawDur < 1 || rawDur > 30) throw new HttpError(400, 'Thời lượng hoạt họa phải từ 1 đến 30 giây.');
+    const at = req.body?.at === undefined || req.body?.at === null ? null : Number(req.body.at);
+    const title = text(req.body?.title, 'tên clip', { max: 120 });
+    const clip = motions.enqueue(order.id, { prompt, mode, duration: rawDur, at: Number.isFinite(at) ? at : null, title });
+    res.status(201).json(await presentMotion(clip));
+  });
+
+  api.post('/orders/:id/motion/:clipId/revise', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const clip = requireMotionClip(order.id, req.params.clipId);
+    const instruction = text(req.body?.prompt, 'yêu cầu sửa', { required: true, max: 2000 });
+    const mode = req.body?.mode === 'transparent' || req.body?.mode === 'full' ? req.body.mode : undefined;
+    const rawDur = req.body?.duration === undefined ? undefined : Number(req.body.duration);
+    if (rawDur !== undefined && (!Number.isFinite(rawDur) || rawDur < 1 || rawDur > 30)) {
+      throw new HttpError(400, 'Thời lượng hoạt họa phải từ 1 đến 30 giây.');
+    }
+    try {
+      const updated = motions.revise(clip.id, instruction, { mode, duration: rawDur });
+      res.json(await presentMotion(updated));
+    } catch (err) {
+      throw new HttpError(409, err.message);
+    }
+  });
+
+  api.post('/orders/:id/motion/:clipId/cancel', async (req, res) => {
+    const order = requireOrder(req.params.id);
+    const clip = requireMotionClip(order.id, req.params.clipId);
+    res.json(await presentMotion(motions.cancel(clip.id)));
+  });
+
+  api.delete('/orders/:id/motion/:clipId', (req, res) => {
+    const order = requireOrder(req.params.id);
+    const clip = requireMotionClip(order.id, req.params.clipId);
+    const planPath = planPathOf(config, order.id);
+    if (clip.output_path && fs.existsSync(planPath)) {
+      const used = new Set(planFiles(JSON.parse(fs.readFileSync(planPath, 'utf8'))));
+      if (used.has(path.resolve(clip.output_path))) {
+        throw new HttpError(409, 'Clip đang được dùng trên timeline. Hãy gỡ khỏi timeline và lưu trước khi xoá.');
+      }
+    }
+    try {
+      motions.remove(clip.id);
+    } catch (err) {
+      throw new HttpError(409, err.message);
+    }
+    res.status(204).end();
+  });
+
   api.post('/orders/:id/render/cancel', (req, res) => {
     const order = requireOrder(req.params.id);
     renders.cancel(order.id);
@@ -1275,6 +1371,7 @@ export function createApp(config) {
 
   worker.tick();
   renders.tick();
+  motions.tick();
 
   return {
     app,
@@ -1282,6 +1379,7 @@ export function createApp(config) {
       learner.stop();
       worker.stop();
       renders.stop();
+      motions.stop();
       db.close();
     },
   };

@@ -207,6 +207,7 @@ function autoStyleInstruction(enabledSkills) {
 }
 
 const STORYBOARD_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'storyboard.py');
+const HYPERFRAMES_RENDER = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'hyperframes-render.mjs');
 // The tools and pipeline every plan skill shares (plancore.py, onset.py, preview.py, PIPELINE.md).
 export const SKILLKIT_DIR = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'skillkit');
 const PREVIEW_CMD = `${DEFAULT_PYTHON} "${path.join(SKILLKIT_DIR, 'preview.py')}" ../capcut/plan.json`;
@@ -244,6 +245,22 @@ function styleCheckRule(skill, outputDir, options = {}) {
 }
 
 const MAX_MULTIMODAL_BYTES = 50 * 1024 * 1024;
+
+// Optional HyperFrames motion graphics: only active when the order explicitly opts in.
+function motionRule(order, outputDir) {
+  if (!order?.motion_graphics) return '';
+  const workDir = path.join(path.dirname(outputDir), 'work');
+  const motionDir = path.join(workDir, 'motion');
+  const mediaDir = path.join(workDir, 'motion_media');
+  return `
+- HOẠT HỌA MOTION GRAPHICS (HyperFrames — đã bật cho order này):
+  • Khi có đoạn lời thoại thiếu B-roll quay thật sạch/phù hợp, hoặc nội dung dạng số liệu/so sánh/liệt kê điểm nổi bật sẽ rõ hơn bằng đồ hoạ động, bạn ĐƯỢC tạo clip hoạt họa bằng HyperFrames (tối đa 3–4 clip/video để không kéo dài thời gian chạy).
+  • Hỗ trợ 2 chế độ tuỳ cảnh:
+    1. **Kín màn hình (B-roll thay thế)**: viết \`${motionDir}/<ten>/index.html\`, xuất \`node "${HYPERFRAMES_RENDER}" "${motionDir}/<ten>" "${mediaDir}/<ten>.mp4" --mode=full --fps=30\`, chèn lên track \`video\` B-roll như clip thường.
+    2. **Nền trong suốt (overlay đè lên người nói/cảnh quay)**: đặt \`html, body { background: transparent !important; }\`, xuất \`node "${HYPERFRAMES_RENDER}" "${motionDir}/<ten>" "${mediaDir}/<ten>.webm" --mode=transparent --fps=30\`, đặt lên track \`video\` phía trên A-roll và gắn \`"transparent": true\` trên item đó trong \`plan.json\`.
+  • Chuẩn HyperFrames v0.10: wrapper \`<div id="root" data-composition-id="root" data-width="1080" data-height="1920" data-fps="30" data-duration="<giay>">\` (đúng kích thước canvas), animation dùng GSAP \`gsap.timeline({ paused: true })\` gán vào \`window.__timelines["root"]\`, không thêm âm thanh, font hỗ trợ tiếng Việt chuẩn dấu, tuân thủ safe-zone video dọc và màu sắc của style. Script render đã tự chạy \`check\` và \`--workers 1\`.
+  • Nêu ngắn gọn trong báo cáo những mốc đã chèn hoạt họa (nếu có).`;
+}
 
 // Self-audit rounds after the first render; more would risk the order timeout for small gains.
 const MAX_AUDIT_ROUNDS = 2;
@@ -343,7 +360,7 @@ Quy tắc:
 - Dùng prompt ở trên để hiểu nguồn: nội dung, người nói, thứ tự clip, đoạn cần giữ hoặc cắt. Nếu prompt không khớp với nguồn thực tế, làm theo nguồn và nêu chỗ khác trong báo cáo.
 - Không sửa hay xoá file nguồn.
 - Ghi video demo vào thư mục: ${outputDir}
-${capcutRule(order, outputDir, skill, enabledSkills)}
+${capcutRule(order, outputDir, skill, enabledSkills)}${motionRule(order, outputDir)}
 ${RENDER_RULE}
 ${PROGRESS_RULE}${tokenRule}${understandRule(order, outputDir, options)}${styleCheckRule(skill, outputDir, options)}${multimodalAuditRule(order, outputDir, options, { includeDemoAudit: !(options.stopAtStoryboard ?? Boolean(order.storyboard_review)) })}
 ${reportRule(false)}`;
@@ -373,7 +390,7 @@ Quy tắc cho lần sửa này:
 ${wantsCapcut(order, skill)
     ? `- Project CapCut phải khớp với bản sửa: cập nhật plan.json rồi build lại, hoặc nếu dùng skill tự ghi project thì sửa bằng cách của skill trên project \`${STAGE_NAME}\`.`
     : '- Bản sửa phải nằm trong `capcut/plan.json`: cập nhật plan.json rồi build lại để kiểm tra.'}
-${capcutRule(order, outputDir, skill, enabledSkills)}
+${capcutRule(order, outputDir, skill, enabledSkills)}${motionRule(order, outputDir)}
 - Nếu render lại, ghi đè đúng file sản phẩm cũ trong ${outputDir}, không tạo thêm file tên khác như -v2. Chạy lại cả \`${PREVIEW_CMD}\` (trong thư mục \`work\`) lẫn \`render.mjs --draft\` rồi đọc hết ảnh kiểm duyệt mới (\`preview_*.jpg\` và \`demo_qa_*.jpg\`) trước khi kết thúc.
 - Không dừng lại chờ trả lời trong lúc chạy. Nếu còn phân vân, hãy tự chọn phương án hợp lý rồi nêu câu hỏi ở mục **Câu hỏi:** của báo cáo; người dùng sẽ trả lời ở tin nhắn sau.
 - Vẫn không sửa hay xoá file video nguồn và B-roll.
@@ -403,7 +420,7 @@ export function buildStoryboardPrompt(order, files, outputDir, request, options 
 Quy tắc cho lượt này:
 - Giờ dựng video theo đúng \`storyboard.json\` đã duyệt, theo quy trình của skill (viết \`plan.py\`, xuất plan.json${wantsCapcut(order, skill) ? ' và project CapCut' : ''}, render demo). Đọc lại file này: cảnh người duyệt đổi đã được ghi sẵn vào \`shots\`, còn \`alts\` chỉ là cảnh dự phòng, không dựng. Không viết lại kịch bản; chỗ nào buộc phải lệch thì nêu lý do trong báo cáo.
 - Ghi video demo vào thư mục: ${outputDir}
-${capcutRule(order, outputDir, skill, enabledSkills)}
+${capcutRule(order, outputDir, skill, enabledSkills)}${motionRule(order, outputDir)}
 ${RENDER_RULE}
 ${PROGRESS_RULE}${multimodalAuditRule(order, outputDir, options)}
 ${reportRule(false)}`

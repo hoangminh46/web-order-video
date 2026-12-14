@@ -165,12 +165,20 @@ function diskRow(dataDir) {
   return row('Dung lượng ổ đĩa', 'ok', detail);
 }
 
+function hyperframesRow() {
+  const bin = path.join(APP_ROOT, 'node_modules', 'hyperframes', 'bin', 'hyperframes.mjs');
+  return fs.existsSync(bin)
+    ? row('Hoạt họa AI (HyperFrames)', 'ok', 'Đã cài, tạo được clip motion graphics (kín màn hình & nền trong suốt).')
+    : row('Hoạt họa AI (HyperFrames)', 'warn', 'Chưa cài HyperFrames: không tạo được clip motion graphics AI.', REINSTALL);
+}
+
 export async function checkSystem(config) {
   const [ff, py, runner] = await Promise.all([ffmpegRows(), pythonRows(config.pythonBin), runnerRow(config)]);
   return [
     ...ff,
     ...py,
     ...rendererRows(),
+    hyperframesRow(),
     runner,
     fontRow(config.skillsDir),
     diskRow(config.dataDir),

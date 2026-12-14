@@ -3,7 +3,11 @@ import { useSyncExternalStore } from 'react';
 import type { Plan } from './ops.ts';
 
 export type Info = Record<string, { dur?: number | null; w?: number | null; h?: number | null } | null>;
-export type LibItem = { group: string; name: string; path: string; url: string; dur?: number | null; w?: number | null; h?: number | null };
+export type LibItem = {
+  group: string; name: string; path: string; url: string;
+  dur?: number | null; w?: number | null; h?: number | null;
+  transparent?: boolean; fullDur?: boolean;
+};
 
 export type State = {
   orderId: number;

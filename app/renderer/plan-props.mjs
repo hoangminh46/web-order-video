@@ -75,8 +75,8 @@ export function isHeavySource(file) {
 const DOWNSCALE = "fps=30,scale='if(gte(ih,iw),min(1080,iw),min(1920,iw))':'if(gte(ih,iw),min(1920,ih),min(1080,ih))':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";
 
 // 4K/60fps clips are brought down to 1080p 30fps with ffmpeg before the render, so only the clips a plan
-// uses get converted. Results are cached per source file and filter.
-const filtersOf = (it) => (isHeavySource(it.file) ? DOWNSCALE : '');
+// uses get converted. Transparent overlays skip downscaling so their alpha channel is never stripped to yuv420p.
+const filtersOf = (it) => (it.transparent ? '' : (isHeavySource(it.file) ? DOWNSCALE : ''));
 
 /**
  * Tracks to draw (audio left out: it is mixed into one file) with each video item pointing at its processed

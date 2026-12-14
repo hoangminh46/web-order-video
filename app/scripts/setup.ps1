@@ -90,6 +90,12 @@ try {
       & npx remotion browser ensure
       if ($LASTEXITCODE -ne 0) { throw 'Tai Chromium cho bo render that bai (kiem tra mang roi chay lai).' }
     } finally { Pop-Location }
+    # Optional HyperFrames Chromium for AI motion graphics clips.
+    $hfBin = Join-Path $AppDir 'node_modules\hyperframes\bin\hyperframes.mjs'
+    if (Test-Path $hfBin) {
+      & node $hfBin browser ensure
+      if ($LASTEXITCODE -ne 0) { Write-Warning 'Chua tai duoc Chromium cho HyperFrames (se tu tai o lan tao hoat hoa dau tien).' }
+    }
   } finally { Pop-Location }
 
   try {
