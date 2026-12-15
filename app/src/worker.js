@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { CAPCUT_TOOL, capcutRunning, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, learnedStyleOf, normalizeRunner, PROGRESS_MARK, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, STYLE_TOOL, styleProfileOf, wantsCapcut } from './claude.js';
+import { CAPCUT_TOOL, capcutRunning, freeProjectName, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, learnedStyleOf, normalizeRunner, PROGRESS_MARK, quoteShellArgs, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, STYLE_TOOL, styleProfileOf, wantsCapcut } from './claude.js';
 import { learnStyleForOrder } from './skill-learner.js';
 import { loadSkills } from './skills.js';
 import { editSummary } from './editor.js';
@@ -236,7 +236,7 @@ export function createWorker(db, config, { renders } = {}) {
     const waiting = waitingCapcut.all();
     if (!waiting.length || (config.capcutRunning ?? capcutRunning)()) return;
     for (const order of waiting) {
-      const name = order.capcut_name ?? projectName(order);
+      const name = order.capcut_name ?? freeProjectName(config.capcutDrafts, projectName(order));
       const installed = installedDraftFile(config.capcutDrafts, name);
       // CapCut re-saves on open, so any change here may be the user's own work: never replace it unasked.
       if (fs.existsSync(installed) && sha256File(installed) !== order.capcut_installed_hash) {
@@ -431,7 +431,7 @@ export function createWorker(db, config, { renders } = {}) {
       const args = buildArgs(runOrder, files, config, dir, Boolean(autoResumePrompt) || isRevision, runner);
       const isScript = bin.endsWith('.js');
       const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
-      const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : args, {
+      const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : isBatch ? quoteShellArgs(args) : args, {
         cwd: dir,
         env: {
           ...childEnv(),
@@ -743,7 +743,7 @@ export function createWorker(db, config, { renders } = {}) {
       const staged = stagedDraftFile(stageOf(id));
       if (!fs.existsSync(staged)) return;
       const hash = sha256File(staged);
-      if (hash !== order.capcut_stage_hash) saveCapcut.run('waiting', order.capcut_name ?? projectName(order), hash, order.capcut_installed_hash, id);
+      if (hash !== order.capcut_stage_hash) saveCapcut.run('waiting', order.capcut_name ?? freeProjectName(config.capcutDrafts, projectName(order)), hash, order.capcut_installed_hash, id);
       installWaitingCapcut();
     },
 

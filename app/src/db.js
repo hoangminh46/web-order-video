@@ -99,6 +99,35 @@ export function openDb(dataDir) {
       finished_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS chat_threads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL DEFAULT 'Cuộc trò chuyện mới',
+      project_path TEXT,
+      project_name TEXT,
+      runner TEXT NOT NULL DEFAULT 'claude',
+      session_id TEXT,
+      status TEXT NOT NULL DEFAULT 'idle',
+      status_label TEXT,
+      error TEXT,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      thread_id INTEGER NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+      role TEXT NOT NULL,
+      text TEXT NOT NULL,
+      attachments TEXT NOT NULL DEFAULT '[]',
+      runner TEXT,
+      steps TEXT NOT NULL DEFAULT '[]',
+      backup_path TEXT,
+      restored_at TEXT,
+      cost_usd REAL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     DROP TABLE IF EXISTS order_links;
   `);
 
@@ -145,5 +174,10 @@ export function openDb(dataDir) {
   addColumn('orders', 'style_learn', 'TEXT');
   db.exec("UPDATE orders SET progress = 100 WHERE status = 'done' AND progress < 100");
   addColumn('sessions', 'client_id', 'INTEGER');
+  addColumn('chat_messages', 'attachments', "TEXT NOT NULL DEFAULT '[]'");
+  addColumn('chat_messages', 'runner', 'TEXT');
+  addColumn('chat_messages', 'steps', "TEXT NOT NULL DEFAULT '[]'");
+  addColumn('chat_threads', 'draft_hash', 'TEXT');
+  addColumn('chat_threads', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
   return db;
 }

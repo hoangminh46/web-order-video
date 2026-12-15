@@ -127,6 +127,11 @@ function resolveAgyBin(configured) {
   return fs.existsSync(local) ? local : 'agy';
 }
 
+// spawn with shell: true (needed for .cmd/.bat on Windows) joins args unquoted, splitting paths like "...\User Data\...".
+export function quoteShellArgs(args) {
+  return args.map((a) => (/[\s&()^|<>]/.test(a) ? `"${a}"` : a));
+}
+
 export function resolveRunnerBin(config, runner = config.runner) {
   const resolved = normalizeRunner(runner, config.runner);
   if (resolved === 'gemini') return resolveAgyBin(config.agyBin);

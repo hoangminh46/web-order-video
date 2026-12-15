@@ -1,0 +1,684 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { createApp } from '../src/app.js';
+import { hashPassword } from '../src/auth.js';
+import { openDb } from '../src/db.js';
+
+const PASSWORD = 'chat-test-password';
+
+let tmpDir;
+let capcutDrafts;
+let fakeRunner;
+let base;
+let server;
+let close;
+let cookie = '';
+let capcutOpen = false;
+
+async function call(url, { method = 'GET', body } = {}) {
+  const headers = { 'x-app-request': '1', cookie };
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  const res = await fetch(base + url, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const ct = res.headers.get('content-type') || '';
+  return { status: res.status, data: ct.includes('json') ? await res.json() : await res.text() };
+}
+
+async function waitIdle(threadId) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const { data } = await call(`/api/chats/${threadId}`);
+    if (data.status !== 'running') return data;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  assert.fail(`chat ${threadId} did not finish in time`);
+}
+
+before(async () => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-chat-'));
+  capcutDrafts = path.join(tmpDir, 'capcut-drafts');
+  const projDir = path.join(capcutDrafts, 'DemoProject');
+  fs.mkdirSync(projDir, { recursive: true });
+  fs.mkdirSync(path.join(capcutDrafts, 'EncProject'), { recursive: true });
+  fs.writeFileSync(path.join(capcutDrafts, 'EncProject', 'draft_content.json'), Buffer.from([0x8a, 0x01, 0x7f, 0x22, 0x10]));
+  fs.writeFileSync(path.join(projDir, 'draft_content.json'), JSON.stringify({
+    canvas_config: { width: 1080, height: 1920 },
+    duration: 15_000_000,
+    tracks: [{ type: 'video', segments: [{ id: 's1' }] }, { type: 'text', segments: [{ id: 't1' }] }],
+    materials: { texts: [{ id: 't1', content: JSON.stringify({ text: 'Tiêu đề gốc' }) }] },
+  }));
+
+  // Fake Claude CLI that supports partial streaming deltas, attachment reading, and draft editing.
+  fakeRunner = path.join(tmpDir, 'fake-chat-claude.js');
+  fs.writeFileSync(fakeRunner, `
+import fs from 'node:fs';
+import path from 'node:path';
+let prompt = '';
+for await (const chunk of process.stdin) prompt += chunk;
+const resumed = process.argv.includes('--resume');
+const sid = resumed ? 'chat-sess-2' : 'chat-sess-1';
+const emit = (e) => console.log(JSON.stringify(e));
+emit({ type: 'system', subtype: 'init', session_id: sid });
+if (prompt.includes('BREAK_DRAFT')) {
+  fs.writeFileSync(path.join(process.cwd(), 'draft_content.json'), '{"tracks": [');
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã sửa xong.' });
+} else if (prompt.includes('SLOW_EDIT')) {
+  fs.writeFileSync(path.join(process.cwd(), 'draft_content.json'), '{"half": true}');
+  emit({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Đang sửa' } } });
+  await new Promise((r) => setTimeout(r, 10_000));
+} else if (prompt.includes('EXPIRED')) {
+  const draft = path.join(process.cwd(), 'draft_content.json');
+  const data = JSON.parse(fs.readFileSync(draft, 'utf8'));
+  data.materials.texts[0].content = JSON.stringify({ text: resumed ? 'Sửa dở' : 'Tiêu đề đã sửa' });
+  fs.writeFileSync(draft, JSON.stringify(data));
+  if (resumed) {
+    emit({ type: 'result', is_error: true, session_id: sid, result: 'No conversation found with session ID' });
+    process.exit(1);
+  }
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã sửa sau khi nối lại.' });
+} else if (prompt.includes('TOOLS_TEST')) {
+  emit({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', id: 'tu_1', name: 'Bash', input: {} } } });
+  emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_1', name: 'Bash', input: { command: 'node capcut-draft.mjs timeline .' } }] } });
+  emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_2', name: 'Read', input: { file_path: '/tmp/kichban.txt' } }] } });
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã xong 2 bước.' });
+} else if (prompt.includes('ECHO_PROMPT')) {
+  emit({ type: 'result', is_error: false, session_id: sid, result: prompt });
+} else if (prompt.includes('STREAM_TEST')) {
+  for (const piece of ['Xin ', 'chào ', 'editor!']) {
+    emit({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: piece } } });
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Xin chào editor!', total_cost_usd: 0.01 });
+} else if (prompt.includes('EDIT_DRAFT')) {
+  const draft = path.join(process.cwd(), 'draft_content.json');
+  const data = JSON.parse(fs.readFileSync(draft, 'utf8'));
+  data.materials.texts[0].content = JSON.stringify({ text: 'Tiêu đề đã sửa' });
+  fs.writeFileSync(draft, JSON.stringify(data));
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã đổi chữ thành Tiêu đề đã sửa.', total_cost_usd: 0.02 });
+} else if (prompt.includes('kichban.txt')) {
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã nhận file kichban.txt', total_cost_usd: 0.01 });
+} else {
+  emit({ type: 'result', is_error: false, session_id: sid, result: resumed ? 'Trả lời lượt 2 (resumed)' : 'Trả lời lượt 1', total_cost_usd: 0.01 });
+}
+`);
+
+  const created = createApp({
+    dataDir: path.join(tmpDir, 'data'),
+    password: PASSWORD,
+    claudeBin: fakeRunner,
+    capcutDrafts,
+    isCapcutRunning: () => capcutOpen,
+  });
+  close = created.close;
+  server = created.app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+
+  const login = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-app-request': '1' },
+    body: JSON.stringify({ username: 'admin', password: PASSWORD }),
+  });
+  assert.equal(login.status, 200);
+  cookie = login.headers.get('set-cookie').split(';')[0];
+});
+
+after(async () => {
+  await new Promise((r) => server.close(r));
+  close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('free-form multi-turn chat resumes session across turns', async () => {
+  const created = await call('/api/chats', { method: 'POST', body: {} });
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+
+  const t1 = await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'Viết hook giúp mình' } });
+  assert.equal(t1.status, 202);
+  const after1 = await waitIdle(id);
+  assert.equal(after1.status, 'idle');
+  assert.equal(after1.session_id, 'chat-sess-1');
+  assert.equal(after1.messages.length, 2);
+  assert.equal(after1.messages[1].text, 'Trả lời lượt 1');
+  assert.equal(after1.messages[1].can_undo, false);
+  assert.equal(after1.title, 'Viết hook giúp mình');
+
+  const t2 = await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'Ngắn hơn nữa' } });
+  assert.equal(t2.status, 202);
+  const after2 = await waitIdle(id);
+  assert.equal(after2.session_id, 'chat-sess-2');
+  assert.equal(after2.messages[3].text, 'Trả lời lượt 2 (resumed)');
+});
+
+test('CapCut project chat rejects traversal, auto-backups edits, guards CapCut open, and undoes cleanly', async () => {
+  const bad = await call('/api/chats', { method: 'POST', body: { projectPath: tmpDir } });
+  assert.equal(bad.status, 400);
+
+  const projDir = path.join(capcutDrafts, 'DemoProject');
+  const draftFile = path.join(projDir, 'draft_content.json');
+
+  const created = await call('/api/chats', { method: 'POST', body: { projectPath: projDir } });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.project_name, 'DemoProject');
+  assert.equal(created.data.project_summary.width, 1080);
+  assert.equal(created.data.project_summary.durationSec, 15);
+  assert.equal(created.data.project_summary.textCount, 1);
+
+  const id = created.data.id;
+
+  // Read-only question should NOT keep a backup / undo button.
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'Project có mấy chữ?' } });
+  const afterRead = await waitIdle(id);
+  assert.equal(afterRead.messages.at(-1).can_undo, false);
+
+  // Edit turn modifies draft_content.json -> keeps backup and exposes can_undo.
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'EDIT_DRAFT đổi tiêu đề' } });
+  const afterEdit = await waitIdle(id);
+  const editMsg = afterEdit.messages.at(-1);
+  assert.equal(editMsg.can_undo, true);
+  assert.match(fs.readFileSync(draftFile, 'utf8'), /Tiêu đề đã sửa/);
+
+  // Undo blocked while CapCut is open.
+  capcutOpen = true;
+  const blocked = await call(`/api/chats/${id}/messages/${editMsg.id}/undo`, { method: 'POST' });
+  assert.equal(blocked.status, 409);
+
+  // Close CapCut -> Undo succeeds and restores original draft.
+  capcutOpen = false;
+  const undone = await call(`/api/chats/${id}/messages/${editMsg.id}/undo`, { method: 'POST' });
+  assert.equal(undone.status, 200);
+  assert.match(fs.readFileSync(draftFile, 'utf8'), /Tiêu đề gốc/);
+  assert.equal(undone.data.messages.at(-1).can_undo, false);
+  assert.ok(undone.data.messages.at(-1).restored_at);
+
+  // Deleting thread removes it from list.
+  const del = await call(`/api/chats/${id}`, { method: 'DELETE' });
+  assert.equal(del.status, 204);
+  const list = await call('/api/chats');
+  assert.ok(!list.data.threads.some((t) => t.id === id));
+});
+
+test('SSE stream delivers partial token deltas and done event', async () => {
+  const created = await call('/api/chats', { method: 'POST', body: {} });
+  const id = created.data.id;
+
+  const ctrl = new AbortController();
+  const streamRes = await fetch(`${base}/api/chats/${id}/stream`, {
+    headers: { cookie },
+    signal: ctrl.signal,
+  });
+  assert.equal(streamRes.status, 200);
+
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'STREAM_TEST' } });
+
+  const reader = streamRes.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let streamed = '';
+  let sawDone = false;
+  while (!sawDone) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    for (const chunk of buf.split('\n\n')) {
+      if (chunk.includes('event: delta')) {
+        const m = chunk.match(/data: (.*)/);
+        if (m) streamed += JSON.parse(m[1]).delta;
+      }
+      if (chunk.includes('event: done')) sawDone = true;
+    }
+    const lastSep = buf.lastIndexOf('\n\n');
+    if (lastSep >= 0) buf = buf.slice(lastSep + 2);
+  }
+  ctrl.abort();
+  assert.equal(streamed, 'Xin chào editor!');
+});
+
+test('multipart file attachments reach the prompt, serve safely, and block traversal', async () => {
+  const created = await call('/api/chats', { method: 'POST', body: {} });
+  const id = created.data.id;
+
+  const form = new FormData();
+  form.append('text', 'Đọc kịch bản này giúp mình');
+  form.append('files', new Blob(['Hook 3 giây đầu cực cuốn'], { type: 'text/plain' }), 'kichban.txt');
+
+  const sendRes = await fetch(`${base}/api/chats/${id}/messages`, {
+    method: 'POST',
+    headers: { 'x-app-request': '1', cookie },
+    body: form,
+  });
+  assert.equal(sendRes.status, 202);
+
+  const after = await waitIdle(id);
+  const userMsg = after.messages[0];
+  assert.equal(userMsg.attachments.length, 1);
+  assert.equal(userMsg.attachments[0].name, 'kichban.txt');
+  assert.equal(after.messages[1].text, 'Đã nhận file kichban.txt');
+
+  // Attachment endpoint serves the uploaded file.
+  const dl = await fetch(`${base}/api/chats/${id}/attachments/${encodeURIComponent(userMsg.attachments[0].stored)}`, {
+    headers: { cookie },
+  });
+  assert.equal(dl.status, 200);
+  assert.match(dl.headers.get('content-security-policy') || '', /img-src[^;]*blob:/);
+  assert.equal(await dl.text(), 'Hook 3 giây đầu cực cuốn');
+
+  // Traversal attempt is blocked.
+  const bad = await fetch(`${base}/api/chats/${id}/attachments/..%2F..%2Fapp.db`, {
+    headers: { cookie },
+  });
+  assert.equal(bad.status, 404);
+});
+
+test('every account can use the assistant, not only the admin', async () => {
+  const db = openDb(path.join(tmpDir, 'data'));
+  db.prepare('INSERT INTO clients (username, name, password_hash) VALUES (?, ?, ?)').run('editor1', 'Editor 1', hashPassword('editor-pass'));
+  db.close();
+  const login = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-app-request': '1' },
+    body: JSON.stringify({ username: 'editor1', password: 'editor-pass' }),
+  });
+  assert.equal(login.status, 200);
+  const editorCookie = login.headers.get('set-cookie').split(';')[0];
+  const res = await fetch(`${base}/api/chats`, { method: 'POST', headers: { 'x-app-request': '1', cookie: editorCookie, 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(res.status, 201);
+});
+
+test('each turn tells the AI when the draft was edited by hand or CapCut is open', async () => {
+  const projDir = path.join(capcutDrafts, 'DemoProject');
+  const draftFile = path.join(projDir, 'draft_content.json');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
+
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 1' } });
+  const t1 = (await waitIdle(id)).messages.at(-1).text;
+  assert.ok(!t1.includes('sửa tay') && !t1.includes('ĐANG MỞ'));
+
+  const data = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
+  data.duration = 16_000_000;
+  fs.writeFileSync(draftFile, JSON.stringify(data));
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 2' } });
+  const t2 = (await waitIdle(id)).messages.at(-1).text;
+  assert.ok(t2.includes('sửa tay'), 'a hand edit is reported on the resumed turn');
+
+  capcutOpen = true;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 3' } });
+  const t3 = (await waitIdle(id)).messages.at(-1).text;
+  capcutOpen = false;
+  assert.ok(t3.includes('CapCut ĐANG MỞ'));
+  assert.ok(!t3.includes('sửa tay'), 'an unchanged draft is not reported');
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('a video attachment comes with instructions to sample frames', async () => {
+  const id = (await call('/api/chats', { method: 'POST', body: {} })).data.id;
+  const form = new FormData();
+  form.append('text', 'ECHO_PROMPT xem video mẫu');
+  form.append('files', new Blob(['x'], { type: 'video/mp4' }), 'mau.mp4');
+  await fetch(`${base}/api/chats/${id}/messages`, { method: 'POST', headers: { 'x-app-request': '1', cookie }, body: form });
+  const reply = (await waitIdle(id)).messages.at(-1).text;
+  assert.ok(reply.includes('ffprobe') && reply.includes(path.join('chat-work', `thread-${id}`, 'frames')));
+});
+
+test('an expired session retries once and undo still returns the draft from before the first try', async () => {
+  const projDir = path.join(capcutDrafts, 'DemoProject');
+  const draftFile = path.join(projDir, 'draft_content.json');
+  const original = fs.readFileSync(draftFile, 'utf8');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'Chào' } });
+  await waitIdle(id);
+
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'EXPIRED sửa tiêu đề' } });
+  const done = await waitIdle(id);
+  const msg = done.messages.at(-1);
+  assert.equal(msg.text, 'Đã sửa sau khi nối lại.');
+  assert.equal(msg.can_undo, true);
+  const undone = await call(`/api/chats/${id}/messages/${msg.id}/undo`, { method: 'POST' });
+  assert.equal(undone.status, 200);
+  assert.equal(fs.readFileSync(draftFile, 'utf8'), original);
+});
+
+test('an encrypted CapCut project cannot be attached', async () => {
+  const res = await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'EncProject') } });
+  assert.equal(res.status, 400);
+  assert.match(res.data.error, /mã hoá/);
+});
+
+test('the first prompt points the AI at the CapCut and media tools', async () => {
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'DemoProject') } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT' } });
+  const prompt = (await waitIdle(id)).messages.at(-1).text;
+  for (const tool of ['capcut-draft.mjs', 'timeline', 'transcribe_media.py', 'catalog_media.py']) assert.ok(prompt.includes(tool), tool);
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('a turn that breaks the project is rolled back automatically and the editor is told', async () => {
+  const draftFile = path.join(capcutDrafts, 'DemoProject', 'draft_content.json');
+  const original = fs.readFileSync(draftFile, 'utf8');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'DemoProject') } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'BREAK_DRAFT' } });
+  const msg = (await waitIdle(id)).messages.at(-1);
+  assert.equal(fs.readFileSync(draftFile, 'utf8'), original);
+  assert.match(msg.text, /tự khôi phục/);
+  assert.equal(msg.can_undo, false);
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('stopping mid-edit restores the project', async () => {
+  const draftFile = path.join(capcutDrafts, 'DemoProject', 'draft_content.json');
+  const original = fs.readFileSync(draftFile, 'utf8');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'DemoProject') } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'SLOW_EDIT' } });
+  const deadline = Date.now() + 5000;
+  while (fs.readFileSync(draftFile, 'utf8') === original && Date.now() < deadline) await new Promise((r) => setTimeout(r, 30));
+  await call(`/api/chats/${id}/cancel`, { method: 'POST' });
+  let restored = false;
+  for (let i = 0; i < 100 && !restored; i += 1) {
+    await new Promise((r) => setTimeout(r, 50));
+    restored = fs.readFileSync(draftFile, 'utf8') === original;
+  }
+  assert.ok(restored, 'the half-done edit is undone');
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('an AI edit is copied to every timeline copy CapCut keeps', async () => {
+  const dir = path.join(capcutDrafts, 'SyncProject');
+  const draft = JSON.parse(fs.readFileSync(path.join(capcutDrafts, 'DemoProject', 'draft_content.json'), 'utf8'));
+  draft.id = 'TL-1';
+  const text = JSON.stringify(draft);
+  fs.mkdirSync(path.join(dir, 'Timelines', 'TL-1'), { recursive: true });
+  for (const f of ['draft_content.json', 'template-2.tmp', path.join('Timelines', 'TL-1', 'draft_content.json')]) fs.writeFileSync(path.join(dir, f), text);
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: dir } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'EDIT_DRAFT' } });
+  await waitIdle(id);
+  const root = fs.readFileSync(path.join(dir, 'draft_content.json'), 'utf8');
+  assert.match(root, /Tiêu đề đã sửa/);
+  assert.equal(fs.readFileSync(path.join(dir, 'template-2.tmp'), 'utf8'), root);
+  assert.equal(fs.readFileSync(path.join(dir, 'Timelines', 'TL-1', 'draft_content.json'), 'utf8'), root);
+});
+
+test('regenerate and edit-last replace the old answer and undo its project change first', async () => {
+  const draftFile = path.join(capcutDrafts, 'DemoProject', 'draft_content.json');
+  const original = fs.readFileSync(draftFile, 'utf8');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'DemoProject') } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'EDIT_DRAFT đổi tiêu đề' } });
+  assert.equal((await waitIdle(id)).messages.at(-1).can_undo, true);
+
+  capcutOpen = true;
+  assert.equal((await call(`/api/chats/${id}/retry`, { method: 'POST', body: {} })).status, 409, 'cannot undo under an open CapCut');
+  capcutOpen = false;
+
+  const edited = await call(`/api/chats/${id}/retry`, { method: 'POST', body: { text: 'ECHO_PROMPT chỉ hỏi thôi' } });
+  assert.equal(edited.status, 202);
+  assert.equal(fs.readFileSync(draftFile, 'utf8'), original, 'the old edit is undone before the new run');
+  const afterEdit = await waitIdle(id);
+  assert.equal(afterEdit.messages.length, 2);
+  assert.equal(afterEdit.messages[0].text, 'ECHO_PROMPT chỉ hỏi thôi');
+  assert.ok(!afterEdit.messages[1].text.includes('EDIT_DRAFT'), 'the replaced request is gone from the new prompt');
+
+  await call(`/api/chats/${id}/retry`, { method: 'POST', body: {} });
+  assert.equal((await waitIdle(id)).messages.length, 2);
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('an AI binary that cannot start leaves the chat in an error state, not stuck running', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-badbin-'));
+  const bad = path.join(dir, 'runner.mjs');
+  fs.writeFileSync(bad, 'console.log(1)');
+  const created = createApp({ dataDir: path.join(dir, 'data'), password: PASSWORD, claudeBin: bad });
+  const srv = created.app.listen(0, '127.0.0.1');
+  await new Promise((r) => srv.once('listening', r));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const login = await fetch(`${url}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-app-request': '1' }, body: JSON.stringify({ username: 'admin', password: PASSWORD }) });
+    const headers = { 'content-type': 'application/json', 'x-app-request': '1', cookie: login.headers.get('set-cookie').split(';')[0] };
+    const thread = await (await fetch(`${url}/api/chats`, { method: 'POST', headers, body: '{}' })).json();
+    await fetch(`${url}/api/chats/${thread.id}/messages`, { method: 'POST', headers, body: JSON.stringify({ text: 'Chào' }) });
+    let state;
+    for (let i = 0; i < 100; i += 1) {
+      state = await (await fetch(`${url}/api/chats/${thread.id}`, { headers })).json();
+      if (state.status !== 'running') break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(state.status, 'error');
+  } finally {
+    await new Promise((r) => srv.close(r));
+    created.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Gemini (Antigravity) stream emits granular status updates, deltas, and saves conversation_id', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-agy-'));
+  const fakeAgy = path.join(dir, 'fake-chat-agy.js');
+  fs.writeFileSync(fakeAgy, `
+const emit = (e) => console.log(JSON.stringify(e));
+for await (const _ of process.stdin) { /* drain */ }
+const cid = 'agy-chat-1';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+emit({ event: 'init', conversation_id: cid, init: { model: 'Gemini' } });
+await wait(25);
+emit({ event: 'step_update', step_update: { conversation_id: cid, step_index: 1, state: 'ACTIVE', step_type: 'thinking', thought_delta: '...' } });
+await wait(25);
+emit({ event: 'step_update', step_update: { conversation_id: cid, step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: 'node capcut-draft.mjs timeline "proj"' } } } });
+await wait(25);
+emit({ event: 'step_update', step_update: { conversation_id: cid, step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command' } });
+await wait(25);
+emit({ event: 'step_update', step_update: { conversation_id: cid, step_index: 3, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Đã kiểm ' } });
+await wait(25);
+emit({ event: 'step_update', step_update: { conversation_id: cid, step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: 'tra xong!' } });
+emit({ event: 'result', result: { conversation_id: cid, status: 'SUCCESS', response: 'Đã kiểm tra xong!' } });
+`);
+  const created = createApp({ dataDir: path.join(dir, 'data'), password: PASSWORD, agyBin: fakeAgy });
+  const srv = created.app.listen(0, '127.0.0.1');
+  await new Promise((r) => srv.once('listening', r));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const login = await fetch(`${url}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-app-request': '1' },
+      body: JSON.stringify({ username: 'admin', password: PASSWORD }),
+    });
+    const agyCookie = login.headers.get('set-cookie').split(';')[0];
+    const headers = { 'content-type': 'application/json', 'x-app-request': '1', cookie: agyCookie };
+
+    const thread = await (await fetch(`${url}/api/chats`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ runner: 'gemini' }),
+    })).json();
+
+    const ctrl = new AbortController();
+    const streamRes = await fetch(`${url}/api/chats/${thread.id}/stream`, { headers: { cookie: agyCookie }, signal: ctrl.signal });
+    await fetch(`${url}/api/chats/${thread.id}/messages`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ text: 'Kiểm tra timeline' }),
+    });
+
+    const reader = streamRes.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    const statuses = [];
+    let streamed = '';
+    let sawDone = false;
+    while (!sawDone) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      for (const chunk of buf.split('\n\n')) {
+        const m = chunk.match(/data: (.*)/);
+        if (!m) continue;
+        if (chunk.includes('event: status')) statuses.push(JSON.parse(m[1]).status_label);
+        if (chunk.includes('event: delta')) streamed += JSON.parse(m[1]).delta;
+        if (chunk.includes('event: done')) sawDone = true;
+      }
+      const lastSep = buf.lastIndexOf('\n\n');
+      if (lastSep >= 0) buf = buf.slice(lastSep + 2);
+    }
+    ctrl.abort();
+
+    assert.deepEqual(statuses, [
+      'AI đang phân tích…',
+      'AI đang suy nghĩ…',
+      'Đang đọc timeline CapCut…',
+      'AI đang tổng hợp kết quả…',
+      'AI đang trả lời…',
+    ]);
+    assert.equal(streamed, 'Đã kiểm tra xong!');
+
+    const finalThread = await (await fetch(`${url}/api/chats/${thread.id}`, { headers })).json();
+    assert.equal(finalThread.session_id, 'agy-chat-1');
+    assert.equal(finalThread.messages.at(-1).text, 'Đã kiểm tra xong!');
+    assert.equal(finalThread.messages.at(-1).runner, 'gemini');
+    assert.deepEqual(finalThread.messages.at(-1).steps, ['Đọc timeline CapCut']);
+  } finally {
+    await new Promise((r) => srv.close(r));
+    created.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pinning orders threads first, renaming updates title, and Claude tool steps deduplicate and persist', async () => {
+  const first = (await call('/api/chats', { method: 'POST', body: { title: 'Chat 1' } })).data;
+  const second = (await call('/api/chats', { method: 'POST', body: { title: 'Chat 2' } })).data;
+
+  // Rename and pin first thread -> should sort above second.
+  const updated = await call(`/api/chats/${first.id}`, { method: 'PATCH', body: { title: 'Kịch bản chốt', pinned: true } });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.title, 'Kịch bản chốt');
+  assert.equal(updated.data.pinned, true);
+
+  const listPinned = (await call('/api/chats')).data.threads;
+  const idxFirst = listPinned.findIndex((t) => t.id === first.id);
+  const idxSecond = listPinned.findIndex((t) => t.id === second.id);
+  assert.ok(idxFirst < idxSecond, 'pinned thread should appear before unpinned thread');
+
+  // Tool steps from Claude update in-place by tool_use id (no duplicate "Chạy script xử lý") and save runner.
+  await call(`/api/chats/${first.id}/messages`, { method: 'POST', body: { text: 'TOOLS_TEST' } });
+  const afterTools = await waitIdle(first.id);
+  const reply = afterTools.messages.at(-1);
+  assert.equal(reply.runner, 'claude');
+  assert.deepEqual(reply.steps, ['Đọc timeline CapCut', 'Đọc kichban.txt']);
+});
+
+test('switching runner mid-thread preserves recent messages and prior attachment paths in handoff prompt', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-chat-switch-'));
+  const fakeAgy = path.join(dir, 'fake-agy-echo.js');
+  fs.writeFileSync(fakeAgy, `
+let raw = '';
+for await (const chunk of process.stdin) raw += chunk;
+const prompt = JSON.parse(raw.trim()).message.content;
+console.log(JSON.stringify({ event: 'init', conversation_id: 'agy-switch-1' }));
+console.log(JSON.stringify({ event: 'result', result: { status: 'OK', conversation_id: 'agy-switch-1', response: prompt } }));
+`);
+  const created = createApp({
+    dataDir: path.join(dir, 'data'),
+    password: PASSWORD,
+    claudeBin: fakeRunner,
+    agyBin: fakeAgy,
+    isCapcutRunning: () => false,
+  });
+  const srv = created.app.listen(0, '127.0.0.1');
+  await new Promise((r) => srv.once('listening', r));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const login = await fetch(`${url}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-app-request': '1' },
+      body: JSON.stringify({ username: 'admin', password: PASSWORD }),
+    });
+    const c = login.headers.get('set-cookie').split(';')[0];
+    const jsonHeaders = { 'content-type': 'application/json', 'x-app-request': '1', cookie: c };
+    const wait = async (id) => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const t = await (await fetch(`${url}/api/chats/${id}`, { headers: jsonHeaders })).json();
+        if (t.status !== 'running') return t;
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      assert.fail('timed out');
+    };
+
+    const thread = await (await fetch(`${url}/api/chats`, { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ runner: 'claude' }) })).json();
+
+    // Turn 1 with Claude + attachment
+    const form = new FormData();
+    form.append('text', 'Xem giúp mình file kịch bản này');
+    form.append('files', new Blob(['Hook 3s'], { type: 'text/plain' }), 'kichban.txt');
+    const r1 = await fetch(`${url}/api/chats/${thread.id}/messages`, {
+      method: 'POST',
+      headers: { 'x-app-request': '1', cookie: c },
+      body: form,
+    });
+    assert.equal(r1.status, 202);
+    const after1 = await wait(thread.id);
+    assert.equal(after1.messages[1].runner, 'claude');
+
+    // Switch runner to Gemini
+    const sw = await fetch(`${url}/api/chats/${thread.id}`, {
+      method: 'PATCH',
+      headers: jsonHeaders,
+      body: JSON.stringify({ runner: 'gemini' }),
+    });
+    assert.equal(sw.status, 200);
+    const switched = await sw.json();
+    assert.equal(switched.runner, 'gemini');
+    assert.equal(switched.session_id, null);
+
+    // Turn 2 with Gemini -> prompt must contain prior conversation AND prior attachment path
+    const r2 = await fetch(`${url}/api/chats/${thread.id}/messages`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ text: 'Sửa lại hook ngắn hơn nữa' }),
+    });
+    assert.equal(r2.status, 202);
+    const after2 = await wait(thread.id);
+    const geminiMsg = after2.messages.at(-1);
+    assert.equal(geminiMsg.runner, 'gemini');
+    assert.match(geminiMsg.text, /Xem giúp mình file kịch bản này/);
+    assert.match(geminiMsg.text, /Đã nhận file kichban\.txt/);
+    assert.match(geminiMsg.text, /File đính kèm ở lượt này:.*kichban\.txt/);
+  } finally {
+    await new Promise((r) => srv.close(r));
+    created.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CapCut project registered in root_meta_info.json outside capcutDrafts is accepted, while unregistered outside path is rejected', async () => {
+  const siblingDir = path.join(tmpDir, 'CapCut Drafts', 'SiblingProject');
+  const rogueDir = path.join(tmpDir, 'CapCut Drafts', 'NotInMeta');
+  fs.mkdirSync(siblingDir, { recursive: true });
+  fs.mkdirSync(rogueDir, { recursive: true });
+  const draftJson = JSON.stringify({
+    canvas_config: { width: 1080, height: 1920 },
+    duration: 5_000_000,
+    tracks: [],
+    materials: { texts: [] },
+  });
+  fs.writeFileSync(path.join(siblingDir, 'draft_content.json'), draftJson);
+  fs.writeFileSync(path.join(rogueDir, 'draft_content.json'), draftJson);
+  const metaFile = path.join(capcutDrafts, 'root_meta_info.json');
+  fs.writeFileSync(metaFile, JSON.stringify({
+    all_draft_store: [{ draft_name: 'Dự án ngoài thư mục gốc', draft_fold_path: siblingDir.replace(/\\/g, '/') }],
+  }));
+  try {
+    const ok = await call('/api/chats', { method: 'POST', body: { projectPath: siblingDir.replace(/\\/g, '/') } });
+    assert.equal(ok.status, 201);
+    assert.equal(ok.data.project_name, 'Dự án ngoài thư mục gốc');
+    assert.equal(ok.data.project_path, path.resolve(siblingDir));
+
+    const blocked = await call('/api/chats', { method: 'POST', body: { projectPath: rogueDir } });
+    assert.equal(blocked.status, 400);
+  } finally {
+    fs.rmSync(metaFile, { force: true });
+  }
+});
