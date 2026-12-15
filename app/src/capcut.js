@@ -956,8 +956,17 @@ export function capcutRunning() {
 
 // Windows forbids these in folder names, and CapCut lists projects by this name.
 export function projectName(order) {
-  const title = String(order.title).replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 60);
-  return `Order ${order.id} - ${title || 'video'}`;
+  const title = String(order.title ?? '').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 60);
+  return title || 'video';
+}
+
+// Avoid colliding with an existing CapCut project of another order (or a manual project) on first install.
+export function freeProjectName(draftsRoot, base) {
+  if (!draftsRoot || !fs.existsSync(path.join(draftsRoot, base))) return base;
+  for (let n = 2; ; n += 1) {
+    const candidate = `${base} (${n})`;
+    if (!fs.existsSync(path.join(draftsRoot, candidate))) return candidate;
+  }
 }
 
 function writeJsonAtomic(file, value) {

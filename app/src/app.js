@@ -8,6 +8,7 @@ import express from 'express';
 import multer from 'multer';
 import { createAuth } from './auth.js';
 import { buildStage } from './capcut.js';
+import { attachmentKind, ChatError, createChatService } from './chat.js';
 import { normalizeRunner, resolveRunnerBin, resolveSkillForOrder, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError, styleSamplesDir } from './skill-learner.js';
@@ -256,6 +257,7 @@ export function createApp(config) {
   const preview = createPreview();
   const worker = createWorker(db, effectiveConfig, { renders });
   const learner = createSkillLearner(effectiveConfig);
+  const chats = createChatService(db, effectiveConfig, effectiveConfig.isCapcutRunning ? { isCapcutRunning: effectiveConfig.isCapcutRunning } : {});
   const app = express();
 
   // A tunnel on this machine terminates HTTPS; trusting loopback lets the session cookie be Secure.
@@ -266,7 +268,7 @@ export function createApp(config) {
     res.set({
       // data: images are the checkbox tick and the select arrow drawn inline in style.css.
       // The preview Player (Remotion) adds a <style> element and unlocks audio with a silent data: clip.
-      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' data:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' data:; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
     });
@@ -1355,6 +1357,121 @@ export function createApp(config) {
     res.json(renders.status(order.id));
   });
 
+  // Free-form AI Chat & CapCut Project Assistant (every account, like orders)
+  api.get('/chats', (req, res) => {
+    res.json({
+      threads: chats.listThreads(),
+      capcutDrafts: Boolean(effectiveConfig.capcutDrafts),
+    });
+  });
+
+  api.post('/chats', (req, res) => {
+    const thread = chats.createThread({
+      title: req.body?.title,
+      projectPath: req.body?.projectPath ?? null,
+      runner: req.body?.runner,
+    });
+    res.status(201).json(thread);
+  });
+
+  api.get('/chats/:id', (req, res) => {
+    res.json(chats.getThread(Number(req.params.id)));
+  });
+
+  api.patch('/chats/:id', (req, res) => {
+    res.json(chats.updateThread(Number(req.params.id), {
+      title: req.body?.title,
+      projectPath: req.body?.projectPath,
+      runner: req.body?.runner,
+      pinned: req.body?.pinned,
+    }));
+  });
+
+  api.delete('/chats/:id', (req, res) => {
+    chats.deleteThread(Number(req.params.id));
+    res.status(204).end();
+  });
+
+  const chatUpload = multer({
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        const dir = chats.uploadsDirFor(req.params.id);
+        fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
+      },
+      filename: (req, file, cb) => {
+        file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
+        cb(null, safeFileName(file.originalname));
+      },
+    }),
+    limits: { files: 10, fileSize: Math.min(effectiveConfig.maxUploadBytes ?? 200 * 1024 * 1024, 500 * 1024 * 1024) },
+  });
+
+  const maybeChatUpload = (req, res, next) => {
+    if (req.is('multipart/form-data')) return chatUpload.array('files', 10)(req, res, next);
+    return next();
+  };
+
+  api.post('/chats/:id/messages', (req, res, next) => {
+    // Validate thread exists before accepting multipart bytes onto disk.
+    chats.getThread(Number(req.params.id));
+    next();
+  }, maybeChatUpload, (req, res) => {
+    const uploaded = (req.files ?? []).map((f) => ({
+      name: f.originalname,
+      stored: path.basename(f.path),
+      path: f.path,
+      size: f.size,
+      mime: f.mimetype || '',
+      kind: attachmentKind(f.originalname, f.mimetype || ''),
+    }));
+    try {
+      res.status(202).json(chats.sendMessage(Number(req.params.id), req.body?.text, uploaded));
+    } catch (err) {
+      for (const f of uploaded) fs.rmSync(f.path, { force: true });
+      throw err;
+    }
+  });
+
+  api.get('/chats/:id/stream', (req, res) => {
+    const thread = chats.getThread(Number(req.params.id));
+    res.set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders?.();
+    const send = (event, payload) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+    send('state', { status: thread.status, status_label: thread.status_label, live_text: thread.live_text || '', steps: thread.live_steps || [] });
+    const unsub = chats.subscribe(thread.id, send);
+    const keepalive = setInterval(() => res.write(': ping\n\n'), 15_000);
+    keepalive.unref();
+    req.on('close', () => {
+      clearInterval(keepalive);
+      unsub();
+    });
+  });
+
+  api.get('/chats/:id/attachments/:file', (req, res) => {
+    const file = chats.resolveAttachmentFile(Number(req.params.id), req.params.file);
+    res.sendFile(file);
+  });
+
+  api.post('/chats/:id/cancel', (req, res) => {
+    chats.cancel(Number(req.params.id));
+    res.json(chats.getThread(Number(req.params.id)));
+  });
+
+  api.post('/chats/:id/retry', (req, res) => {
+    res.status(202).json(chats.retryLast(Number(req.params.id), req.body?.text));
+  });
+
+  api.post('/chats/:id/messages/:msgId/undo', (req, res) => {
+    res.json(chats.undoMessage(Number(req.params.id), Number(req.params.msgId)));
+  });
+
   app.use('/api', api);
 
   app.use((err, req, res, next) => {
@@ -1362,7 +1479,7 @@ export function createApp(config) {
     if (err instanceof multer.MulterError) {
       return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File vượt giới hạn dung lượng.' : err.message });
     }
-    if (err instanceof HttpError || err instanceof SkillLearnError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof HttpError || err instanceof SkillLearnError || err instanceof ChatError) return res.status(err.status).json({ error: err.message });
     if (err instanceof LibraryError) return res.status(400).json({ error: err.message });
     if (err.status && err.status < 500) return res.status(err.status).json({ error: 'Yêu cầu không hợp lệ.' });
     console.error(err);
@@ -1376,6 +1493,7 @@ export function createApp(config) {
   return {
     app,
     close() {
+      chats.stop();
       learner.stop();
       worker.stop();
       renders.stop();

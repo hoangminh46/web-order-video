@@ -157,7 +157,7 @@ test('native styles start from all raw clips in order and keep their work inside
     assert.ok(prompt.includes('SKILL.md'));
     assert.ok(prompt.includes('Với skill này: chạy'));
     assert.ok(prompt.includes('Không dùng new_project.py'));
-    assert.ok(prompt.includes('`Order 9 - Shop`'), 'the report names the project as CapCut shows it');
+    assert.ok(prompt.includes('`Shop`'), 'the report names the project as CapCut shows it');
     assert.ok(prompt.includes(path.join('C:/data/orders/9', 'work')));
     assert.ok(!prompt.includes('plan.json'));
     assert.ok(prompt.includes('1080x1920'), 'the demo matches the export');
@@ -242,7 +242,7 @@ test('installing registers the project, keeps other projects and backs up what i
   }
 
   const name = projectName({ id: 7, title: 'Clip: "a/b"?' });
-  assert.equal(name, 'Order 7 - Clip a b');
+  assert.equal(name, 'Clip a b');
   installStage(stage, drafts, name, path.join(dir, 'backups'));
   let root = JSON.parse(fs.readFileSync(path.join(drafts, 'root_meta_info.json'), 'utf8'));
   assert.deepEqual(root.all_draft_store.map((e) => e.draft_name), [name, 'Của tôi']);
@@ -344,7 +344,7 @@ test('an untouched pre-seeded draft does not count as a built CapCut project', a
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   const done = await waitUntil(order.id, (o) => o.status === 'done' && o.capcut_status === 'missing');
   assert.equal(done.capcut_retried, 1);
-  assert.equal(fs.existsSync(path.join(drafts, `Order ${order.id} - Seed thôi`, 'draft_content.json')), false);
+  assert.equal(fs.existsSync(path.join(drafts, 'Seed thôi', 'draft_content.json')), false);
 });
 
 test('the project waits for CapCut to close, and a hand-edited project is never replaced unasked', async () => {
@@ -352,7 +352,7 @@ test('the project waits for CapCut to close, and a hand-edited project is never 
   const order = await startOrder('Clip thử', 'MODE_CAPCUT');
   const waiting = await waitUntil(order.id, (o) => o.capcut_status === 'waiting');
   assert.equal(waiting.status, 'done');
-  const name = `Order ${order.id} - Clip thử`;
+  const name = 'Clip thử';
   const installedFile = installedDraftFile(drafts, name);
   assert.ok(!fs.existsSync(installedFile), 'nothing is written while CapCut is open');
 
@@ -387,6 +387,18 @@ test('an unchanged project does not ask to overwrite again', async () => {
   assert.equal(fs.statSync(stagedDraftFile(stageOf(order.id))).size, before2);
 });
 
+test('a second order with the same title gets a unique suffix instead of colliding', async () => {
+  const first = await startOrder('Trùng tiêu đề', 'MODE_CAPCUT');
+  const installed1 = await waitUntil(first.id, (o) => o.capcut_status === 'installed');
+  assert.equal(installed1.capcut_name, 'Trùng tiêu đề');
+
+  const second = await startOrder('Trùng tiêu đề', 'MODE_CAPCUT');
+  const installed2 = await waitUntil(second.id, (o) => o.capcut_status === 'installed');
+  assert.equal(installed2.capcut_name, 'Trùng tiêu đề (2)');
+  assert.ok(fs.existsSync(installedDraftFile(drafts, 'Trùng tiêu đề')));
+  assert.ok(fs.existsSync(installedDraftFile(drafts, 'Trùng tiêu đề (2)')));
+});
+
 test('without the CapCut option nothing is asked of the agent or installed, and the project can be exported later', async () => {
   const order = await startOrder('Chỉ web', 'MODE_CAPCUT', false);
   const done = await waitUntil(order.id, (o) => o.status === 'done');
@@ -412,7 +424,7 @@ test('without the CapCut option nothing is asked of the agent or installed, and 
   assert.equal(exported.status, 200, JSON.stringify(exported.data));
   assert.equal(exported.data.capcut_export, 1);
   assert.equal(exported.data.capcut_status, 'installed');
-  const draft = JSON.parse(fs.readFileSync(path.join(drafts, `Order ${order.id} - Chỉ web`, 'draft_content.json'), 'utf8'));
+  const draft = JSON.parse(fs.readFileSync(path.join(drafts, 'Chỉ web', 'draft_content.json'), 'utf8'));
   assert.equal(draft.tracks.filter((t) => t.type === 'text').length, 1);
 
   // A plan CapCut cannot take leaves the option as it was.
