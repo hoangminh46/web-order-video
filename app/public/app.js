@@ -1387,6 +1387,17 @@ document.addEventListener('keydown', (e) => {
     closeAgentSelects();
   }
 });
+// Names and sizes of a dropped folder's first entries, enough for the server to tell it apart from a namesake.
+async function folderFingerprint(dirEntry) {
+  const batch = await new Promise((resolve, reject) => dirEntry.createReader().readEntries(resolve, reject));
+  const sample = batch.filter((e) => !['.DS_Store', 'Thumbs.db', 'desktop.ini'].includes(e.name)).slice(0, 30);
+  return Promise.all(sample.map(async (e, i) => {
+    if (e.isDirectory || i >= 5) return { name: e.name, dir: e.isDirectory };
+    const file = await new Promise((resolve, reject) => e.file(resolve, reject));
+    return { name: e.name, dir: false, size: file.size };
+  }));
+}
+
 function closeAgentSelects(except = null) {
   for (const openSelect of document.querySelectorAll('.agent-select.open, .chat-select.open')) {
     if (openSelect === except) continue;
@@ -4186,7 +4197,7 @@ async function showChat(requestedId = null) {
   let liveLabelEl = null;
   let liveStepsEl = null;
   let renamingId = null;
-  let pendingFiles = []; // { file, previewUrl }
+  let pendingFiles = []; // { file, previewUrl } | { folder, path }: folders are only pointed at, never uploaded
 
   const initialId = requestedId ?? threads[0]?.id ?? null;
   if (initialId) {
@@ -4245,17 +4256,41 @@ async function showChat(requestedId = null) {
       fileInput.value = '';
     },
   });
+  const pickFolder = async () => {
+    try {
+      const res = await api('/chats/pick-folder', { method: 'POST', body: {} });
+      if (!res.cancelled && res.path) addPendingFolder(res.path);
+    } catch (err) {
+      showToast({ title: 'Không mở được hộp chọn thư mục', body: err?.message || String(err), tone: 'failed' });
+    }
+  };
+  const attachOpt = (ico, label, onclick) => h('button', {
+    type: 'button',
+    role: 'menuitem',
+    class: 'chat-select-opt',
+    onclick: () => { closeAgentSelects(); onclick(); },
+  }, icon(ico), h('span', { class: 'tile-body' }, h('span', { class: 'tile-name' }, label)));
   const attachBtn = h('button', {
     type: 'button',
     class: 'ghost small chat-attach-btn',
-    title: 'Đính kèm ảnh, kịch bản, audio hoặc video (hoặc dán ảnh Ctrl+V)',
-    'aria-label': 'Đính kèm file',
-    onclick: () => fileInput.click(),
+    title: 'Đính kèm file hoặc cả thư mục (hoặc kéo thả, dán ảnh Ctrl+V)',
+    'aria-label': 'Đính kèm file hoặc thư mục',
+    'aria-haspopup': 'menu',
+    onclick: () => {
+      const open = !attachWrap.classList.contains('open');
+      closeAgentSelects();
+      attachWrap.classList.toggle('open', open);
+    },
   }, icon('paperclip'), h('span', {}, 'Đính kèm'));
+  const attachWrap = h('div', { class: 'chat-select chat-attach-select' },
+    attachBtn,
+    h('div', { class: 'chat-select-menu chat-attach-menu', role: 'menu' },
+      attachOpt('paperclip', 'File (ảnh, kịch bản, audio, video)', () => fileInput.click()),
+      attachOpt('folder', 'Thư mục', pickFolder)));
   const textarea = h('textarea', {
     class: 'chat-input',
     rows: 2,
-    placeholder: 'Nhắn yêu cầu cho AI… (kéo thả file hoặc Ctrl+V dán ảnh trực tiếp)',
+    placeholder: 'Nhắn yêu cầu cho AI… (kéo thả file, thư mục hoặc Ctrl+V dán ảnh trực tiếp)',
   });
   const sendBtn = h('button', { type: 'submit', class: 'primary chat-send-btn' }, icon('send'), h('span', {}, 'Gửi'));
   const stopBtn = h('button', { type: 'button', class: 'danger-outline small chat-stop-btn', hidden: true }, icon('close'), 'Dừng');
@@ -4278,20 +4313,24 @@ async function showChat(requestedId = null) {
       pendingSlot.replaceChildren();
       return;
     }
-    pendingSlot.replaceChildren(...pendingFiles.map((entry, idx) => h('div', { class: 'chat-file-chip' },
-      entry.previewUrl ? h('img', { class: 'chat-file-thumb', src: entry.previewUrl, alt: entry.file.name }) : icon('paperclip'),
-      h('span', { class: 'chat-file-name', title: entry.file.name }, entry.file.name),
-      h('span', { class: 'chat-file-size' }, formatSize(entry.file.size)),
+    pendingSlot.replaceChildren(...pendingFiles.map((entry, idx) => {
+      const name = entry.folder ?? entry.file.name;
+      const sizeText = entry.path ? 'thư mục' : formatSize(entry.file.size);
+      return h('div', { class: 'chat-file-chip' },
+      entry.previewUrl ? h('img', { class: 'chat-file-thumb', src: entry.previewUrl, alt: name }) : icon(entry.folder ? 'folder' : 'paperclip'),
+      h('span', { class: 'chat-file-name', title: entry.path ?? name }, name),
+      h('span', { class: 'chat-file-size' }, sizeText),
       h('button', {
         type: 'button',
         class: 'ghost small chat-file-remove',
-        'aria-label': `Gỡ ${entry.file.name}`,
+        'aria-label': `Gỡ ${name}`,
         onclick: () => {
           if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
           pendingFiles.splice(idx, 1);
           renderPendingFiles();
         },
-      }, icon('close')))));
+      }, icon('close')));
+    }));
   };
 
   const clearPendingFiles = () => {
@@ -4302,18 +4341,43 @@ async function showChat(requestedId = null) {
     renderPendingFiles();
   };
 
+  const pendingFull = () => {
+    if (pendingFiles.length < 10) return false;
+    showToast({ title: 'Tối đa 10 mục mỗi tin nhắn', body: 'Hãy gửi trước rồi đính kèm tiếp.', tone: 'failed' });
+    return true;
+  };
+
   const addPendingFiles = (files) => {
     const incoming = [...files].filter((f) => f && f.size > 0);
     if (!incoming.length) return;
     for (const file of incoming) {
-      if (pendingFiles.length >= 10) {
-        showToast({ title: 'Tối đa 10 file mỗi tin nhắn', body: 'Hãy gửi trước rồi đính kèm tiếp.', tone: 'failed' });
-        break;
-      }
+      if (pendingFull()) break;
       const isImg = (file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
       pendingFiles.push({ file, previewUrl: isImg ? URL.createObjectURL(file) : null });
     }
     renderPendingFiles();
+  };
+
+  const addPendingFolder = (folderPath) => {
+    if (pendingFiles.some((e) => e.path === folderPath) || pendingFull()) return;
+    pendingFiles.push({ folder: folderPath.split(/[\\/]/).filter(Boolean).at(-1) || folderPath, path: folderPath });
+    renderPendingFiles();
+  };
+
+  // The browser gives a dropped folder's name and contents but not its path, so the server looks it up on disk.
+  const locateDroppedFolder = async (entry) => {
+    try {
+      const { matches } = await api('/chats/locate-folder', { method: 'POST', body: { name: entry.name, children: await folderFingerprint(entry) } });
+      if (matches.length === 1) return addPendingFolder(matches[0]);
+      showToast({
+        title: matches.length ? `Có nhiều thư mục tên "${entry.name}"` : `Không tự tìm thấy thư mục "${entry.name}"`,
+        body: 'Hãy chỉ đúng thư mục trong hộp thoại vừa mở.',
+        tone: 'failed',
+      });
+      await pickFolder();
+    } catch (err) {
+      showToast({ title: `Không tìm được thư mục "${entry.name}"`, body: err?.message || String(err), tone: 'failed' });
+    }
   };
 
   const closeStream = () => {
@@ -4956,14 +5020,15 @@ async function showChat(requestedId = null) {
   };
 
   const renderMessages = (forceScroll = false) => {
-    const msgs = activeThread?.messages ?? [];
+    const msgs = (activeThread?.messages ?? []).filter((m) => !m.queued);
+    const queuedMsgs = (activeThread?.messages ?? []).filter((m) => m.queued);
     const isRunning = activeThread?.status === 'running';
     const hasProject = Boolean(activeThread ? activeThread.project_path : draftProjectPath);
     const projName = activeThread?.project_name || projects.find((p) => p.path === draftProjectPath)?.name || '';
 
     stopBtn.hidden = !isRunning;
-    sendBtn.disabled = sending || isRunning;
-    attachBtn.disabled = sending || isRunning || editing;
+    sendBtn.disabled = sending;
+    attachBtn.disabled = sending || editing;
 
     const key = JSON.stringify({
       id: activeThread?.id ?? 'new',
@@ -4972,6 +5037,7 @@ async function showChat(requestedId = null) {
       status: activeThread?.status ?? 'idle',
       err: activeThread?.error ?? '',
       msgs: msgs.map((m) => [m.id, m.can_undo, m.restored_at, m.attachments?.length ?? 0, m.runner ?? '', m.steps?.length ?? 0]),
+      queued: queuedMsgs.map((m) => m.id),
     });
 
     const wasNearBottom = msgSlot.scrollHeight - msgSlot.scrollTop - msgSlot.clientHeight < 120;
@@ -4979,7 +5045,7 @@ async function showChat(requestedId = null) {
       liveBodyEl = null;
       liveLabelEl = null;
       liveStepsEl = null;
-      if (!msgs.length && !isRunning) {
+      if (!msgs.length && !isRunning && !queuedMsgs.length) {
         const quickList = hasProject ? CHAT_QUICK_PROJECT : CHAT_QUICK_FREE;
         return h('div', { class: 'chat-welcome' },
           h('div', { class: 'chat-welcome-icon', 'aria-hidden': 'true' }, icon(hasProject ? 'folder' : 'troly')),
@@ -5011,6 +5077,11 @@ async function showChat(requestedId = null) {
           return h('div', { class: 'chat-msg is-user' },
             h('div', { class: 'chat-bubble is-user' },
               atts.length ? h('div', { class: 'chat-att-list' }, ...atts.map((a) => {
+                if (a.kind === 'folder') {
+                  return h('span', { class: 'chat-att-pill', title: a.name },
+                    icon('folder'),
+                    h('span', {}, a.name));
+                }
                 const url = `${API_BASE}/chats/${activeThread.id}/attachments/${encodeURIComponent(a.stored)}`;
                 if (a.kind === 'image') {
                   return h('a', { class: 'chat-att-img-link', href: url, target: '_blank', rel: 'noreferrer', title: a.name },
@@ -5120,6 +5191,26 @@ async function showChat(requestedId = null) {
             h('div', {}, h('button', { type: 'button', class: 'small', onclick: () => retryLast() }, icon('refresh'), 'Thử lại')))));
       }
 
+      for (const m of queuedMsgs) {
+        nodes.push(h('div', { class: 'chat-msg is-user is-queued' },
+          h('div', { class: 'chat-bubble is-user' },
+            m.attachments?.length ? h('div', { class: 'chat-att-list' }, ...m.attachments.map((a) => h('span', { class: 'chat-att-pill', title: a.name }, icon(a.kind === 'folder' ? 'folder' : 'paperclip'), h('span', {}, a.name)))) : null,
+            m.text ? h('div', { class: 'prose' }, m.text) : null,
+            h('div', { class: 'chat-msg-foot' },
+              h('span', { class: 'chat-queued-tag' }, isRunning ? 'Đang chờ · AI làm xong lượt này sẽ tự xử lý' : 'Chưa gửi'),
+              h('button', {
+                type: 'button',
+                class: 'ghost small chat-copy-btn',
+                title: 'Bỏ tin nhắn này khỏi hàng chờ',
+                onclick: () => removeQueued(m.id),
+              }, icon('close'), h('span', {}, 'Huỷ'))))));
+      }
+      if (queuedMsgs.length && !isRunning) {
+        nodes.push(h('div', { class: 'chat-queued-note' },
+          h('span', { class: 'muted small' }, 'Lượt trước không hoàn tất nên tin đang chờ chưa được gửi.'),
+          h('button', { type: 'button', class: 'small', onclick: () => sendText('') }, icon('send'), 'Gửi ngay')));
+      }
+
       return h('div', { class: 'chat-msg-list' }, ...nodes);
     });
 
@@ -5198,14 +5289,14 @@ async function showChat(requestedId = null) {
       return false;
     } finally {
       sending = false;
-      sendBtn.disabled = activeThread?.status === 'running';
+      sendBtn.disabled = false;
     }
   };
 
   const setEditing = (on, text = '') => {
     editing = on;
     editBar.hidden = !on;
-    attachBtn.disabled = on || sending || activeThread?.status === 'running';
+    attachBtn.disabled = on || sending;
     textarea.value = on ? text : '';
     autoResize();
     if (on) textarea.focus();
@@ -5217,7 +5308,9 @@ async function showChat(requestedId = null) {
       if (text && (await retryLast(text))) setEditing(false);
       return;
     }
-    if ((!text && !pendingFiles.length) || sending || activeThread?.status === 'running') return;
+    const hasQueue = activeThread?.messages?.some((m) => m.queued);
+    const running = activeThread?.status === 'running';
+    if ((!text && !pendingFiles.length && (running || !hasQueue)) || sending) return;
     errBox.hidden = true;
     sending = true;
     sendBtn.disabled = true;
@@ -5232,11 +5325,13 @@ async function showChat(requestedId = null) {
         });
         history.replaceState(null, '', `#/chat/${activeThread.id}`);
       }
-      const filesToSend = pendingFiles.map((e) => e.file);
+      const filesToSend = pendingFiles.filter((e) => e.file).map((e) => e.file);
+      const linkedFolders = pendingFiles.filter((e) => e.path).map((e) => e.path);
       let payload;
-      if (filesToSend.length) {
+      if (filesToSend.length || linkedFolders.length) {
         const form = new FormData();
         form.append('text', text);
+        if (linkedFolders.length) form.append('folders', JSON.stringify(linkedFolders));
         for (const f of filesToSend) form.append('files', f);
         payload = form;
       } else {
@@ -5245,9 +5340,11 @@ async function showChat(requestedId = null) {
       textarea.value = '';
       autoResize();
       clearPendingFiles();
-      liveText = '';
-      liveStatus = 'Đang khởi động AI…';
-      liveSteps = [];
+      if (!running) {
+        liveText = '';
+        liveStatus = 'Đang khởi động AI…';
+        liveSteps = [];
+      }
       activeThread = await api(`/chats/${activeThread.id}/messages`, {
         method: 'POST',
         body: payload,
@@ -5259,7 +5356,18 @@ async function showChat(requestedId = null) {
       showError(errBox, err);
     } finally {
       sending = false;
-      sendBtn.disabled = activeThread?.status === 'running';
+      sendBtn.disabled = false;
+    }
+  };
+
+  const removeQueued = async (msgId) => {
+    if (!activeThread) return;
+    try {
+      activeThread = await api(`/chats/${activeThread.id}/queue/${msgId}`, { method: 'DELETE' });
+      chatPage.activeThread = activeThread;
+      renderAll();
+    } catch (err) {
+      showError(errBox, err);
     }
   };
 
@@ -5286,7 +5394,7 @@ async function showChat(requestedId = null) {
     h('div', { class: 'chat-composer-foot' },
       h('div', { class: 'chat-composer-tools' },
         fileInput,
-        attachBtn,
+        attachWrap,
         h('span', { class: 'chat-hint' },
           h('kbd', {}, 'Enter'), ' gửi · ', h('kbd', {}, 'Shift+Enter'), ' xuống dòng')),
       h('div', { class: 'row' }, stopBtn, sendBtn)));
@@ -5299,12 +5407,20 @@ async function showChat(requestedId = null) {
     }
   });
   composerBox.addEventListener('dragleave', () => composerBox.classList.remove('is-dragover'));
-  composerBox.addEventListener('drop', (e) => {
+  composerBox.addEventListener('drop', async (e) => {
     composerBox.classList.remove('is-dragover');
-    if (e.dataTransfer?.files?.length) {
-      e.preventDefault();
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault();
+    // Entries must be read before the first await: the browser empties DataTransfer once the handler yields.
+    const items = [...(e.dataTransfer.items ?? [])]
+      .filter((it) => it.kind === 'file')
+      .map((it) => ({ entry: it.webkitGetAsEntry?.(), file: it.getAsFile() }));
+    if (!items.some((it) => it.entry)) {
       addPendingFiles(e.dataTransfer.files);
+      return;
     }
+    addPendingFiles(items.filter((it) => !it.entry?.isDirectory).map((it) => it.file));
+    for (const { entry } of items.filter((it) => it.entry?.isDirectory)) await locateDroppedFolder(entry);
   });
 
   // Paste screenshots/images directly from clipboard.

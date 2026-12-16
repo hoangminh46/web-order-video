@@ -177,6 +177,7 @@ export function openDb(dataDir) {
   addColumn('chat_messages', 'attachments', "TEXT NOT NULL DEFAULT '[]'");
   addColumn('chat_messages', 'runner', 'TEXT');
   addColumn('chat_messages', 'steps', "TEXT NOT NULL DEFAULT '[]'");
+  addColumn('chat_messages', 'queued', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('chat_threads', 'draft_hash', 'TEXT');
   addColumn('chat_threads', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
   return db;

@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { hashPassword } from '../src/auth.js';
 import { openDb } from '../src/db.js';
+import { locateFolder } from '../src/folder-locate.js';
 
 const PASSWORD = 'chat-test-password';
 
@@ -87,6 +88,9 @@ if (prompt.includes('BREAK_DRAFT')) {
   emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_1', name: 'Bash', input: { command: 'node capcut-draft.mjs timeline .' } }] } });
   emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_2', name: 'Read', input: { file_path: '/tmp/kichban.txt' } }] } });
   emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã xong 2 bước.' });
+} else if (prompt.includes('SLOW_OK')) {
+  await new Promise((r) => setTimeout(r, 400));
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Xong chậm' });
 } else if (prompt.includes('ECHO_PROMPT')) {
   emit({ type: 'result', is_error: false, session_id: sid, result: prompt });
 } else if (prompt.includes('STREAM_TEST')) {
@@ -277,6 +281,39 @@ test('multipart file attachments reach the prompt, serve safely, and block trave
   assert.equal(bad.status, 404);
 });
 
+test('a folder is attached by its real path and found from a dropped name, never copied', async () => {
+  const created = await call('/api/chats', { method: 'POST', body: {} });
+  const id = created.data.id;
+  const linkedDir = path.join(tmpDir, 'Đơn 12');
+  fs.mkdirSync(path.join(linkedDir, 'video'), { recursive: true });
+  fs.writeFileSync(path.join(linkedDir, 'kichban.txt'), 'abc');
+
+  const form = new FormData();
+  form.append('text', 'Xem thư mục này');
+  form.append('folders', JSON.stringify([linkedDir]));
+  const sendRes = await fetch(`${base}/api/chats/${id}/messages`, { method: 'POST', headers: { 'x-app-request': '1', cookie }, body: form });
+  assert.equal(sendRes.status, 202);
+  const atts = (await waitIdle(id)).messages[0].attachments;
+  assert.deepEqual(atts.map((a) => [a.name, a.kind]), [['Đơn 12', 'folder']]);
+  assert.ok(!fs.existsSync(path.join(tmpDir, 'data', 'chat-uploads', `thread-${id}`)), 'nothing is uploaded');
+
+  const missing = new FormData();
+  missing.append('folders', JSON.stringify([path.join(tmpDir, 'khong-co')]));
+  const bad = await fetch(`${base}/api/chats/${id}/messages`, { method: 'POST', headers: { 'x-app-request': '1', cookie }, body: missing });
+  assert.equal(bad.status, 400);
+
+  // A namesake with different contents is told apart by the fingerprint.
+  fs.mkdirSync(path.join(tmpDir, 'khac', 'Đơn 12'), { recursive: true });
+  const roots = [{ dir: tmpDir, depth: 3 }];
+  const fingerprint = [{ name: 'kichban.txt', dir: false, size: 3 }, { name: 'video', dir: true }];
+  assert.deepEqual(await locateFolder({ name: 'Đơn 12', children: fingerprint }, roots), [linkedDir]);
+  assert.equal((await locateFolder({ name: 'Đơn 12', children: [] }, roots)).length, 2);
+  assert.deepEqual(await locateFolder({ name: 'Đơn 12', children: [{ name: 'kichban.txt', dir: false, size: 99 }] }, roots), []);
+
+  const located = await call('/api/chats/locate-folder', { method: 'POST', body: { name: '../x', children: [] } });
+  assert.equal(located.status, 400);
+});
+
 test('every account can use the assistant, not only the admin', async () => {
   const db = openDb(path.join(tmpDir, 'data'));
   db.prepare('INSERT INTO clients (username, name, password_hash) VALUES (?, ?, ?)').run('editor1', 'Editor 1', hashPassword('editor-pass'));
@@ -355,7 +392,7 @@ test('the first prompt points the AI at the CapCut and media tools', async () =>
   const id = (await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'DemoProject') } })).data.id;
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT' } });
   const prompt = (await waitIdle(id)).messages.at(-1).text;
-  for (const tool of ['capcut-draft.mjs', 'timeline', 'transcribe_media.py', 'catalog_media.py']) assert.ok(prompt.includes(tool), tool);
+  for (const tool of ['capcut-draft.mjs', 'timeline', 'assets', 'clone', 'bộ hay dùng', 'preset', 'transcribe_media.py', 'catalog_media.py']) assert.ok(prompt.includes(tool), tool);
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 
@@ -681,4 +718,37 @@ test('CapCut project registered in root_meta_info.json outside capcutDrafts is a
   } finally {
     fs.rmSync(metaFile, { force: true });
   }
+});
+
+test('messages sent while AI runs are queued, merged into the next turn, and kept after Stop', async () => {
+  const id = (await call('/api/chats', { method: 'POST', body: {} })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'SLOW_OK' } });
+  assert.equal((await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT thêm việc A' } })).status, 202);
+  const q = await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'thêm việc B' } });
+  assert.equal(q.data.status, 'running');
+  assert.equal(q.data.messages.filter((m) => m.queued).length, 2);
+
+  const done = await waitIdle(id);
+  assert.ok(!done.messages.some((m) => m.queued));
+  assert.deepEqual(done.messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+  assert.equal(done.messages[2].text, 'ECHO_PROMPT thêm việc A\n\nthêm việc B');
+  assert.match(done.messages[3].text, /thêm việc A[\s\S]*thêm việc B/);
+
+  // Stop keeps the queue; the user removes or sends it by hand.
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'SLOW_EDIT' } });
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'giữ lại' } });
+  const extra = await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'bỏ đi' } });
+  const extraId = extra.data.messages.find((m) => m.queued && m.text === 'bỏ đi').id;
+  assert.equal((await call(`/api/chats/${id}/queue/${extraId}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await call(`/api/chats/${id}/queue/${extraId}`, { method: 'DELETE' })).status, 404);
+  await call(`/api/chats/${id}/cancel`, { method: 'POST' });
+  const stopped = await waitIdle(id);
+  assert.deepEqual(stopped.messages.filter((m) => m.queued).map((m) => m.text), ['giữ lại']);
+
+  assert.equal((await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: '' } })).status, 202);
+  const sent = await waitIdle(id);
+  assert.ok(!sent.messages.some((m) => m.queued));
+  assert.equal(sent.messages.at(-2).text, 'giữ lại');
+  assert.equal(sent.messages.at(-1).role, 'assistant');
+  assert.equal((await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: '' } })).status, 400);
 });

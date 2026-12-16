@@ -172,17 +172,22 @@ function makeTitleFromMessage(text, attachments = []) {
 
 function formatAttachmentPrompt(attachments, workDir) {
   if (!attachments?.length) return '';
-  const lines = attachments.map((a) => `- ${a.name} (${a.kind}): \`${a.path}\``).join('\n');
+  const lines = attachments.map((a) => (a.kind === 'folder'
+    ? `- ${a.name} (thư mục): \`${a.path}\``
+    : `- ${a.name} (${a.kind}): \`${a.path}\``)).join('\n');
+  const folderNote = attachments.some((a) => a.kind === 'folder')
+    ? '\nVới thư mục: liệt kê đệ quy toàn bộ file và thư mục con trước (tên, dung lượng), rồi mở đọc những file liên quan đến yêu cầu. Không sửa, xoá hay ghi file vào thư mục editor đính kèm.'
+    : '';
   // The model reads images but cannot watch video or hear audio, so it has to sample them first.
-  const media = attachments.some((a) => a.kind === 'video' || a.kind === 'audio')
+  const media = attachments.some((a) => a.kind === 'video' || a.kind === 'audio' || a.kind === 'folder')
     ? `\nBạn không xem được video/nghe được audio trực tiếp. Với file video/audio:
-- Xem thông số trước: \`ffprobe -v error -show_entries format=duration:stream=codec_type,width,height,r_frame_rate -of json "<file>"\`.
+- Xem thông số trước: \`ffprobe -v error -show_entries format=duration:stream=codec_type,width,height,r_frame_rate:stream_side_data=rotation:stream_tags=rotate -of json "<file>"\` (có rotation ±90 thì kích thước hiển thị là width/height đổi chỗ: máy ảnh quay dọc hay lưu ngang kèm nhãn xoay).
 - Video: xem tổng thể bằng ảnh lưới (mục "Công cụ media" ở trên). Cần soi kỹ một đoạn (nhịp cắt nhanh, chữ nhỏ) thì trích dày quanh đoạn đó: \`ffmpeg -v error -ss <giây> -t <giây> -i "<file>" -vf "fps=6,scale=540:-1" "${path.join(workDir, 'frames', '%03d.jpg')}"\`.
 - Lời thoại/audio: dùng công cụ chuyển giọng nói thành chữ (mục "Công cụ media").
 - Chỉ ghi file tạm vào \`${workDir}\`, không ghi vào thư mục project CapCut.
 - Khi mô tả lại, nói rõ mốc thời gian (giây) của từng điều bạn thấy để editor đối chiếu.`
     : '';
-  return `\nFile editor đính kèm ở lượt này (hãy đọc/xem trực tiếp các file này để hiểu yêu cầu):\n${lines}${media}`;
+  return `\nFile editor đính kèm ở lượt này (hãy đọc/xem trực tiếp các file này để hiểu yêu cầu):\n${lines}${folderNote}${media}`;
 }
 
 // Facts that can change between turns, so they are restated on every turn, resumed or not.
@@ -217,15 +222,18 @@ function buildFirstTurnPrompt({ thread, userMessage, attachments, config, workDi
 - Thông số nhanh: khung hình ${projectSummary.width || '?'}x${projectSummary.height || '?'}, thời lượng ~${projectSummary.durationSec ?? '?'}s, ${projectSummary.trackCount ?? '?'} track (${segLine}), ${projectSummary.textCount ?? 0} mục chữ.${textPreview}
 
 Công cụ project CapCut (dùng thay cho việc tự đọc/sửa JSON):
-- Xem timeline: \`${NODE} "${DRAFT_TOOL}" timeline "${thread.project_path}"\`. LUÔN chạy lệnh này trước khi trả lời về project hay sửa nó: in từng track, từng đoạn kèm mã đoạn, mốc giây, chữ, font, màu, tên file. Đừng đọc thẳng file JSON (rất dài, dễ đọc sót).
-- Sửa: \`text\` (đổi chữ), \`style\` (font/màu/cỡ, một hay nhiều đoạn hoặc all), \`time\` (dời/cắt), \`delete\` (xoá đoạn), \`add\` (thêm track chữ, âm thanh/SFX/nhạc, ảnh). Cú pháp đầy đủ: \`${NODE} "${DRAFT_TOOL}" help\`; định dạng track cho \`add\`: \`${NODE} "${BUILD_TOOL}" help\`. Mỗi lệnh sửa tự kiểm tra và không lưu nếu làm hỏng project, nên khi lệnh báo lỗi hãy đọc lỗi và đổi cách làm, đừng ép sửa JSON cho bằng được.
-- Chỉ khi việc cần làm không lệnh nào làm được (hiệu ứng, keyframe, chuyển cảnh, B-roll video...) mới sửa thẳng \`${projectSummary.draftFile}\`: giữ nguyên mọi id và tham chiếu, đơn vị thời gian là micro giây; sửa xong chạy \`check\` rồi \`sync\` (đồng bộ các bản sao CapCut giữ).
+- Xem timeline: \`${NODE} "${DRAFT_TOOL}" timeline "${thread.project_path}"\`. LUÔN chạy lệnh này trước khi trả lời về project hay sửa nó: in từng track, từng đoạn kèm mã đoạn, mốc giây, chữ, font, màu, tên file, chuyển cảnh, animation, hiệu ứng. Đừng đọc thẳng file JSON (rất dài, dễ đọc sót).
+- Tài nguyên editor có sẵn: \`${NODE} "${DRAFT_TOOL}" assets "${thread.project_path}"\`. LUÔN chạy trước khi thêm chữ, SFX, nhạc, chuyển cảnh, animation, hiệu ứng: liệt kê (1) tài nguyên trong project này, (2) bảng Media gồm cả file editor đã nhập nhưng chưa kéo vào timeline, (3) bộ editor hay dùng thống kê từ các project CapCut khác trên máy, kèm mã đoạn mẫu, (4) preset chữ editor đã lưu.
+- Thêm theo đúng kiểu editor: \`clone\` (chép một đoạn mẫu kèm font, màu, animation, hiệu ứng sang mốc mới, đổi chữ được; mẫu ở project khác thì thêm \`--from\`), \`transition\` (gắn chuyển cảnh của đoạn mẫu), \`animation\` (gắn animation của đoạn mẫu), \`preset\` (áp preset chữ editor đã lưu trong CapCut; chữ mới theo preset thì clone một đoạn chữ rồi áp preset).
+- Sửa: \`text\` (đổi chữ), \`style\` (font/màu/cỡ, một hay nhiều đoạn hoặc all), \`time\` (dời/cắt), \`delete\` (xoá đoạn), \`add\` (thêm track chữ, âm thanh, ảnh, video B-roll từ file mới; chữ/âm thanh chỉ khi không có mẫu nào để clone). Chèn B-roll luôn dùng \`add\`, không tự viết script ghi video vào JSON (dễ sai kích thước clip quay dọc). Cú pháp đầy đủ: \`${NODE} "${DRAFT_TOOL}" help\`; định dạng track cho \`add\`: \`${NODE} "${BUILD_TOOL}" help\`. Mỗi lệnh sửa tự kiểm tra và không lưu nếu làm hỏng project, nên khi lệnh báo lỗi hãy đọc lỗi và đổi cách làm, đừng ép sửa JSON cho bằng được.
+- Chỉ khi việc cần làm không lệnh nào làm được (keyframe, mask...) mới sửa thẳng \`${projectSummary.draftFile}\`: giữ nguyên mọi id và tham chiếu, đơn vị thời gian là micro giây; sửa xong chạy \`check\` rồi \`sync\` (đồng bộ các bản sao CapCut giữ).
 
 Quy tắc bắt buộc:
-1. Không xoá hay ghi đè file video/audio gốc của editor. File tạm chỉ ghi vào thư mục làm việc.
-2. Hệ thống đã sao lưu project trước lượt này (editor hoàn tác được 1 click) và tự kiểm tra sau lượt: nếu project bị hỏng, hệ thống tự khôi phục về trước lượt và báo editor.
-3. Nếu editor chỉ hỏi/kiểm tra thông tin, chỉ đọc và trả lời, KHÔNG sửa.
-4. Sửa xong, chạy lại \`timeline\` để tự kiểm chứng kết quả đúng ý editor trước khi báo cáo.`;
+1. Dùng đúng tài nguyên editor đã có, theo thứ tự: trong project này → bảng Media → preset chữ và bộ hay dùng ở project khác → kho chung của team. Không tự chọn SFX, nhạc, font, chuyển cảnh, hiệu ứng mới khi editor đã có loại tương tự; nếu phải dùng thứ editor chưa từng dùng, nói rõ trong báo cáo.
+2. Không xoá hay ghi đè file video/audio gốc của editor. File tạm chỉ ghi vào thư mục làm việc.
+3. Hệ thống đã sao lưu project trước lượt này (editor hoàn tác được 1 click) và tự kiểm tra sau lượt: nếu project bị hỏng, hệ thống tự khôi phục về trước lượt và báo editor.
+4. Nếu editor chỉ hỏi/kiểm tra thông tin, chỉ đọc và trả lời, KHÔNG sửa.
+5. Sửa xong, chạy lại \`timeline\` để tự kiểm chứng kết quả đúng ý editor trước khi báo cáo.`;
   }
 
   const historyBlock = formatHistoryBlock(recentHistory);
@@ -242,7 +250,7 @@ Công cụ media (python: ${py}; mọi file tạm ghi vào \`${workDir}\`):
 - Thông số file: \`ffprobe\`; cắt/ghép/chuyển định dạng nhanh: \`ffmpeg\`.
 
 Tài nguyên dùng chung của team:
-- Kho tài nguyên chung (\`fonts\`, \`sfx\`, \`music\`): \`${SHARED_ASSETS}\`. Khi thêm font/SFX/nhạc, chọn từ đây (liệt kê thư mục để xem có gì) thay vì đoán tên file.
+- Kho tài nguyên chung (\`fonts\`, \`sfx\`, \`music\`): \`${SHARED_ASSETS}\`. Khi đang sửa project CapCut có sẵn, chỉ dùng kho này khi lệnh \`assets\` không có thứ cần (hoặc editor yêu cầu); khi chưa gắn project thì chọn từ đây (liệt kê thư mục để xem có gì) thay vì đoán tên file.
 - Các style/skill hiện có (đọc SKILL.md khi editor muốn áp style, hoặc hỏi về quy chuẩn của style đó):
 ${skillsLine}
 
@@ -428,6 +436,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
       messages: messages.map((m) => ({
         ...m,
         runner: m.runner || null,
+        queued: Boolean(m.queued),
         steps: parseJsonArray(m.steps),
         attachments: parseAttachments(m.attachments).map((a) => ({
           name: a.name,
@@ -542,14 +551,49 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
   function sendMessage(id, rawText, attachments = []) {
     const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(id);
     if (!thread) throw new ChatError(404, 'Không tìm thấy cuộc trò chuyện.');
-    if (thread.status === 'running' || activeRuns.has(thread.id)) {
-      throw new ChatError(409, 'AI đang trả lời, vui lòng chờ xong hoặc bấm Dừng.');
+    const ownText = String(rawText ?? '').trim();
+    const ownAttachments = Array.isArray(attachments) ? attachments : [];
+    if (ownText.length > 20_000) throw new ChatError(400, 'Tin nhắn quá dài.');
+    const running = thread.status === 'running' || activeRuns.has(thread.id);
+    if (!ownText && !ownAttachments.length && (running || !queuedCount(thread.id))) {
+      throw new ChatError(400, 'Hãy nhập nội dung tin nhắn hoặc đính kèm file.');
     }
-    const text = String(rawText ?? '').trim();
-    const cleanAttachments = Array.isArray(attachments) ? attachments : [];
-    if (!text && !cleanAttachments.length) throw new ChatError(400, 'Hãy nhập nội dung tin nhắn hoặc đính kèm file.');
-    if (text.length > 20_000) throw new ChatError(400, 'Tin nhắn quá dài.');
+    if (running) {
+      // Picked up automatically once the current turn finishes well.
+      db.prepare('INSERT INTO chat_messages (thread_id, role, text, attachments, queued) VALUES (?, ?, ?, ?, 1)').run(
+        thread.id, 'user', ownText, JSON.stringify(ownAttachments));
+      return getThread(thread.id);
+    }
+    // Messages left waiting after an error or Stop go out together with this one; empty text just sends them.
+    const queued = takeQueue(thread.id);
+    const text = [...queued.map((m) => m.text), ownText].filter(Boolean).join('\n\n');
+    const cleanAttachments = [...queued.flatMap((m) => parseAttachments(m.attachments)), ...ownAttachments];
+    startTurn(thread, text, cleanAttachments);
+    return getThread(thread.id);
+  }
 
+  const queuedCount = (threadId) => db.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE thread_id = ? AND queued = 1').get(threadId).n;
+
+  function takeQueue(threadId) {
+    const rows = db.prepare('SELECT * FROM chat_messages WHERE thread_id = ? AND queued = 1 ORDER BY id').all(threadId);
+    if (rows.length) db.prepare('DELETE FROM chat_messages WHERE thread_id = ? AND queued = 1').run(threadId);
+    return rows;
+  }
+
+  function removeQueued(threadId, messageId) {
+    const info = db.prepare('DELETE FROM chat_messages WHERE id = ? AND thread_id = ? AND queued = 1').run(messageId, threadId);
+    if (!info.changes) throw new ChatError(404, 'Tin nhắn này không còn trong hàng chờ.');
+    return getThread(threadId);
+  }
+
+  function runQueue(threadId) {
+    const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(threadId);
+    const queued = takeQueue(threadId);
+    if (!thread || !queued.length) return;
+    startTurn(thread, queued.map((m) => m.text).filter(Boolean).join('\n\n'), queued.flatMap((m) => parseAttachments(m.attachments)));
+  }
+
+  function startTurn(thread, text, cleanAttachments) {
     const msgCount = db.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE thread_id = ?').get(thread.id).n;
     const isDefaultTitle = thread.title === 'Cuộc trò chuyện mới' || (thread.project_name && thread.title === `Sửa ${thread.project_name}`);
     const nextTitle = msgCount === 0 && isDefaultTitle ? makeTitleFromMessage(text, cleanAttachments) : thread.title;
@@ -580,7 +624,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
 
     const useSession = !forceFresh && thread.session_id ? thread.session_id : null;
     const recentHistory = !useSession
-      ? db.prepare(`SELECT role, text, attachments, runner FROM chat_messages WHERE thread_id = ? ORDER BY id DESC LIMIT ${HISTORY_LIMIT + 1}`).all(thread.id).slice(1).reverse()
+      ? db.prepare(`SELECT role, text, attachments, runner FROM chat_messages WHERE thread_id = ? AND queued = 0 ORDER BY id DESC LIMIT ${HISTORY_LIMIT + 1}`).all(thread.id).slice(1).reverse()
       : [];
     const snap = reuseSnap ?? (thread.project_path ? snapshotDraft(thread.id, thread.project_path) : null);
     // Only a resumed session can hold a stale read of the draft; a fresh prompt carries the current summary.
@@ -744,6 +788,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
         WHERE id = ?
       `).run(sessionId, thread.id);
       emit(thread.id, 'done', { status: 'idle' });
+      runQueue(thread.id);
     };
 
     child.on('error', (err) => finish(err, null));
@@ -862,14 +907,14 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
     const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(id);
     if (!thread) throw new ChatError(404, 'Không tìm thấy cuộc trò chuyện.');
     if (thread.status === 'running' || activeRuns.has(thread.id)) throw new ChatError(409, 'AI đang trả lời, vui lòng chờ xong hoặc bấm Dừng.');
-    const lastUser = db.prepare("SELECT * FROM chat_messages WHERE thread_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1").get(thread.id);
+    const lastUser = db.prepare("SELECT * FROM chat_messages WHERE thread_id = ? AND role = 'user' AND queued = 0 ORDER BY id DESC LIMIT 1").get(thread.id);
     if (!lastUser) throw new ChatError(400, 'Chưa có tin nhắn nào để làm lại.');
     const attachments = parseAttachments(lastUser.attachments);
     const text = newText === undefined || newText === null ? lastUser.text : String(newText).trim();
     if (!text && !attachments.length) throw new ChatError(400, 'Hãy nhập nội dung tin nhắn.');
     if (text.length > 20_000) throw new ChatError(400, 'Tin nhắn quá dài.');
 
-    const later = db.prepare('SELECT * FROM chat_messages WHERE thread_id = ? AND id > ? ORDER BY id ASC').all(thread.id, lastUser.id);
+    const later = db.prepare('SELECT * FROM chat_messages WHERE thread_id = ? AND id > ? AND queued = 0 ORDER BY id ASC').all(thread.id, lastUser.id);
     const backup = later.find((m) => m.backup_path && !m.restored_at && fs.existsSync(m.backup_path))?.backup_path;
     if (backup) {
       if (isCapcutRunning()) throw new ChatError(409, 'CapCut đang mở. Câu trả lời trước đã sửa project, hãy đóng CapCut để hệ thống hoàn tác trước khi làm lại.');
@@ -879,7 +924,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
       syncCopies(thread.project_path);
     }
     for (const m of later) if (m.backup_path) fs.rmSync(m.backup_path, { force: true });
-    db.prepare('DELETE FROM chat_messages WHERE thread_id = ? AND id > ?').run(thread.id, lastUser.id);
+    db.prepare('DELETE FROM chat_messages WHERE thread_id = ? AND id > ? AND queued = 0').run(thread.id, lastUser.id);
     db.prepare('UPDATE chat_messages SET text = ? WHERE id = ?').run(text, lastUser.id);
     // A fresh session: the resumed one still remembers the answer being replaced.
     db.prepare(`
@@ -940,6 +985,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
     updateThread,
     deleteThread,
     sendMessage,
+    removeQueued,
     retryLast,
     cancel,
     undoMessage,

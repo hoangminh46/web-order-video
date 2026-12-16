@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildDraft } from '../src/capcut.js';
-import { addTracks, checkDraft, DraftError, isEncryptedDraft, readDraft, removeSegment, setText, setTime, styleText, syncCopies, timelineText, writeDraft } from '../src/capcut-draft.js';
+import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, cloneSegment, DraftError, isEncryptedDraft, readDraft, removeSegment, setText, setTime, styleText, syncCopies, textPresets, timelineText, writeDraft } from '../src/capcut-draft.js';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FONT = path.join(APP, 'assets', 'shared', 'fonts', 'Montserrat-Bold.otf');
@@ -96,7 +96,33 @@ test('add moves builder-made text and audio layers onto the existing timeline', 
   assert.equal(d.tracks.length, before + 2);
   assert.deepEqual(checkDraft(d), []);
   assert.equal(d.duration, 7_000_000);
-  assert.throws(() => addTracks(d, { tracks: [{ type: 'video', items: [] }] }, probe), /chỉ thêm track text, audio, image/);
+  assert.throws(() => addTracks(d, { tracks: [{ type: 'effect', items: [] }] }, probe), /chỉ thêm track text, audio, image, video/);
+});
+
+test('add puts a rotated camera clip on as a portrait overlay, not a landscape main track', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-rot-'));
+  try {
+    // Stored 64x36 with a 90° display tag, like portrait footage from a Sony camera.
+    const clip = path.join(dir, 'rot.mp4');
+    const flat = path.join(dir, 'flat.mp4');
+    for (const args of [['-f', 'lavfi', '-i', 'color=red:s=64x36:d=1', flat], ['-display_rotation', '90', '-i', flat, '-c', 'copy', clip]]) {
+      const r = spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]);
+      assert.equal(r.status, 0, String(r.stderr));
+    }
+    const d = sampleDraft();
+    const mainId = d.tracks[0].id;
+    addTracks(d, { tracks: [{ type: 'video', items: [{ file: clip, at: 3, dur: 1 }] }] });
+    const track = d.tracks.at(-1);
+    assert.equal(track.type, 'video');
+    assert.equal(track.flag, 2);
+    assert.equal(track.segments.length, 1);
+    assert.equal(d.tracks[0].id, mainId);
+    const mat = d.materials.videos.find((m) => m.id === track.segments[0].material_id);
+    assert.deepEqual([mat.width, mat.height], [36, 64]);
+    assert.deepEqual(checkDraft(d), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('writing keeps every timeline copy CapCut holds identical; encrypted files are refused', () => {
@@ -140,5 +166,112 @@ test('the CLI refuses an edit that would break the project and leaves the file u
     assert.match(spawnSync(process.execPath, [CLI, 'timeline', dir], { encoding: 'utf8' }).stdout, /chữ "Chữ mới"/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Two sibling projects: B carries the editor's transition and text animation, A borrows them.
+function siblingProjects() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-assets-'));
+  const b = buildDraft({
+    canvas: [1080, 1920],
+    font: FONT,
+    tracks: [
+      { type: 'video', items: [{ file: 'C:/media/a.mp4', at: 0, dur: 3 }, { file: 'C:/media/b.mp4', at: 3, dur: 3 }] },
+      { type: 'text', items: [{ text: 'Tiêu đề', at: 0, dur: 2, x: 540, y: 300, in: 'Trượt lên', loop: 'Bật lên' }] },
+      { type: 'audio', items: [{ file: 'C:/media/ting.mp3', at: 1, dur: 1 }] },
+    ],
+  }, probe);
+  const tr = { id: 'TR-1', type: 'transition', name: 'Glare II', duration: 500000, is_overlap: true, path: '' };
+  b.materials.transitions = [tr];
+  b.tracks[0].segments[0].extra_material_refs.push(tr.id);
+  b.materials.material_animations[0].animations[1].type = 'loop'; // the template only ships in-animations
+  fs.mkdirSync(path.join(root, 'A'));
+  fs.mkdirSync(path.join(root, 'B'));
+  fs.writeFileSync(path.join(root, 'A', 'draft_content.json'), JSON.stringify(sampleDraft()));
+  fs.writeFileSync(path.join(root, 'B', 'draft_content.json'), JSON.stringify(b));
+  return { root, a: path.join(root, 'A'), b };
+}
+
+test('timeline and assets show transitions, animations and what other projects use', () => {
+  const { root, a, b } = siblingProjects();
+  try {
+    const tl = timelineText(b);
+    assert.match(tl, /chuyển cảnh "Glare II"/);
+    assert.match(tl, /animation vào "Trượt lên" · animation lặp "Bật lên"/);
+    const report = assetsText(a, { appRoot: path.join(root, 'no-app') });
+    assert.match(report, /âm thanh: "s\.mp3" ×1/);
+    assert.match(report, /thống kê 1 project/);
+    assert.match(report, /"Glare II" — 1 project · mẫu: --from "B" /);
+    // Projects pointing at files inside the app were built by it, so their picks are not the editor's.
+    assert.match(assetsText(a, { appRoot: 'C:/media' }), /thống kê 0 project .*bỏ qua 1 project/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('clone copies a segment with its look to a new time; transition and animation attach from another project', () => {
+  const d = sampleDraft();
+  const { root, b } = siblingProjects();
+  fs.rmSync(root, { recursive: true, force: true });
+  const title = b.tracks[1].segments[0];
+  const r = cloneSegment(d, b, title.id.slice(0, 8), { start: 4, dur: 1, text: 'Giảm 50%' });
+  assert.deepEqual(checkDraft(d), []);
+  const tl = timelineText(d);
+  assert.match(tl, new RegExp(`${r.id}  4\\.00–5\\.00s  chữ "Giảm 50%".*animation vào "Trượt lên"`));
+  const holder = d.materials.material_animations.find((m) => d.tracks.flatMap((t) => t.segments).find((s) => s.id.startsWith(r.id)).extra_material_refs.includes(m.id));
+  assert.equal(holder.animations.find((x) => x.type === 'loop').duration, 1_000_000, 'a full-length loop follows the new length');
+  assert.ok(!d.materials.material_animations.some((m, i, all) => all.indexOf(m) !== i));
+
+  const sfx = d.tracks.find((t) => t.type === 'audio').segments[0];
+  const again = cloneSegment(d, null, sfx.id.slice(0, 8), { start: 3 });
+  assert.equal(d.tracks[again.track], d.tracks.find((t) => t.type === 'audio'), 'same-project SFX stays on its own track');
+
+  const clip = d.tracks[0].segments[0];
+  attachFrom(d, b, clip.id.slice(0, 8), b.tracks[0].segments[0].id.slice(0, 8), 'transition');
+  attachFrom(d, b, clip.id.slice(0, 8), b.tracks[0].segments[0].id.slice(0, 8), 'transition');
+  assert.equal(clip.extra_material_refs.filter((id) => d.materials.transitions.some((m) => m.id === id)).length, 1, 'a second transition replaces the first');
+  assert.deepEqual(checkDraft(d), []);
+  assert.throws(() => attachFrom(d, b, clip.id.slice(0, 8), title.id.slice(0, 8), 'animation'), DraftError);
+  attachFrom(d, b, textSegs(d)[0].id.slice(0, 8), title.id.slice(0, 8), 'animation');
+  assert.match(timelineText(d), /chữ "Xin chào".*animation vào "Trượt lên"/);
+});
+
+test('text presets saved in CapCut are listed and applied: font, colour, size, stroke, shadow, position', () => {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-preset-'));
+  try {
+    const project = path.join(userData, 'Projects', 'com.lveditor.draft', 'A');
+    fs.mkdirSync(project, { recursive: true });
+    fs.writeFileSync(path.join(project, 'draft_content.json'), JSON.stringify(sampleDraft()));
+    const cache = path.join(userData, 'Cache', 'onlineMaterial');
+    fs.mkdirSync(cache, { recursive: true });
+    const preset = {
+      name: 'MÀU SHOP', content: 'REVIEW', type: 1,
+      resources: [{ file_path: FONT.replaceAll('\\', '/'), panel: 'fonts', resource_id: '123' }],
+      style: { font_name: 'Montserrat', color: '#ff3e00', font_size: 15, border_item_checked: true, border_color: '#ffffff', border_width: 0.06,
+        shadow_checked: false, alignment: 1, letter_spacing: 0.1, position_size_checked: true, scale_x: 0.9, scale_y: 0.9, transform_x: 0, transform_y: 0.7 },
+    };
+    fs.writeFileSync(path.join(cache, '999MÀU SHOP.textpreset'), JSON.stringify(preset));
+    fs.writeFileSync(path.join(cache, 'broken.textpreset'), '{');
+
+    // The project's own CapCut folder comes first; this machine's real CapCut presets may follow.
+    assert.equal(textPresets(project)[0].name, 'MÀU SHOP');
+    assert.match(assetsText(project), /Preset chữ [\s\S]*"MÀU SHOP" · Montserrat · #ff3e00 · cỡ 15 · viền #ffffff/);
+
+    const d = readDraft(project).data;
+    const [first, second] = textSegs(d);
+    const before = structuredClone(second.clip.transform);
+    applyPreset(d, first.id.slice(0, 8), preset);
+    applyPreset(d, second.id.slice(0, 8), preset, { keepPosition: true });
+    assert.deepEqual(checkDraft(d), []);
+    const st = contentOf(d, first).styles[0];
+    assert.deepEqual(st.fill.content.solid.color, [1, 62 / 255, 0].map((c) => Math.round(c * 1000) / 1000));
+    assert.equal(st.size, 15);
+    assert.equal(st.strokes[0].width, 0.06);
+    assert.equal(st.shadows, undefined);
+    assert.deepEqual(first.clip.transform, { x: 0, y: 0.7 });
+    assert.deepEqual(second.clip.transform, before, '--keep-position leaves the text where it was');
+    assert.match(timelineText(d), /chữ "Xin chào" · Montserrat · #FF3E00 · cỡ 15/);
+  } finally {
+    fs.rmSync(userData, { recursive: true, force: true });
   }
 });

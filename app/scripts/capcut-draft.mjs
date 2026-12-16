@@ -3,12 +3,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { capcutRunning } from '../src/capcut.js';
-import { addTracks, checkDraft, DraftError, readDraft, removeSegment, setText, setTime, styleText, syncCopies, timelineText, writeDraft } from '../src/capcut-draft.js';
+import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, cloneSegment, DraftError, readDraft, removeSegment, setText, setTime, styleText, sourceProject, syncCopies, textPresets, timelineText, writeDraft } from '../src/capcut-draft.js';
 
 const HELP = `Đọc và sửa project CapCut có sẵn. <project> là thư mục project (chứa draft_content.json).
 Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy từ lệnh timeline.
 
-  timeline <project>                      Xem toàn bộ timeline: track, đoạn, mốc giây, chữ, file, font, màu.
+  timeline <project>                      Xem toàn bộ timeline: track, đoạn, mốc giây, chữ, file, font, màu,
+                                          chuyển cảnh, animation, hiệu ứng gắn trên từng đoạn.
+  assets <project>                        Tài nguyên editor có sẵn: (1) trong project, (2) bảng Media (cả file chưa
+                                          kéo vào timeline), (3) bộ hay dùng thống kê từ các project CapCut khác,
+                                          (4) preset chữ editor đã lưu trong CapCut.
   check <project>                         Kiểm tra file project có lỗi không.
   text <project> <mã> "<chữ mới>"         Đổi nội dung một đoạn chữ (giữ font/màu/vị trí; phụ đề tự chia lại mốc từng từ).
   style <project> <mã,mã,...|all> [--font file.ttf] [--color #RRGGBB] [--size n]
@@ -16,18 +20,33 @@ Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy 
   time <project> <mã> [--start s] [--dur s] [--from s]
                                           Dời/cắt đoạn. --from: giây bắt đầu lấy trong file nguồn (video/âm thanh).
   delete <project> <mã>                   Xoá một đoạn.
-  add <project> <plan.json>               Thêm track mới (text, audio, image) lên trên cùng.
+  clone <project> <mã mẫu> --start s [--dur s] [--text "..."] [--from <project mẫu>]
+                                          Chép y nguyên một đoạn có sẵn (chữ, SFX/nhạc, sticker, hiệu ứng, B-roll) kèm
+                                          font, màu, animation, hiệu ứng của nó, đặt vào mốc mới. --from: lấy mẫu từ
+                                          project khác (tên project trong cùng thư mục CapCut, hoặc đường dẫn).
+  transition <project> <mã đoạn> <mã mẫu> [--from <project mẫu>]
+                                          Gắn chuyển cảnh của đoạn mẫu vào cuối đoạn video (thay chuyển cảnh cũ).
+  animation <project> <mã đoạn> <mã mẫu> [--from <project mẫu>]
+                                          Gắn bộ animation (vào/ra/lặp) của đoạn mẫu cho đoạn cùng loại (thay cái cũ).
+  preset <project> <mã,mã,...|all> "<tên preset>" [--keep-position]
+                                          Áp preset chữ của editor (font, màu, cỡ, viền, bóng, căn lề, giãn chữ; cả vị
+                                          trí/tỉ lệ nếu preset có lưu, trừ khi --keep-position). Chữ mới theo preset:
+                                          clone một đoạn chữ rồi áp preset cho đoạn vừa tạo.
+  add <project> <plan.json>               Thêm track mới (text, audio, image, video B-roll) lên trên cùng.
                                           plan.json: { "font": "...ttf", "tracks": [...] } đúng định dạng track của
                                           "node capcut.mjs help" (x, y, size tính bằng px trên khung hình).
   sync <project>                          Chép file draft chính sang các bản sao CapCut giữ (sau khi sửa JSON bằng tay).
 
 Mọi lệnh sửa: từ chối khi CapCut đang mở, và không lưu nếu thao tác làm hỏng project.`;
 
+const BOOL_FLAGS = new Set(['--keep-position']);
+
 function flags(args) {
   const out = {};
   const rest = [];
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i].startsWith('--')) out[args[i].slice(2)] = args[(i += 1)];
+    if (BOOL_FLAGS.has(args[i])) out[args[i].slice(2)] = true;
+    else if (args[i].startsWith('--')) out[args[i].slice(2)] = args[(i += 1)];
     else rest.push(args[i]);
   }
   return { out, rest };
@@ -50,7 +69,26 @@ const dir = project ? path.resolve(project) : null;
 try {
   const { out, rest } = flags(args);
   if (command === 'timeline') console.log(timelineText(readDraft(dir).data));
-  else if (command === 'check') {
+  else if (command === 'assets') console.log(assetsText(dir));
+  else if (command === 'clone') {
+    const src = sourceProject(dir, out.from);
+    edit(dir, (d) => {
+      const r = cloneSegment(d, src, rest[0], out);
+      return [`Đã thêm đoạn ${r.id} ở track ${r.track}.`, ...r.notes].join(' ');
+    });
+  } else if (command === 'transition' || command === 'animation') {
+    const src = sourceProject(dir, out.from);
+    edit(dir, (d) => attachFrom(d, src, rest[0], rest[1], command));
+  } else if (command === 'preset') {
+    const want = rest.slice(1).join(' ').trim().toLowerCase();
+    const presets = textPresets(dir);
+    const preset = presets.find((p) => p.name.toLowerCase() === want);
+    if (!preset) throw new DraftError(`Không có preset "${rest.slice(1).join(' ')}". Có: ${presets.map((p) => `"${p.name}"`).join(', ') || '(chưa có preset nào)'}.`);
+    edit(dir, (d) => {
+      const r = applyPreset(d, rest[0], preset, { keepPosition: Boolean(out['keep-position']) });
+      return [`Đã áp preset "${preset.name}" cho ${r.count} đoạn chữ.`, ...r.notes].join(' ');
+    });
+  } else if (command === 'check') {
     const errors = checkDraft(readDraft(dir).data);
     console.log(errors.length ? `Có ${errors.length} lỗi:\n${errors.map((e) => `- ${e}`).join('\n')}` : 'Không có lỗi.');
     if (errors.length) process.exitCode = 1;

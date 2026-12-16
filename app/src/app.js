@@ -16,6 +16,7 @@ import { HEX_COLOR_RE, LEARN_STYLE, adminStylesMap, deleteSkill, getSkillDetail,
 import { checkSystem } from './system-check.js';
 import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
+import { locateFolder } from './folder-locate.js';
 import { createMotionQueue } from './motion.js';
 import { createRenderQueue, planPathOf } from './render-queue.js';
 import { createWorker, orderDir } from './worker.js';
@@ -199,7 +200,7 @@ function markTime(value, field) {
   return seconds;
 }
 
-function pickFolderNative() {
+function pickFolderNative(title = 'Chon thu muc kho source') {
   return new Promise((resolve, reject) => {
     let cmd;
     let args;
@@ -212,7 +213,7 @@ function pickFolderNative() {
           + '$owner = New-Object System.Windows.Forms.Form; '
           + '$owner.TopMost = $true; $owner.StartPosition = "Manual"; $owner.Location = New-Object System.Drawing.Point(-32000,-32000); $owner.ShowInTaskbar = $false; $owner.Show(); '
           + '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; '
-          + '$dlg.Description = "Chon thu muc kho source"; '
+          + `$dlg.Description = "${title}"; `
           + 'if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($dlg.SelectedPath) }; '
           + '$owner.Close(); $owner.Dispose()',
       ];
@@ -220,14 +221,14 @@ function pickFolderNative() {
       cmd = 'osascript';
       args = [
         '-e', 'try',
-        '-e', 'POSIX path of (choose folder with prompt "Chọn thư mục kho source")',
+        '-e', `POSIX path of (choose folder with prompt "${title}")`,
         '-e', 'on error number -128',
         '-e', 'return ""',
         '-e', 'end try',
       ];
     } else {
       cmd = 'zenity';
-      args = ['--file-selection', '--directory', '--title=Chọn thư mục kho source'];
+      args = ['--file-selection', '--directory', `--title=${title}`];
     }
     execFile(cmd, args, { timeout: 120_000, windowsHide: true }, (err, stdout) => {
       if (err) {
@@ -1411,6 +1412,26 @@ export function createApp(config) {
     return next();
   };
 
+  // Native folder dialog on the server's screen: the app runs on the editor's own machine.
+  api.post('/chats/pick-folder', async (req, res) => {
+    if (!isLocal(req)) throw new HttpError(403, 'Chỉ chọn được thư mục khi mở web trên chính máy chạy server.');
+    const picked = await pickFolderNative('Chon thu muc gui cho AI');
+    res.json(picked ? { cancelled: false, path: picked } : { cancelled: true });
+  });
+
+  // Browsers hide the path of a dropped folder; find it on this machine from its name and a few of its children.
+  api.post('/chats/locate-folder', async (req, res) => {
+    if (!isLocal(req)) throw new HttpError(403, 'Chỉ tìm được thư mục khi mở web trên chính máy chạy server.');
+    const name = String(req.body?.name ?? '').trim();
+    if (!name || /[\\/]/.test(name)) throw new HttpError(400, 'Tên thư mục không hợp lệ.');
+    const children = (Array.isArray(req.body?.children) ? req.body.children : []).slice(0, 50).map((c) => ({
+      name: String(c?.name ?? ''),
+      dir: Boolean(c?.dir),
+      size: Number.isFinite(c?.size) ? c.size : undefined,
+    })).filter((c) => c.name && !/[\\/]/.test(c.name));
+    res.json({ matches: await locateFolder({ name, children }) });
+  });
+
   api.post('/chats/:id/messages', (req, res, next) => {
     // Validate thread exists before accepting multipart bytes onto disk.
     chats.getThread(Number(req.params.id));
@@ -1424,10 +1445,28 @@ export function createApp(config) {
       mime: f.mimetype || '',
       kind: attachmentKind(f.originalname, f.mimetype || ''),
     }));
-    try {
-      res.status(202).json(chats.sendMessage(Number(req.params.id), req.body?.text, uploaded));
-    } catch (err) {
+    const cleanup = () => {
       for (const f of uploaded) fs.rmSync(f.path, { force: true });
+    };
+    // Folders picked with the native dialog are linked in place, not copied.
+    let linked = [];
+    try {
+      const raw = req.body?.folders ? JSON.parse(req.body.folders) : [];
+      linked = (Array.isArray(raw) ? raw : []).map((p) => {
+        const dir = path.resolve(String(p));
+        if (!path.isAbsolute(String(p)) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+          throw new HttpError(400, `Không tìm thấy thư mục: ${p}`);
+        }
+        return { name: path.basename(dir) || dir, path: dir, kind: 'folder', linked: true };
+      });
+    } catch (err) {
+      cleanup();
+      throw err instanceof HttpError ? err : new HttpError(400, 'Danh sách thư mục không hợp lệ.');
+    }
+    try {
+      res.status(202).json(chats.sendMessage(Number(req.params.id), req.body?.text, [...uploaded, ...linked]));
+    } catch (err) {
+      cleanup();
       throw err;
     }
   });
@@ -1462,6 +1501,10 @@ export function createApp(config) {
   api.post('/chats/:id/cancel', (req, res) => {
     chats.cancel(Number(req.params.id));
     res.json(chats.getThread(Number(req.params.id)));
+  });
+
+  api.delete('/chats/:id/queue/:msgId', (req, res) => {
+    res.json(chats.removeQueued(Number(req.params.id), Number(req.params.msgId)));
   });
 
   api.post('/chats/:id/retry', (req, res) => {

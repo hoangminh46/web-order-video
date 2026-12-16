@@ -3507,6 +3507,9 @@ button.chat-quick-card:hover .chat-quick-arrow {
   color: var(--faint);
 }
 .chat-bubble.is-user .chat-msg-foot { justify-content: flex-end; color: var(--muted); }
+.chat-msg.is-queued .chat-bubble { opacity: .7; border-style: dashed; }
+.chat-queued-tag { font-style: italic; }
+.chat-queued-note { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 
 button.chat-copy-btn {
   min-height: 26px;
@@ -3717,6 +3720,9 @@ button.chat-attach-btn:hover:not(:disabled) {
   background: var(--teal-bg);
 }
 button.chat-attach-btn .icon { width: 14px; height: 14px; }
+/* The composer sits at the bottom of the page, so the menu opens upward. */
+.chat-attach-menu { top: auto; bottom: calc(100% + 7px); width: max-content; }
+.chat-attach-menu .icon { width: 15px; height: 15px; flex: none; color: var(--teal-dark); }
 
 .chat-composer-box.is-dragover {
   border-style: dashed;
