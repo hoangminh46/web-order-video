@@ -37,6 +37,16 @@ BGM = {
     "happy": _resolve_asset("music/happy_upbeat.mp3", "music/bltk/happy_upbeat.mp3"),
     "sunshine": _resolve_asset("music/sunshine_in_your_eyes.mp3", "music/bltk/sunshine_in_your_eyes.mp3"),
 }
+# The editor's own BLTK track ("Product reveal" from the CapCut library): shared copy first, else CapCut's music cache.
+_REVEAL_ID = "64d1409f8404a4d9b83f29ea32927ad5.mp3"
+_REVEAL = next((p for p in [
+    _resolve_asset("music/product_reveal.mp3", "music/bltk/product_reveal.mp3"),
+    os.path.expanduser(f"~/Movies/CapCut/User Data/Cache/music/{_REVEAL_ID}"),
+    os.path.expanduser(f"~/Library/Containers/com.lemon.lvoverseas/Data/Movies/CapCut/User Data/Cache/music/{_REVEAL_ID}"),
+    os.path.join(os.environ["LOCALAPPDATA"], "CapCut", "User Data", "Cache", "music", _REVEAL_ID) if os.environ.get("LOCALAPPDATA") else "",
+] if p and os.path.exists(p)), None)
+if _REVEAL:
+    BGM["reveal"] = _REVEAL.replace("\\", "/")
 
 COVER_DUR = 0.10  # exact 3 frames at 30fps
 # Picked per order on the order form; these are the defaults.
@@ -61,7 +71,7 @@ def _sanitize_utm(text, upper=True):
     return s.upper() if upper else s
 
 
-# Clean, modern SFX subset only (no cartoon/boxing/glitch sounds).
+# Clean, modern SFX subset plus the two punches the editor uses on BLTK (fire whoosh, boxing bell); no cartoon/glitch.
 _SFX_DIR = _resolve_dir("sfx/bltk", "sfx")
 _SFX = {
     "TAP": ("tap.mp3", 1.10),
@@ -72,6 +82,8 @@ _SFX = {
     "KIRARIN": ("kirarin2.mp3", 0.42),
     "TWINKLE": ("twinkle.mp3", 0.34),
     "SWIPE": ("swipe.mp3", 0.58),
+    "FIRE_WHOOSH": ("fire_whoosh.mp3", 0.80),
+    "BOXING_BELL": ("boxing_bell.mp3", 0.60),
 }
 S = {k: f"{_SFX_DIR}/{f}" for k, (f, _) in _SFX.items() if os.path.exists(f"{_SFX_DIR}/{f}")}
 SFX_VOL = {k: v for k, (_, v) in _SFX.items()}
@@ -418,8 +430,17 @@ def add_sfx(t, name, vol=None, dur=None, _auto=False):
     return it
 
 
-def music(name="corporate", src=0.0, vol=0.28, fade_in=0.0, fade_out=0.7, path=None):
-    """Upbeat corporate funk BGM ("corporate" default)."""
+def music(name=None, src=None, vol=None, fade_in=None, fade_out=None, path=None):
+    """BGM. Default = the editor's "Product reveal" (vol 0.40 from 21.6 s, fade 0.3/0.3 s) when found, else "corporate" 0.28."""
+    if name is None and path is None:
+        name = "reveal" if "reveal" in BGM else "corporate"
+        if name == "corporate":
+            WARN.append("BGM: 'Product reveal' not on this machine (CapCut music cache / shared music) -> using 'corporate'.")
+    reveal = name == "reveal" and path is None
+    src = (21.6 if reveal else 0.0) if src is None else src
+    vol = (0.40 if reveal else 0.28) if vol is None else vol
+    fade_in = (0.3 if reveal else 0.0) if fade_in is None else fade_in
+    fade_out = (0.3 if reveal else 0.7) if fade_out is None else fade_out
     p = (path or BGM.get(name, name)).replace("\\", "/")
     MUSIC.clear()
     MUSIC.update(make_music_item(p, src=src, volume=vol, fade_in=fade_in, fade_out=fade_out, choices=BGM))

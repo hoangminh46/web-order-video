@@ -344,6 +344,12 @@ test('each turn tells the AI when the draft was edited by hand or CapCut is open
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 2' } });
   const t2 = (await waitIdle(id)).messages.at(-1).text;
   assert.ok(t2.includes('sửa tay'), 'a hand edit is reported on the resumed turn');
+  const base = path.join(tmpDir, 'data', 'chat-backups', `thread-${id}`, 'after-turn');
+  assert.ok(t2.includes(`diff "${base}" "${projDir}"`), 'a hand edit asks the AI to diff and learn the habit');
+  assert.ok(t2.includes(path.join(tmpDir, 'data', 'editor-notes')));
+  assert.ok(!t1.includes(' diff "'), 'nothing to learn before the editor touched the project');
+  // The snapshot is the draft as this turn left it, i.e. with the editor's edit, so the next diff starts from here.
+  assert.equal(JSON.parse(fs.readFileSync(path.join(base, 'draft_content.json'), 'utf8')).duration, 16_000_000);
 
   capcutOpen = true;
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 3' } });
@@ -351,6 +357,7 @@ test('each turn tells the AI when the draft was edited by hand or CapCut is open
   capcutOpen = false;
   assert.ok(t3.includes('CapCut ĐANG MỞ'));
   assert.ok(!t3.includes('sửa tay'), 'an unchanged draft is not reported');
+  assert.ok(!t3.includes(' diff "'), 'an unchanged draft has nothing to learn');
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 
@@ -393,6 +400,15 @@ test('the first prompt points the AI at the CapCut and media tools', async () =>
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT' } });
   const prompt = (await waitIdle(id)).messages.at(-1).text;
   for (const tool of ['capcut-draft.mjs', 'timeline', 'assets', 'clone', 'bộ hay dùng', 'preset', 'transcribe_media.py', 'catalog_media.py']) assert.ok(prompt.includes(tool), tool);
+  // Client notes are seeded into the data folder, listed with how to recognise the client, and never overwritten.
+  const notesDir = path.join(tmpDir, 'data', 'editor-notes');
+  for (const f of ['chung.md', 'bltk-tbvs-inax.md', 'melia.md', 'bltk-gach.md', 'ke-chuyen.md']) assert.ok(prompt.includes(path.join(notesDir, f)), f);
+  assert.match(prompt, /Khóa thông minh MELIA.*nhận diện: /);
+  assert.match(prompt, /Không xoá thứ editor đã đặt trên timeline/);
+  fs.appendFileSync(path.join(notesDir, 'melia.md'), '\n- 17.12.26: điều trợ lý đã học\n');
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT' } });
+  await waitIdle(id);
+  assert.match(fs.readFileSync(path.join(notesDir, 'melia.md'), 'utf8'), /điều trợ lý đã học/);
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 

@@ -60,7 +60,8 @@ def main():
     for proj in glob.glob(os.path.join(drafts, "*")):
         if not os.path.isdir(proj):
             continue
-        p = next((os.path.join(proj, n) for n in names if os.path.isfile(os.path.join(proj, n))), None)
+        found = [os.path.join(proj, n) for n in names if os.path.isfile(os.path.join(proj, n))]
+        p = max(found, key=os.path.getmtime) if found else None  # a stale copy would hide the editor's latest choices
         if not p:
             continue
         try:

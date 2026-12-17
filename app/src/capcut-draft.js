@@ -14,13 +14,21 @@ const ADDABLE = new Set(['text', 'audio', 'image', 'video']);
 
 export class DraftError extends Error {}
 
+// CapCut on macOS saves into draft_info.json (root, or Timelines/<id>/) and can leave draft_content.json stale.
+// Reading the stale copy and syncing it back would wipe the editor's latest edits, so take the newest copy.
 export function findDraftFile(projectDir) {
   if (!projectDir || !fs.existsSync(projectDir)) return null;
-  for (const name of DRAFT_FILES) {
-    const file = path.join(projectDir, name);
-    if (fs.existsSync(file) && fs.statSync(file).isFile()) return file;
+  const isFile = (f) => fs.existsSync(f) && fs.statSync(f).isFile();
+  const files = DRAFT_FILES.map((n) => path.join(projectDir, n)).filter(isFile);
+  if (!files.length) return null;
+  const timelines = path.join(projectDir, 'Timelines');
+  if (fs.existsSync(timelines)) {
+    let id = null;
+    try { id = JSON.parse(fs.readFileSync(files[0], 'utf8')).id; } catch { /* encrypted or broken: root copies only */ }
+    if (id) files.push(...DRAFT_FILES.map((n) => path.join(timelines, String(id), n)).filter(isFile));
   }
-  return null;
+  // Ties keep list order, so an untouched project still opens the platform's usual file first.
+  return files.reduce((best, f) => (fs.statSync(f).mtimeMs > fs.statSync(best).mtimeMs ? f : best));
 }
 
 // Newer CapCut builds can save the draft encrypted; such a file is not JSON and must never be rewritten by us.
@@ -131,6 +139,30 @@ function describe(seg, entry) {
   return `${key} ${name}`;
 }
 
+const num = (v) => String(Math.round(v * 1000) / 1000);
+
+// Position (CapCut units: x = px/(W/2), y = -px/(H/2)), zoom and keyframes: what editors most often retouch by hand.
+function pose(seg) {
+  const out = [];
+  const { x = 0, y = 0 } = seg.clip?.transform ?? {};
+  if (Math.abs(x) > 1e-3 || Math.abs(y) > 1e-3) out.push(`vị trí ${num(x)},${num(y)}`);
+  const scale = seg.clip?.scale?.x ?? 1;
+  if (Math.abs(scale - 1) > 1e-3) out.push(`phóng ${num(scale)}`);
+  const kf = (seg.common_keyframes ?? []).reduce((n, k) => n + (k.keyframe_list?.length ?? 0), 0);
+  if (kf) out.push(`${kf} keyframe`);
+  return out;
+}
+
+// Lines of the timeline that differ between two states of a draft: '-' only before, '+' only now.
+export function timelineDiff(before, now) {
+  const a = timelineText(before).split('\n');
+  const b = timelineText(now).split('\n');
+  const inA = new Set(a);
+  const inB = new Set(b);
+  const out = [...a.filter((l) => !inB.has(l)).map((l) => `- ${l.trim()}`), ...b.filter((l) => !inA.has(l)).map((l) => `+ ${l.trim()}`)];
+  return out.length ? out.join('\n') : 'Không có khác biệt trên timeline.';
+}
+
 export function timelineText(data) {
   const index = materialIndex(data);
   const cc = data.canvas_config ?? {};
@@ -144,7 +176,8 @@ export function timelineText(data) {
     for (const s of segs) {
       const tr = s.target_timerange;
       const extras = attached(s, index).map((a) => `${a.kind} "${a.name}"`);
-      lines.push(`  ${s.id.slice(0, 8)}  ${sec(tr.start)}–${sec(tr.start + tr.duration)}s  ${describe(s, index.get(s.material_id))}${extras.length ? ` · ${extras.join(' · ')}` : ''}${s.visible === false ? ' (đang ẩn)' : ''}`);
+      const shape = pose(s);
+      lines.push(`  ${s.id.slice(0, 8)}  ${sec(tr.start)}–${sec(tr.start + tr.duration)}s  ${describe(s, index.get(s.material_id))}${extras.length ? ` · ${extras.join(' · ')}` : ''}${shape.length ? ` · ${shape.join(' · ')}` : ''}${s.visible === false ? ' (đang ẩn)' : ''}`);
     }
   });
   return lines.join('\n');
@@ -210,6 +243,17 @@ function mediaPanel(projectDir, data) {
 }
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export const footagePaths = (data) => (data.materials?.videos ?? []).map((m) => m.path).filter(Boolean);
+
+// Editing a project, footage comes only from what the editor put in it: the timeline before this edit, the
+// Media panel, the project folder, or extraDirs (chat uploads and the assistant's own renders).
+export function foreignFootage(data, before, projectDir, extraDirs = []) {
+  const norm = (p) => path.resolve(String(p)).replaceAll('\\', '/').toLowerCase();
+  const ok = new Set([...before, ...mediaPanel(projectDir, data).map((m) => m.file)].map(norm));
+  const roots = [projectDir, ...extraDirs].filter(Boolean).map((d) => `${norm(d)}/`);
+  return [...new Set(footagePaths(data))].filter((p) => !ok.has(norm(p)) && !roots.some((r) => norm(p).startsWith(r)));
+}
 
 // Projects this app built point at files inside the app folder: their picks are the system's, not the editor's.
 function builtByApp(data, appRoot) {

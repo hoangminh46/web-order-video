@@ -16,6 +16,7 @@ const DRAFT_TOOL = path.join(SCRIPTS, 'capcut-draft.mjs');
 const BUILD_TOOL = path.join(SCRIPTS, 'capcut.mjs');
 const TRANSCRIBE_TOOL = path.join(SCRIPTS, 'preprocess', 'transcribe_media.py');
 const CATALOG_TOOL = path.join(SCRIPTS, 'preprocess', 'catalog_media.py');
+const NOTES_SEED = path.join(APP_ROOT, 'editor-notes');
 const NODE = `"${process.execPath}"`;
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv']);
@@ -141,11 +142,13 @@ function draftErrors(file) {
   }
 }
 
-function childEnv() {
+function childEnv(mediaDirs = []) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE')));
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
   if (fs.existsSync(VENV_BIN)) env[pathKey] = [VENV_BIN, env[pathKey]].filter(Boolean).join(path.delimiter);
   env.PYTHONUTF8 = '1';
+  // capcut-draft.mjs refuses footage outside the project; uploads and the assistant's renders are allowed too.
+  if (mediaDirs.length) env.CAPCUT_DRAFT_MEDIA_DIRS = mediaDirs.join(path.delimiter);
   return env;
 }
 
@@ -190,10 +193,29 @@ function formatAttachmentPrompt(attachments, workDir) {
   return `\nFile editor đính kèm ở lượt này (hãy đọc/xem trực tiếp các file này để hiểu yêu cầu):\n${lines}${folderNote}${media}`;
 }
 
+// Editor habits per client. The assistant adds to them as it learns, so they live in the data folder; the
+// app's own copies only seed files a machine does not have yet (never overwriting what it learned).
+export function editorNotesDir(config) {
+  const dir = path.join(config.dataDir, 'editor-notes');
+  fs.mkdirSync(dir, { recursive: true });
+  if (fs.existsSync(NOTES_SEED)) fs.cpSync(NOTES_SEED, dir, { recursive: true, force: false, errorOnExist: false });
+  return dir;
+}
+
+function notesList(dir) {
+  return fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')).sort().map((f) => {
+    const text = fs.readFileSync(path.join(dir, f), 'utf8');
+    const title = text.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? f;
+    const hint = text.match(/^>\s*Nhận diện:\s*(.+)$/m)?.[1]?.trim();
+    return `- \`${path.join(dir, f)}\`: ${title}${hint ? ` (nhận diện: ${hint})` : ''}`;
+  }).join('\n');
+}
+
 // Facts that can change between turns, so they are restated on every turn, resumed or not.
-function turnNotes({ capcutOpen, editedByHand }) {
+function turnNotes({ capcutOpen, editedByHand, learnFrom, projectPath, notesDir }) {
   const notes = [];
   if (editedByHand) notes.push('File draft CapCut đã thay đổi từ lượt trước (editor vừa sửa tay trong CapCut). Hãy đọc lại file draft trước khi trả lời hoặc sửa, đừng dựa vào nội dung bạn đã đọc trước đó.');
+  if (learnFrom) notes.push(`Editor đã tự sửa project sau lượt trả lời trước của bạn: đây là dịp học thói quen của họ. Trước khi làm yêu cầu dưới đây, xem họ đã đổi gì: \`${NODE} "${DRAFT_TOOL}" diff "${learnFrom}" "${projectPath}"\` (dòng "-" là bản bạn để lại, "+" là bản editor đã sửa; cùng mã đoạn = đoạn bị sửa). Nếu thay đổi cho thấy một thói quen dùng lại được ở video khác (âm lượng, font, cỡ/vị trí chữ, độ phóng, nhịp cắt, SFX, chuyển cảnh, thứ editor ẩn hay bỏ, cảnh họ thay), ghi 1–3 dòng ngắn có ngày (dd.mm.yy) vào file ghi chú của khách đó trong \`${notesDir}\`: chưa có file thì tạo file mới cùng dạng (dòng \`# Tên khách\`, dòng \`> Nhận diện: ...\`); thói quen chung mọi khách thì ghi vào \`chung.md\`. Không ghi việc chỉ đúng cho video này (đổi nội dung chữ, sửa một lỗi riêng), không ghi trùng điều đã có; điều mới trái điều cũ thì sửa điều cũ và ghi ngày. Cuối câu trả lời, thêm 1 dòng "Đã ghi nhớ: ..." nếu bạn đã ghi.`);
   if (capcutOpen) notes.push('CapCut ĐANG MỞ trên máy editor: lượt này KHÔNG được sửa file draft hay file nào trong thư mục project (CapCut sẽ ghi đè và mất hết thay đổi). Chỉ đọc, phân tích và trả lời. Nếu editor yêu cầu sửa, hãy nói rõ bạn sẽ sửa gì và nhắc editor đóng CapCut rồi gửi lại.');
   return notes.length ? `[Ghi chú hệ thống]\n${notes.map((n) => `- ${n}`).join('\n')}\n\n` : '';
 }
@@ -225,17 +247,20 @@ Công cụ project CapCut (dùng thay cho việc tự đọc/sửa JSON):
 - Xem timeline: \`${NODE} "${DRAFT_TOOL}" timeline "${thread.project_path}"\`. LUÔN chạy lệnh này trước khi trả lời về project hay sửa nó: in từng track, từng đoạn kèm mã đoạn, mốc giây, chữ, font, màu, tên file, chuyển cảnh, animation, hiệu ứng. Đừng đọc thẳng file JSON (rất dài, dễ đọc sót).
 - Tài nguyên editor có sẵn: \`${NODE} "${DRAFT_TOOL}" assets "${thread.project_path}"\`. LUÔN chạy trước khi thêm chữ, SFX, nhạc, chuyển cảnh, animation, hiệu ứng: liệt kê (1) tài nguyên trong project này, (2) bảng Media gồm cả file editor đã nhập nhưng chưa kéo vào timeline, (3) bộ editor hay dùng thống kê từ các project CapCut khác trên máy, kèm mã đoạn mẫu, (4) preset chữ editor đã lưu.
 - Thêm theo đúng kiểu editor: \`clone\` (chép một đoạn mẫu kèm font, màu, animation, hiệu ứng sang mốc mới, đổi chữ được; mẫu ở project khác thì thêm \`--from\`), \`transition\` (gắn chuyển cảnh của đoạn mẫu), \`animation\` (gắn animation của đoạn mẫu), \`preset\` (áp preset chữ editor đã lưu trong CapCut; chữ mới theo preset thì clone một đoạn chữ rồi áp preset).
-- Sửa: \`text\` (đổi chữ), \`style\` (font/màu/cỡ, một hay nhiều đoạn hoặc all), \`time\` (dời/cắt), \`delete\` (xoá đoạn), \`add\` (thêm track chữ, âm thanh, ảnh, video B-roll từ file mới; chữ/âm thanh chỉ khi không có mẫu nào để clone). Chèn B-roll luôn dùng \`add\`, không tự viết script ghi video vào JSON (dễ sai kích thước clip quay dọc). Cú pháp đầy đủ: \`${NODE} "${DRAFT_TOOL}" help\`; định dạng track cho \`add\`: \`${NODE} "${BUILD_TOOL}" help\`. Mỗi lệnh sửa tự kiểm tra và không lưu nếu làm hỏng project, nên khi lệnh báo lỗi hãy đọc lỗi và đổi cách làm, đừng ép sửa JSON cho bằng được.
+- Sửa: \`text\` (đổi chữ), \`style\` (font/màu/cỡ, một hay nhiều đoạn hoặc all), \`time\` (dời/cắt), \`delete\` (xoá đoạn: chỉ khi editor yêu cầu xoá rõ ràng, còn lại thì ẩn theo quy tắc 6), \`add\` (thêm track chữ, âm thanh, ảnh, video B-roll từ file mới; chữ/âm thanh chỉ khi không có mẫu nào để clone). Chèn B-roll luôn dùng \`add\`, không tự viết script ghi video vào JSON (dễ sai kích thước clip quay dọc). Cú pháp đầy đủ: \`${NODE} "${DRAFT_TOOL}" help\`; định dạng track cho \`add\`: \`${NODE} "${BUILD_TOOL}" help\`. Mỗi lệnh sửa tự kiểm tra và không lưu nếu làm hỏng project, nên khi lệnh báo lỗi hãy đọc lỗi và đổi cách làm, đừng ép sửa JSON cho bằng được.
 - Chỉ khi việc cần làm không lệnh nào làm được (keyframe, mask...) mới sửa thẳng \`${projectSummary.draftFile}\`: giữ nguyên mọi id và tham chiếu, đơn vị thời gian là micro giây; sửa xong chạy \`check\` rồi \`sync\` (đồng bộ các bản sao CapCut giữ).
 
 Quy tắc bắt buộc:
-1. Dùng đúng tài nguyên editor đã có, theo thứ tự: trong project này → bảng Media → preset chữ và bộ hay dùng ở project khác → kho chung của team. Không tự chọn SFX, nhạc, font, chuyển cảnh, hiệu ứng mới khi editor đã có loại tương tự; nếu phải dùng thứ editor chưa từng dùng, nói rõ trong báo cáo.
+1. Video và ảnh (B-roll, cảnh chèn, ảnh sản phẩm) CHỈ lấy từ project này: clip trên timeline, bảng Media (mục 1–2 của lệnh \`assets\`) và file editor đính kèm trong cuộc trò chuyện. KHÔNG tìm hay dùng video/ảnh ở thư mục khác trên máy, kể cả project CapCut khác, thư mục nguồn hay thư mục ngày phía trên; lệnh sửa sẽ từ chối file ngoài project. Thiếu cảnh phù hợp thì nói rõ và hỏi editor. SFX, nhạc, font, chuyển cảnh, animation, hiệu ứng: dùng đúng tài nguyên editor đã có, theo thứ tự: trong project này → bảng Media → preset chữ và bộ hay dùng ở project khác → kho chung của team. Không tự chọn SFX, nhạc, font, chuyển cảnh, hiệu ứng mới khi editor đã có loại tương tự; nếu phải dùng thứ editor chưa từng dùng, nói rõ trong báo cáo.
 2. Không xoá hay ghi đè file video/audio gốc của editor. File tạm chỉ ghi vào thư mục làm việc.
 3. Hệ thống đã sao lưu project trước lượt này (editor hoàn tác được 1 click) và tự kiểm tra sau lượt: nếu project bị hỏng, hệ thống tự khôi phục về trước lượt và báo editor.
 4. Nếu editor chỉ hỏi/kiểm tra thông tin, chỉ đọc và trả lời, KHÔNG sửa.
-5. Sửa xong, chạy lại \`timeline\` để tự kiểm chứng kết quả đúng ý editor trước khi báo cáo.`;
+5. Sửa xong, chạy lại \`timeline\` để tự kiểm chứng kết quả đúng ý editor trước khi báo cáo.
+6. Không xoá thứ editor đã đặt trên timeline (clip ghép, PNG, preset, logo, Adjust, track ẩn, phần mẫu phía sau): muốn bỏ thì ẨN đoạn đó hoặc để âm lượng 0. Video mới dựng vào khoảng trống. Chỉ làm đúng khoảng thời gian và phần editor yêu cầu, không đụng phần khác dù nằm gần đó.
+7. Khi sửa thẳng JSON để thêm video: đoạn video mới để HDR thường (\`hdr_settings\` = \`{"mode": 1, "intensity": 1.0, "nits": 1000}\`), không kế thừa HDR của clip mẫu; chép vật liệu video từ clip mẫu thì bỏ \`video_algorithm\` (nội suy khung hình), nếu không mọi clip mới sẽ phát lại file nội suy của clip mẫu.`;
   }
 
+  const notesDir = editorNotesDir(config);
   const historyBlock = formatHistoryBlock(recentHistory);
   // macOS has no bare `python` unless the venv exists, so name the interpreter the server resolved.
   const py = `"${config.pythonBin || 'python'}"`;
@@ -254,6 +279,21 @@ Tài nguyên dùng chung của team:
 - Các style/skill hiện có (đọc SKILL.md khi editor muốn áp style, hoặc hỏi về quy chuẩn của style đó):
 ${skillsLine}
 
+Ghi chú thói quen của editor theo từng khách (rút từ những lần editor tự sửa lại bản dựng của AI):
+${notesList(notesDir)}
+Trước khi sửa, dựng hay tư vấn cho một project: luôn đọc \`chung.md\`, rồi nhận ra khách qua tên project, chữ trên timeline, tên file và thư mục nguồn để đọc file ghi chú khớp với khách đó (không khớp file nào thì bỏ qua; khớp nhiều file thì chỉ dùng file khớp đúng loại sản phẩm của video). Điều trong ghi chú là thói quen đã thấy, editor dặn khác ở lượt này thì làm theo lời editor.
+Khi các nguồn nói khác nhau, ưu tiên theo thứ tự: lời editor ở lượt này → ghi chú của khách → \`chung.md\` → SKILL.md của style → kho chung. Sửa project có sẵn thì theo ghi chú và tài nguyên trong project, không ép theo SKILL.md; SKILL.md là chuẩn khi editor yêu cầu dựng mới hay áp một style. Ghi chú mới chỉ ghi vào thư mục ghi chú ở trên, không bao giờ sửa file trong thư mục skill.
+
+Kinh nghiệm dựng đúng ý editor (mọi khách):
+- Hình phải đúng sản phẩm, model, khổ đang được nói tới; lấy tên đúng từ kịch bản hoặc tên file, không suy từ lời nói. Khi dựng mới (chưa gắn project CapCut), trước khi chọn B-roll hãy quét lại thư mục nguồn (cả thư mục ngày phía trên) xem có clip mới; khi đang sửa project có sẵn thì theo quy tắc 1, không quét thư mục ngoài. Thiếu cảnh đúng thì nói rõ và hỏi, đừng lấp bằng sản phẩm khác.
+- Câu nào có người dẫn nói trước camera (có tiếng gốc) thì ưu tiên dùng mặt nói hơn giọng đọc rời + B-roll. Đoạn mặt đang nói giữ liền, không chèn B-roll cắt ngang trừ khi ghi chú của khách cho phép. Giọng đọc rời phủ B-roll thì tránh cảnh cận mặt đang nói (lệch khẩu hình).
+- Cắt giọng video quảng cáo: bỏ mọi khoảng lặng và hơi thở từ 0,13 s, cắt khi sóng vừa tắt hẳn (+~1 frame), không chừa đuôi; chỉ câu cuối video chừa ~3 frame; hình kết thúc đúng lúc giọng hết. Video kể chuyện, podcast thì giữ nhịp tự nhiên. Mọi đoạn giọng cùng một mức âm lượng.
+- Whisper hay nuốt câu đọc lại và bịa chữ lạ ở cuối vùng nói: chép lời TỪNG khúc ngắn (tách theo khoảng lặng) để tìm lần đọc lại, thường giữ lần đọc sau cùng; bỏ cả lặp nghĩa (tên cửa hàng, tên mẫu nói 2 lần). Ghép xong thì chép lời cả bài để soát.
+- Một bộ nhiều video: không dùng một clip cho nhiều video (trừ cảnh CTA/outro dùng chung). Nhiều thư mục có file trùng: coi trùng khi cùng tên và cùng dung lượng.
+- Chữ và đồ hoạ nằm trong vùng 4:5 giữa khung dọc (y 285–1635 trên 1080x1920) vì nền tảng cắt trên/dưới. Chữ trắng trên nền sáng cần thẻ hoặc nền tối phía sau.
+- File tự render (motion graphic, PNG, audio) phải kiểm bằng \`ffprobe\` trước khi gắn vào project, và không giấu lỗi của lệnh render.
+- Việc chạy lâu (nhiều video, render): báo tiến độ theo checklist từng bước.
+
 Phong cách trả lời:
 - Trả lời ngắn gọn, rõ ràng bằng tiếng Việt, đúng trọng tâm như đồng nghiệp editor.
 - Nếu đã sửa project CapCut, tóm tắt rõ các thay đổi cụ thể (số lượng mục đã sửa/thêm/xoá, mốc thời gian nếu có) để editor mở CapCut lên kiểm tra ngay.
@@ -268,6 +308,7 @@ function buildChatArgs(runner, config, { projectPath, sessionId, workDir, upload
   if (projectPath && fs.existsSync(projectPath)) extraDirs.push(projectPath);
   if (fs.existsSync(SHARED_ASSETS)) extraDirs.push(SHARED_ASSETS);
   if (config.skillsDir && fs.existsSync(config.skillsDir)) extraDirs.push(config.skillsDir);
+  if (config.dataDir) extraDirs.push(editorNotesDir(config));
   const uniqueDirs = [...new Set(extraDirs.map((d) => path.resolve(d)))];
 
   if (runner === 'gemini') {
@@ -537,6 +578,19 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
     return true;
   }
 
+  // The draft as the assistant left it. A later turn diffs it against the project to see what the editor changed by hand.
+  const afterTurnDir = (threadId) => path.join(backupsRoot, `thread-${threadId}`, 'after-turn');
+
+  function rememberDraft(threadId, projectPath) {
+    const file = findDraftFile(projectPath);
+    db.prepare('UPDATE chat_threads SET draft_hash = ? WHERE id = ?').run(file ? sha256File(file) : null, threadId);
+    const dir = afterTurnDir(threadId);
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (!file || isEncryptedDraft(file)) return;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(file, path.join(dir, 'draft_content.json'));
+  }
+
   function snapshotDraft(threadId, projectPath) {
     const draftFile = findDraftFile(projectPath);
     if (!draftFile) return null;
@@ -628,9 +682,14 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
       : [];
     const snap = reuseSnap ?? (thread.project_path ? snapshotDraft(thread.id, thread.project_path) : null);
     // Only a resumed session can hold a stale read of the draft; a fresh prompt carries the current summary.
+    const handEdited = Boolean(snap && thread.draft_hash && snap.beforeHash !== thread.draft_hash);
+    const base = afterTurnDir(thread.id);
     const notes = turnNotes({
       capcutOpen: Boolean(thread.project_path && isCapcutRunning()),
-      editedByHand: Boolean(useSession && snap && thread.draft_hash && snap.beforeHash !== thread.draft_hash),
+      editedByHand: Boolean(useSession && handEdited),
+      learnFrom: handEdited && fs.existsSync(path.join(base, 'draft_content.json')) ? base : null,
+      projectPath: thread.project_path,
+      notesDir: editorNotesDir(config),
     });
     const prompt = useSession
       ? `${notes}${userMessage || '(Xem các file đính kèm bên dưới)'}${formatAttachmentPrompt(attachments, workDir)}`
@@ -649,7 +708,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
     try {
       child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : isBatch ? quoteShellArgs(args) : args, {
         cwd: thread.project_path && fs.existsSync(thread.project_path) ? thread.project_path : workDir,
-        env: childEnv(),
+        env: childEnv([workDir, uploadsDir]),
         windowsHide: true,
         detached: process.platform !== 'win32',
         ...(isBatch ? { shell: true } : {}),
@@ -720,21 +779,23 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
       let backup = null;
       let note = '';
       try {
-        const changed = fs.existsSync(snap.draftFile) && sha256File(snap.draftFile) !== snap.beforeHash;
+        // Whichever copy the turn wrote is now the newest one, and may not be the copy snapshotted before it.
+        const draftFile = findDraftFile(thread.project_path) ?? snap.draftFile;
+        const changed = fs.existsSync(draftFile) && sha256File(draftFile) !== snap.beforeHash;
         if (changed) {
           const before = new Set(draftErrors(snap.backupFile));
-          const broken = draftErrors(snap.draftFile).filter((e) => !before.has(e));
+          const broken = draftErrors(draftFile).filter((e) => !before.has(e));
           if (keepIfValid && !broken.length) {
             backup = snap.backupFile;
           } else {
-            fs.copyFileSync(snap.backupFile, snap.draftFile);
+            fs.copyFileSync(snap.backupFile, draftFile);
             note = broken.length
               ? `Hệ thống đã tự khôi phục project về trước lượt này vì thay đổi làm hỏng file CapCut:\n${broken.slice(0, 5).map((e) => `- ${e}`).join('\n')}`
               : 'Lượt xử lý không hoàn tất nên hệ thống đã khôi phục project về trước lượt này.';
           }
-          syncCopies(path.dirname(snap.draftFile));
+          syncCopies(thread.project_path);
         }
-        db.prepare('UPDATE chat_threads SET draft_hash = ? WHERE id = ?').run(fs.existsSync(snap.draftFile) ? sha256File(snap.draftFile) : null, thread.id);
+        rememberDraft(thread.id, thread.project_path);
       } catch (err) {
         // Keep the backup so the editor can still undo by hand.
         return { backup: snap.backupFile, note: `Không tự kiểm tra được project sau lượt này (${err.message}). Hãy mở CapCut kiểm tra; có thể bấm Hoàn tác.` };
@@ -922,6 +983,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
       if (!draftFile) throw new ChatError(404, 'Không tìm thấy file draft của project CapCut.');
       fs.copyFileSync(backup, draftFile);
       syncCopies(thread.project_path);
+      rememberDraft(thread.id, thread.project_path);
     }
     for (const m of later) if (m.backup_path) fs.rmSync(m.backup_path, { force: true });
     db.prepare('DELETE FROM chat_messages WHERE thread_id = ? AND id > ? AND queued = 0').run(thread.id, lastUser.id);
@@ -958,6 +1020,8 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
     fs.copyFileSync(draftFile, safetyFile);
     fs.copyFileSync(msg.backup_path, draftFile);
     syncCopies(thread.project_path);
+    // An undo is not a hand edit: the next turn must not learn from it.
+    rememberDraft(thread.id, thread.project_path);
 
     db.prepare("UPDATE chat_messages SET restored_at = datetime('now') WHERE id = ?").run(msg.id);
     // Reset session so the next turn re-reads the restored draft cleanly.

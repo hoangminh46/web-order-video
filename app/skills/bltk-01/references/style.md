@@ -40,7 +40,7 @@ Mọi tọa độ tính theo pixel trên khung dọc `1080x1920`, gốc `(0, 0)`
 
 ### 1.4. Âm thanh (BGM & SFX sạch)
 - **Độ lớn tổng:** Chuẩn thương mại `-14.1 ± 0.1 LUFS` (tự động chuẩn hoá qua `audio_master.py`).
-- **Nhạc nền (BGM):** **Upbeat Corporate Funk / Disco-Pop** (~115–120 BPM), mặc định `music("corporate", vol=0.28)` (`upbeat_corporate_funk.mp3`). Có thể đổi sang `"fashion"`, `"happy"`, `"sunshine"` cùng năng lượng.
+- **Nhạc nền (BGM) — theo editor:** **"Product reveal"** (thư viện nhạc CapCut), `music()` mặc định: vol `0.40`, vào từ giây `21.6` của bài, fade vào `0.3s` / ra `0.3s`. Thư viện tự tìm file trong kho chung (`music/bltk/product_reveal.mp3`) hoặc cache nhạc CapCut trên máy; không thấy thì dùng `"corporate"` (0.28) và in cảnh báo `BGM:`. Có thể đổi sang `"corporate"`, `"fashion"`, `"happy"`, `"sunshine"` khi order yêu cầu.
 - **SFX tối giản (mật độ ~1 tiếng mỗi 2.5–3.5s, tức 6–9 tiếng/video 20s):**
 
 | Mục đích | Khóa `bltk01lib.S` | Ghi chú |
@@ -50,8 +50,10 @@ Mọi tọa độ tính theo pixel trên khung dọc `1080x1920`, gốc `(0, 0)`
 | Gõ chữ từng ký tự / thông số kỹ thuật | `CLICK` | Khớp `typewriter` hoặc `poster_stat` |
 | Điểm sáng showroom / tính năng nổi bật | `KIRARIN`, `TWINKLE` | Nhẹ, trong, không gắt |
 | Dẫn chuyển cảnh `light-leak` | `SWIPE` (tự thêm trước `0.22s`) | Gió lướt mềm, không cháy nổ mạnh |
+| Mở video / vào thân bài sau hook | `FIRE_WHOOSH` | Editor hay đặt ở `0s` hoặc ngay sau hook (~+0.5s). 1 lần/video |
+| Nhấn tên model / nhát cắt cuối hook | `BOXING_BELL` | Editor dùng ở nhát cắt đầu hoặc lúc hiện tên model. 1 lần/video |
 
-- **Cấm dùng:** `boxing_bell`, `bonk`, `cartoon`, `glitch`, `paper`, `fire_whoosh`, `wow`, và không rải tiếng `click` chụp ảnh vào từng nhát cắt shot.
+- **Không dùng:** `bonk`, `cartoon`, `glitch`, `paper`, `wow`, và không rải tiếng `click` chụp ảnh vào từng nhát cắt shot. (`FIRE_WHOOSH` và `BOXING_BELL` được dùng theo thói quen của editor, mỗi tiếng ~1 lần/video.)
 
 ---
 

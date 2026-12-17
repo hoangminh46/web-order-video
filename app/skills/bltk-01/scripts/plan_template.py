@@ -66,5 +66,5 @@ outro_shots([
     (BR + "storefront_wide.mp4", 0.0),
 ], a=15.60, transition="light-leak")
 
-music("corporate", vol=0.28)
+music()  # editor's "Product reveal" 0.40 from 21.6 s; falls back to "corporate"
 finish("../capcut/plan.json")

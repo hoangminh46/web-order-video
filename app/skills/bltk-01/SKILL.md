@@ -1,6 +1,6 @@
 ---
 name: bltk-01
-description: Edit video ngắn showroom / gạch khổ lớn / vật liệu xây dựng & nội thất (9:16 dọc 1080x1920) theo phong cách Editorial Đỏ–Trắng–Đen tối giản BLTK-01, chạy ở capcutMode "plan". Mở đầu bằng bìa tĩnh 3 frame (0.10s) có logo BANLETAIKHO.vn + tiêu đề 2 tầng; giọng đọc voice-off gọn nhanh (~19–24s); nhịp cắt B-roll sắc 0.85–1.25s/shot (Hook có thể montage nhanh 0.43s/shot); duy nhất font UTM-Bebas đứng thẳng VIẾT HOA + bảng màu Đen/Trắng/Đỏ #FF3000 + hộp đỏ góc vuông sắc (radius=0); tự đổi chữ đen trần trên nền gạch trắng ↔ chữ trắng bóng mềm trên nền tối; tiêu đề cô đọng 2–6 từ giữ bền qua 2–4 shot (không phụ đề chạy suốt bài); chỉ cắt thẳng + 3–4 lần Light Leak cam–vàng ở mốc chuyển hồi (Hook→Body, đổi mục lớn, CTA→Outro); SFX tối giản sạch (tap/ting/ding/click/kirarin/swipe); nhạc nền Upbeat Corporate Funk; kết bằng Outro mặt tiền showroom thật không chữ. Dùng khi order chọn BLTK-01 / bltk-01 hoặc yêu cầu edit kiểu showroom editorial sạch, chữ UTM-Bebas đứng, hộp đỏ vuông, không phụ đề chạy.
+description: Edit video ngắn showroom / gạch khổ lớn / vật liệu xây dựng & nội thất (9:16 dọc 1080x1920) theo phong cách Editorial Đỏ–Trắng–Đen tối giản BLTK-01, chạy ở capcutMode "plan". Mở đầu bằng bìa tĩnh 3 frame (0.10s) có logo BANLETAIKHO.vn + tiêu đề 2 tầng; giọng đọc voice-off gọn nhanh (~19–24s); nhịp cắt B-roll sắc 0.85–1.25s/shot (Hook có thể montage nhanh 0.43s/shot); duy nhất font UTM-Bebas đứng thẳng VIẾT HOA + bảng màu Đen/Trắng/Đỏ #FF3000 + hộp đỏ góc vuông sắc (radius=0); tự đổi chữ đen trần trên nền gạch trắng ↔ chữ trắng bóng mềm trên nền tối; tiêu đề cô đọng 2–6 từ giữ bền qua 2–4 shot (không phụ đề chạy suốt bài); chỉ cắt thẳng + 3–4 lần Light Leak cam–vàng ở mốc chuyển hồi (Hook→Body, đổi mục lớn, CTA→Outro); SFX tối giản sạch (tap/ting/ding/click/kirarin/swipe + fire whoosh, boxing bell); nhạc nền "Product reveal" như editor; kết bằng Outro mặt tiền showroom thật không chữ. Dùng khi order chọn BLTK-01 / bltk-01 hoặc yêu cầu edit kiểu showroom editorial sạch, chữ UTM-Bebas đứng, hộp đỏ vuông, không phụ đề chạy.
 ---
 
 # BLTK-01
@@ -23,7 +23,7 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 - `assets/tpl.json`: animation chữ, transition (`Blissful Flare`, `Glare II`), color grade cho CapCut.
 - `assets/el/logo_cover.png`: logo ngang trong suốt (xe đẩy đỏ `#FF3000` + chữ trắng `BANLETAIKHO.vn`) cho bìa tĩnh 3 frame đầu.
 - Font chính tại `SHARED_ASSETS_DIR/fonts/UTM-Bebas.ttf` (đứng thẳng, ALL-CAPS).
-- Nhạc nền tại `SHARED_ASSETS_DIR/music/bltk/`: mặc định `"corporate"` (`upbeat_corporate_funk.mp3`), kèm `"fashion"`, `"happy"`, `"sunshine"`.
+- Nhạc nền: mặc định `"reveal"` = "Product reveal" của editor (tìm ở `SHARED_ASSETS_DIR/music/bltk/product_reveal.mp3` hoặc cache nhạc CapCut trên máy); dự phòng tại `SHARED_ASSETS_DIR/music/bltk/`: `"corporate"`, `"fashion"`, `"happy"`, `"sunshine"`.
 - Bộ SFX sạch tại `SHARED_ASSETS_DIR/sfx/bltk/`: chỉ dùng 8 khóa trong `bltk01lib.S` (`TAP`, `CLICK`, `TING`, `DING`, `CASH`, `KIRARIN`, `TWINKLE`, `SWIPE`).
 
 ---
@@ -61,14 +61,14 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
   - `poster_spec(main_spec, sub_unit, a, b, y=620, tone="dark")`: thông số lớn căn giữa nền gạch trắng (`"120X180"`, `"CM"`).
   - `note_sub(a, b, text, y=1260)`: chỉ dùng hãn hữu (tối đa 1–2 câu dẫn giải dài không có từ khóa), **không** dùng làm phụ đề chạy suốt bài.
 - **Âm thanh:**
-  - `add_sfx(t, KEY)`: chỉ dùng các khóa sạch `TAP`, `CLICK`, `TING`, `DING`, `CASH`, `KIRARIN`, `TWINKLE`, `SWIPE`.
-  - `music("corporate", vol=0.28)` và `finish("../capcut/plan.json")`.
+  - `add_sfx(t, KEY)`: dùng các khóa `TAP`, `CLICK`, `TING`, `DING`, `CASH`, `KIRARIN`, `TWINKLE`, `SWIPE`, `FIRE_WHOOSH` (mở video / vào thân bài sau hook, 1 lần), `BOXING_BELL` (nhát cắt cuối hook / tên model, 1 lần).
+  - `music()` (mặc định "Product reveal" vol 0.40 từ giây 21.6, fade vào/ra 0.3s như editor) và `finish("../capcut/plan.json")`.
 
 **Nguyên tắc biên tập cốt lõi:**
 1. **Bìa tĩnh 3 frame + Hook đánh thẳng giây 0.1:** Mọi video đều mở bằng `cover()` 0.10s rồi vào thẳng câu hỏi / con số / giá sốc ngay `0.10s`.
 2. **Nhịp cắt sắc, chữ đi theo Ý:** Cắt B-roll nhanh `0.85–1.25s/shot` (xen kẽ rộng → cận → trung, bỏ cảnh mờ/bẩn/lặp góc liền kề). Mỗi cụm chữ chỉ **2–6 từ** và **giữ bền xuyên qua 2–4 shot (2–4s)** cho đến khi dứt ý; không nhồi phụ đề chạy từng câu.
 3. **Kỷ luật 1 font, 3 màu, 1 kiểu hộp vuông:** Chỉ UTM-Bebas đứng thẳng (không nghiêng), chỉ 3 màu của order (`WHITE`, `BLACK`, `RED` trong `bltk01lib`, mặc định `#FFFFFF`, `#000000`, `#FF3000`; người order có thể đổi trên form), hộp đỏ góc vuông `radius=0`. KHÔNG ghi mã hex trực tiếp trong `plan.py`: luôn dùng 3 hằng số này. Ưu tiên `tone="auto"` (hoặc `tone="dark"` trên gạch trắng sạch) để chữ luôn nổi sắc nét.
-4. **Transition & SFX tối giản, hiện đại:** ~90% cắt thẳng; chỉ đặt `transition="light-leak"` ở **3–4 mốc chuyển hồi** (`Hook → Body`, 1–2 lần chuyển mục lớn trong Body, và **bắt buộc ở `CTA → Outro`**). SFX khoảng 1 tiếng mỗi `2.5–3.5s`, chỉ đặt lúc đổi cụm chữ và chuyển hồi — không dùng âm thanh hoạt hình/boxing/glitch.
+4. **Transition & SFX tối giản, hiện đại:** ~90% cắt thẳng; chỉ đặt `transition="light-leak"` ở **3–4 mốc chuyển hồi** (`Hook → Body`, 1–2 lần chuyển mục lớn trong Body, và **bắt buộc ở `CTA → Outro`**). SFX khoảng 1 tiếng mỗi `2.5–3.5s`, chỉ đặt lúc đổi cụm chữ và chuyển hồi — không dùng âm thanh hoạt hình/glitch; `FIRE_WHOOSH` và `BOXING_BELL` mỗi tiếng tối đa 1 lần.
 5. **Outro mặt tiền sạch chữ, sạch xe & riêng tư:** Phần đọc tên thương hiệu + địa chỉ cuối bài dùng `outro_shots()` với 2–3 cảnh mặt tiền/biển hiệu/showroom, **không chèn chữ đè lên**, và chủ động chọn `src` né xe máy chạy ngang lẫn biển số xe.
 6. **Cảnh báo riêng của BLTK-01** khi chạy `plan.py` (sửa hết): `NO COVER`, `LONG SHOT`, `TEXT ON OUTRO`, `NO TRANSITION`, `TOO MANY TRANSITIONS`, `FEW SFX`, `TOO MANY SFX`, `OFF-STYLE ...`, cùng bộ kiểm tra chung của hệ thống (`audit.py` + `PAUSE`/`OFF-BEAT`).
 

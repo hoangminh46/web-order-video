@@ -80,11 +80,9 @@ BASIC_EXTRAS = (
 def find_draft_json(project_dir):
     # CapCut on macOS uses draft_info.json; Windows uses draft_content.json.
     names = ("draft_info.json", "draft_content.json") if sys.platform == "darwin" else ("draft_content.json", "draft_info.json")
-    for name in names:
-        cand = os.path.join(project_dir, name)
-        if os.path.isfile(cand):
-            return cand
-    return os.path.join(project_dir, names[0])
+    # Either copy can be stale (macOS CapCut may only update draft_info.json): newest wins, platform order breaks ties.
+    found = [os.path.join(project_dir, n) for n in names if os.path.isfile(os.path.join(project_dir, n))]
+    return max(found, key=os.path.getmtime) if found else os.path.join(project_dir, names[0])
 
 
 def read_draft_json(draft_file):

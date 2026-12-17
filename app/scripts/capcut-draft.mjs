@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { capcutRunning } from '../src/capcut.js';
-import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, cloneSegment, DraftError, readDraft, removeSegment, setText, setTime, styleText, sourceProject, syncCopies, textPresets, timelineText, writeDraft } from '../src/capcut-draft.js';
+import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, cloneSegment, DraftError, footagePaths, foreignFootage, readDraft, removeSegment, setText, setTime, styleText, sourceProject, syncCopies, textPresets, timelineDiff, timelineText, writeDraft } from '../src/capcut-draft.js';
 
 const HELP = `Đọc và sửa project CapCut có sẵn. <project> là thư mục project (chứa draft_content.json).
 Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy từ lệnh timeline.
@@ -13,6 +13,8 @@ Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy 
   assets <project>                        Tài nguyên editor có sẵn: (1) trong project, (2) bảng Media (cả file chưa
                                           kéo vào timeline), (3) bộ hay dùng thống kê từ các project CapCut khác,
                                           (4) preset chữ editor đã lưu trong CapCut.
+  diff <bản trước> <project>              So hai trạng thái của project (thư mục chứa file draft): dòng "-" chỉ có ở
+                                          bản trước, "+" chỉ có ở bản hiện tại (đoạn cùng mã = đoạn đó bị sửa).
   check <project>                         Kiểm tra file project có lỗi không.
   text <project> <mã> "<chữ mới>"         Đổi nội dung một đoạn chữ (giữ font/màu/vị trí; phụ đề tự chia lại mốc từng từ).
   style <project> <mã,mã,...|all> [--font file.ttf] [--color #RRGGBB] [--size n]
@@ -57,7 +59,11 @@ function edit(dir, change) {
   if (!process.env.CAPCUT_DRAFT_SKIP_RUNNING && capcutRunning()) throw new DraftError('CapCut đang mở: không sửa, vì CapCut sẽ ghi đè mất thay đổi. Nhờ editor đóng CapCut rồi chạy lại.');
   const { file, data } = readDraft(dir);
   const before = new Set(checkDraft(data));
+  const footage = footagePaths(data);
   const summary = change(data);
+  const extraDirs = (process.env.CAPCUT_DRAFT_MEDIA_DIRS ?? '').split(path.delimiter).filter(Boolean);
+  const foreign = foreignFootage(data, footage, dir, extraDirs);
+  if (foreign.length) throw new DraftError(`Không lưu: video/ảnh nằm ngoài project và bảng Media của project:\n${foreign.map((f) => `- ${f}`).join('\n')}\nChỉ dùng video/ảnh editor đã đưa vào project này; thiếu cảnh thì báo editor.`);
   const broken = checkDraft(data).filter((e) => !before.has(e));
   if (broken.length) throw new DraftError(`Không lưu, thao tác này làm hỏng project:\n${broken.map((e) => `- ${e}`).join('\n')}`);
   const copies = writeDraft(dir, file, data);
@@ -69,6 +75,7 @@ const dir = project ? path.resolve(project) : null;
 try {
   const { out, rest } = flags(args);
   if (command === 'timeline') console.log(timelineText(readDraft(dir).data));
+  else if (command === 'diff') console.log(timelineDiff(readDraft(dir).data, readDraft(path.resolve(rest[0] ?? '')).data));
   else if (command === 'assets') console.log(assetsText(dir));
   else if (command === 'clone') {
     const src = sourceProject(dir, out.from);

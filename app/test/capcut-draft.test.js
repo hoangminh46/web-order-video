@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildDraft } from '../src/capcut.js';
-import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, cloneSegment, DraftError, isEncryptedDraft, readDraft, removeSegment, setText, setTime, styleText, syncCopies, textPresets, timelineText, writeDraft } from '../src/capcut-draft.js';
+import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, cloneSegment, DraftError, findDraftFile, footagePaths, foreignFootage, isEncryptedDraft, readDraft, removeSegment, setText, setTime, styleText, syncCopies, textPresets, timelineDiff, timelineText, writeDraft } from '../src/capcut-draft.js';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FONT = path.join(APP, 'assets', 'shared', 'fonts', 'Montserrat-Bold.otf');
@@ -37,6 +37,25 @@ test('a builder draft passes the check and the timeline names every layer', () =
   assert.match(tl, /chữ "Xin chào"/);
   assert.match(tl, /video a\.mp4/);
   assert.match(tl, /track chính/);
+});
+
+test('diff shows what the editor retouched by hand: zoom, position, keyframes, volume, hidden', () => {
+  const before = sampleDraft();
+  const now = structuredClone(before);
+  const video = now.tracks.find((t) => t.type === 'video').segments[0];
+  video.clip.scale = { x: 1.75, y: 1.75 };
+  video.clip.transform = { x: 0, y: -0.29 };
+  video.common_keyframes = [{ keyframe_list: [{}, {}] }];
+  now.tracks.find((t) => t.type === 'audio').segments[0].volume = 2.35;
+  textSegs(now)[1].visible = false;
+  const diff = timelineDiff(before, now);
+  const id = video.id.slice(0, 8);
+  assert.match(diff, new RegExp(`^- ${id} .*video a\\.mp4`, 'm'));
+  assert.match(diff, new RegExp(`^\\+ ${id} .*vị trí 0,-0\\.29 · phóng 1\\.75 · 2 keyframe`, 'm'));
+  assert.match(diff, /^\+ .*âm lượng 2\.35/m);
+  assert.match(diff, /^\+ .*"Giá tốt".*\(đang ẩn\)/m);
+  assert.doesNotMatch(diff, /Xin chào/, 'untouched segments stay out of the diff');
+  assert.equal(timelineDiff(before, structuredClone(before)), 'Không có khác biệt trên timeline.');
 });
 
 test('the check catches the breakage that makes CapCut drop or refuse a project', () => {
@@ -143,6 +162,43 @@ test('writing keeps every timeline copy CapCut holds identical; encrypted files 
     fs.writeFileSync(file, Buffer.from([0x8a, 0x01, 0x7f, 0x22]));
     assert.equal(isEncryptedDraft(file), true);
     assert.throws(() => readDraft(dir), /mã hoá/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a stale copy never wins: the newest draft is read and synced over the others (macOS saves draft_info.json)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-newest-'));
+  try {
+    const d = sampleDraft();
+    const stale = JSON.stringify(d);
+    const tl = path.join(dir, 'Timelines', d.id);
+    fs.mkdirSync(tl, { recursive: true });
+    for (const f of ['draft_content.json', 'draft_info.json', path.join('Timelines', d.id, 'draft_info.json')]) fs.writeFileSync(path.join(dir, f), stale);
+    const age = (f, sec) => fs.utimesSync(path.join(dir, f), new Date(Date.now() - sec * 1000), new Date(Date.now() - sec * 1000));
+
+    // Untouched project: equal times keep the usual file.
+    const now = new Date();
+    for (const f of ['draft_content.json', 'draft_info.json', path.join('Timelines', d.id, 'draft_info.json')]) fs.utimesSync(path.join(dir, f), now, now);
+    assert.equal(path.basename(findDraftFile(dir)), 'draft_content.json');
+
+    // The editor's edit landed only in the Timelines copy; the root files are older.
+    const edited = structuredClone(d);
+    setText(edited, textSegs(edited)[0].id.slice(0, 8), 'Editor sửa trên Mac');
+    fs.writeFileSync(path.join(tl, 'draft_info.json'), JSON.stringify(edited));
+    age('draft_content.json', 60);
+    age('draft_info.json', 60);
+    assert.equal(findDraftFile(dir), path.join(tl, 'draft_info.json'));
+
+    const { file, data } = readDraft(dir);
+    assert.equal(contentOf(data, textSegs(data)[0]).text, 'Editor sửa trên Mac');
+    setText(data, textSegs(data)[1].id.slice(0, 8), 'Trợ lý sửa');
+    writeDraft(dir, file, data);
+    for (const f of ['draft_content.json', 'draft_info.json']) {
+      const copy = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      assert.equal(contentOf(copy, textSegs(copy)[0]).text, 'Editor sửa trên Mac');
+      assert.equal(contentOf(copy, textSegs(copy)[1]).text, 'Trợ lý sửa');
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -273,5 +329,23 @@ test('text presets saved in CapCut are listed and applied: font, colour, size, s
     assert.match(timelineText(d), /chữ "Xin chào" · Montserrat · #FF3E00 · cỡ 15/);
   } finally {
     fs.rmSync(userData, { recursive: true, force: true });
+  }
+});
+
+test('footage added from outside the project, its Media panel and the allowed dirs is reported', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-foreign-'));
+  try {
+    const dir = path.join(root, 'proj');
+    const uploads = path.join(root, 'uploads');
+    fs.mkdirSync(dir);
+    const panelFile = path.join(root, 'ngay-12', 'panel.mp4');
+    fs.writeFileSync(path.join(dir, 'draft_meta_info.json'), JSON.stringify({ draft_materials: [{ value: [{ file_Path: panelFile, metetype: 'video' }] }] }));
+    const d = sampleDraft();
+    const before = footagePaths(d);
+    const outside = path.join(root, 'ngay-11', 'other.mp4');
+    for (const p of [outside, panelFile, path.join(dir, 'x.png'), path.join(uploads, 'y.mp4')]) (d.materials.videos ??= []).push({ path: p });
+    assert.deepEqual(foreignFootage(d, before, dir, [uploads]), [outside]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

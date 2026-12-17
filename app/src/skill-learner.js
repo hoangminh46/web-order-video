@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { findDraftFile } from './capcut-draft.js';
 import { formatRunnerInput, normalizeRunner, resolveRunnerBin, SKILLKIT_DIR } from './claude.js';
 import { getSkillDetail, isValidSkillId, loadSkills, slugifySkillId } from './skills.js';
 
@@ -46,12 +47,10 @@ export function listCapcutProjects(capcutDraftsDir, pythonBin = DEFAULT_PYTHON) 
   return runPythonJson(LEARN_SCRIPT, ['--list', capcutDraftsDir], pythonBin);
 }
 
-const draftFileOf = (dir) => ['draft_content.json', 'draft_info.json'].map((name) => path.join(dir, name)).find((file) => fs.existsSync(file));
-
 // Same projects in the same state give the same hash, so a saved style is reused instead of learned again.
 export function draftsHash(projectDirs) {
   const parts = projectDirs.map((dir) => {
-    const file = draftFileOf(dir);
+    const file = findDraftFile(dir);
     return file ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') : dir;
   }).sort();
   return crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 32);
