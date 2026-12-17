@@ -35,8 +35,8 @@ export const TEXT_LOOPS: Record<string, EffectInfo> = {
 };
 
 export const TRANSITIONS: Record<string, EffectInfo> = {
-  glare: { label: 'Loá sáng', aliases: ['Glare II'], capcut: 'Glare II', dur: 0.47, overlap: false },
-  'zoom-blur': { label: 'Phóng mờ', aliases: ['Delay Zoom'], capcut: 'Delay Zoom', dur: 0.4, overlap: true },
+  glare: { label: 'Loá sáng', aliases: ['Glare II', 'Chói lòa 2', 'Chói loà 2'], capcut: 'Glare II', dur: 0.47, overlap: false },
+  'zoom-blur': { label: 'Phóng mờ', aliases: ['Delay Zoom', 'Thu phóng nhanh dần'], capcut: 'Delay Zoom', dur: 0.4, overlap: true },
   'corner-tear': { label: 'Xé góc', aliases: ['Corner Tear'], capcut: 'Corner Tear', dur: 0.73, overlap: true },
   snapshot: { label: 'Chụp ảnh', aliases: ['Snapshot'], capcut: 'Snapshot', dur: 0.8, overlap: true },
   'warm-flare': { label: 'Loá ấm', aliases: ['Blissful Flare'], capcut: 'Blissful Flare', dur: 0.8, overlap: true },

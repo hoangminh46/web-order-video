@@ -282,11 +282,38 @@ def compute_aligned_segments(segments, audio, sr, retranscribe_fn=None):
     db = 20.0 * np.log10(np.maximum(1e-6, rms))
     total_s = len(audio) / sr
 
-    def snap_start(t_guess, t_limit_low, t_limit_high):
+    def snap_start(t_guess, t_limit_low, t_limit_high, speech_db=None):
+        """Snap segment start to real speech onset using adaptive thresholds so room noise or pre-speech
+        breaths/clicks (-20..-30 dB) do not pull the cut early, while still keeping soft initial consonants."""
         i0 = max(0, int(max(0.0, t_limit_low) / 0.05))
         i1 = min(n_steps - 1, int(max(t_guess, t_limit_high) / 0.05))
         ig = min(n_steps - 1, max(0, int(t_guess / 0.05)))
-        for idx in range(max(i0, ig - 2), i1 + 1):
+        scan_lo = max(i0, ig - 2)
+
+        if speech_db is not None:
+            speech_thr = max(-30.0, speech_db - 10.0)
+            floor_thr = max(-35.0, speech_db - 17.0)
+            core = None
+            for idx in range(scan_lo, i1 + 1):
+                if db[idx] >= speech_thr:
+                    # Prefer sustained voice (2 consecutive steps) over an isolated 1-frame noise spike.
+                    if idx + 1 <= i1 and db[idx + 1] >= speech_thr - 3.0:
+                        core = idx
+                        break
+                    if core is None:
+                        core = idx
+            if core is not None:
+                # Walk backward up to 3 steps (0.15s) to keep soft initial consonants (kh/ch/s/ph) + 0.05s pad.
+                back_lo = max(i0, core - 3)
+                best = core
+                for idx in range(core - 1, back_lo - 1, -1):
+                    if db[idx] < floor_thr:
+                        return round(max(0.0, idx * 0.05), 2)
+                    if db[idx] < db[best]:
+                        best = idx
+                return round(max(0.0, best * 0.05), 2)
+
+        for idx in range(scan_lo, i1 + 1):
             if db[idx] >= -35.0:
                 return round(max(0.0, idx * 0.05 - 0.05), 2)
         return round(t_guess, 2)
@@ -307,7 +334,10 @@ def compute_aligned_segments(segments, audio, sr, retranscribe_fn=None):
         words = seg.get("w") or []
         ws = words[0]["s"] if words else seg["s"]
         we = words[-1]["e"] if words else seg["e"]
-        a = snap_start(ws, max(prev_e, ws - 0.25), min(we, ws + 0.65))
+        i_ws = max(0, min(n_steps - 1, int(ws / 0.05)))
+        i_we = max(i_ws, min(n_steps - 1, int(we / 0.05)))
+        speech_db = float(np.percentile(db[i_ws:i_we + 1], 75)) if i_we >= i_ws else None
+        a = snap_start(ws, max(prev_e, ws - 0.25), min(we, ws + 0.65), speech_db=speech_db)
         b = snap_end(we, a + 0.05, min(next_s, we + 0.35))
         has_long_word = any((w.get("e", 0) - w.get("s", 0)) > 1.0 for w in words)
 

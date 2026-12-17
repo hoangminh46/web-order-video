@@ -16,8 +16,6 @@ SKILL_DIR = os.path.abspath(os.path.join(HERE, "..")).replace("\\", "/")
 ASSETS_DIR = f"{SKILL_DIR}/assets"
 TPL_PATH = f"{ASSETS_DIR}/tpl.json"
 EL = f"{ASSETS_DIR}/el"
-LOGO_COVER = f"{EL}/logo_cover.png"
-LOGO_BADGE = f"{EL}/logo_badge.png"
 HOOK_SHADE = f"{EL}/hook_shade.png"
 ROOTS = asset_roots(ASSETS_DIR)
 
@@ -28,6 +26,10 @@ def _resolve_asset(*rels):
 
 def _resolve_dir(*rels):
     return find_asset(ROOTS, *rels, isdir=True)
+
+
+LOGO_COVER = _resolve_asset("logos/bltk_cover.png", "el/logo_cover.png")
+LOGO_BADGE = _resolve_asset("logos/bltk_badge.png", "el/logo_badge.png")
 
 
 MUSIC_DIR = _resolve_dir("music", "music/bltk")
@@ -71,7 +73,7 @@ def _sanitize_utm(text, upper=True):
     return s.upper() if upper else s
 
 
-# Clean, modern SFX subset plus the two punches the editor uses on BLTK (fire whoosh, boxing bell); no cartoon/glitch.
+# Clean, modern SFX subset for BLTK-01; no boxing/cartoon/glitch.
 _SFX_DIR = _resolve_dir("sfx/bltk", "sfx")
 _SFX = {
     "TAP": ("tap.mp3", 1.10),
@@ -83,8 +85,8 @@ _SFX = {
     "TWINKLE": ("twinkle.mp3", 0.34),
     "SWIPE": ("swipe.mp3", 0.58),
     "FIRE_WHOOSH": ("fire_whoosh.mp3", 0.80),
-    "BOXING_BELL": ("boxing_bell.mp3", 0.60),
 }
+_BANNED_SFX = ("boxing", "bonk", "cartoon", "glitch", "wow")
 S = {k: f"{_SFX_DIR}/{f}" for k, (f, _) in _SFX.items() if os.path.exists(f"{_SFX_DIR}/{f}")}
 SFX_VOL = {k: v for k, (_, v) in _SFX.items()}
 
@@ -419,6 +421,13 @@ def shade(a, b):
 
 # --- sound -----------------------------------------------------------------------------------------------------
 def add_sfx(t, name, vol=None, dur=None, _auto=False):
+    key_low = str(name).strip().lower()
+    base_low = os.path.basename(key_low)
+    if any(bad in key_low or bad in base_low for bad in _BANNED_SFX):
+        raise SystemExit(
+            f"Banned off-style SFX '{name}' in BLTK-01 (no boxing/cartoon/glitch). "
+            f"Use clean SFX keys only: {sorted(S)}"
+        )
     path = S.get(name, name).replace("\\", "/")
     if not os.path.exists(path):
         raise SystemExit(f"Unknown SFX '{name}'. BLTK-01 clean SFX keys: {sorted(S)}")
@@ -490,16 +499,44 @@ def _apply_cover_offset():
             im["dur"] = round(im["dur"] - shift, 4)
 
 
+def _visible_samples(a, b):
+    """Sample the midpoint of every shot overlapping [a, b] so multi-shot headlines stay legible on every cut."""
+    samples = []
+    for s in sorted(SHOTS, key=lambda item: item["at"]):
+        s0, s1 = max(a, s["at"]), min(b, s["at"] + s["dur"])
+        if s1 - s0 < 0.08:
+            continue
+        mid = (s0 + s1) * 0.5
+        samples.append((s["file"], s["from"] + (mid - s["at"]) * s.get("speed", 1.0)))
+    if not samples:
+        vp, vs, _ = _visible(min(a + 0.35, (a + b) * 0.5))
+        if vp:
+            samples.append((vp, vs))
+    return samples
+
+
 def _resolve_auto_tone():
-    """Switch tone='auto' headlines to pure black (#000000, no stroke/shadow) on bright tile frames."""
+    """Switch tone='auto' headlines to pure black (#000000, no stroke/shadow) ONLY when every overlapping
+    shot behind the text box is uniformly bright and clean (rejecting busy mosaics or dark bars)."""
     for t in TEXTS:
         if not t.get("_auto_tone") or t.get("bg"):
             continue
-        vp, vs, _ = _visible(min(t["at"] + 0.35, t["at"] + t["dur"] / 2))
-        if not vp or not os.path.exists(vp):
+        box = text_box(t, FONTS["B"])
+        stats = []
+        for vp, vs in _visible_samples(t["at"], t["at"] + t["dur"]):
+            if vp and os.path.exists(vp):
+                st = analyze_crop(vp, vs, *box)
+                if st:
+                    stats.append(st)
+        if not stats:
             continue
-        st = analyze_crop(vp, vs, *text_box(t, FONTS["B"]))
-        if st and (st["luma"] >= 165 or st["bright_pct"] >= 0.55):
+        if all(
+            st["luma"] >= 180
+            and st["bright_pct"] >= 0.65
+            and st.get("busy", 0.0) <= 14.0
+            and st.get("dark_pct", 0.0) <= 0.03
+            for st in stats
+        ):
             t["color"] = BLACK
             t["shadow"] = False
             t.pop("stroke", None)

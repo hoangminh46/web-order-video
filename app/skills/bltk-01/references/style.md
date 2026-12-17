@@ -51,9 +51,8 @@ Mọi tọa độ tính theo pixel trên khung dọc `1080x1920`, gốc `(0, 0)`
 | Điểm sáng showroom / tính năng nổi bật | `KIRARIN`, `TWINKLE` | Nhẹ, trong, không gắt |
 | Dẫn chuyển cảnh `light-leak` | `SWIPE` (tự thêm trước `0.22s`) | Gió lướt mềm, không cháy nổ mạnh |
 | Mở video / vào thân bài sau hook | `FIRE_WHOOSH` | Editor hay đặt ở `0s` hoặc ngay sau hook (~+0.5s). 1 lần/video |
-| Nhấn tên model / nhát cắt cuối hook | `BOXING_BELL` | Editor dùng ở nhát cắt đầu hoặc lúc hiện tên model. 1 lần/video |
 
-- **Không dùng:** `bonk`, `cartoon`, `glitch`, `paper`, `wow`, và không rải tiếng `click` chụp ảnh vào từng nhát cắt shot. (`FIRE_WHOOSH` và `BOXING_BELL` được dùng theo thói quen của editor, mỗi tiếng ~1 lần/video.)
+- **Không dùng:** `boxing_bell`, `bonk`, `cartoon`, `glitch`, `paper`, `wow`, và không rải tiếng `click` chụp ảnh vào từng nhát cắt shot. (`FIRE_WHOOSH` dùng tối đa 1 lần/video.)
 
 ---
 

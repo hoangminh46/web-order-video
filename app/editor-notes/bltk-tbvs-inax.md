@@ -12,7 +12,8 @@
 - Voice-off BLTK chung: nhanh, ~0,6–1,2 s/cảnh. Series INAX chị Linh: chậm hơn, 1,2–2,0 s/cảnh, mỗi ý 1–2 cảnh dài; chỉ hook cắt nhanh (~0,8–1,0 s).
 - Hook thường là clip ghép ~1 s + vài cảnh 0,5 s, chuyển cảnh "Thu phóng nhanh dần" 0,33 s, StingerCameraShut ở nhát cắt.
 - "Chói lòa 2" (~0,47 s) ở chỗ đổi ý, có Kasha đặt sớm hơn ~0,23 s.
-- INAX chị Linh: câu nào Linh nói trước camera thì dùng mặt nói (cả hook lẫn CTA) thay cho giọng đọc + B-roll. Video kết bằng mặt Linh nói CTA, một mảnh liền. Được cắt mặt thành 2 mảnh để bỏ chỗ vấp 0,16–0,23 s. Mặt Linh luôn có bộ làm đẹp đầy đủ + trang điểm "Hồng mềm mại". Hook mặt để scale 1.0, không tự punch-in bằng keyframe.
+- INAX chị Linh (dạng có file giọng đọc rời cho thân bài): câu nào Linh nói trước camera thì dùng mặt nói (cả hook lẫn CTA) thay cho giọng đọc + B-roll. Video kết bằng mặt Linh nói CTA, một mảnh liền. Được cắt mặt thành 2 mảnh để bỏ chỗ vấp 0,16–0,23 s. Mặt Linh luôn có bộ làm đẹp đầy đủ + trang điểm "Hồng mềm mại". Hook mặt để scale 1.0, không tự punch-in bằng keyframe.
+- Video người dẫn nói trọn bài (không có giọng đọc rời) nhưng có sẵn clip B-roll cùng buổi quay (biển hiệu INAX, băng rôn Flash Sale, standee ưu đãi, không gian showroom, sản phẩm…): chủ động trám B-roll (overlay track trên, tắt tiếng B-roll) vào các câu thân bài đúng nội dung đang nhắc tới; giữ mặt người dẫn ở câu hook và CTA để video không bị đơn điệu.
 - B-roll ưu tiên cảnh cùng buổi quay (có trang trí SALE) và đúng mã sản phẩm; kho cũ chỉ dùng khi thiếu. B-roll lấy từ clip Linh đang ngồi nói thì chọn khoảng chỉ có sản phẩm.
 - Video American Standard: không dùng cảnh showroom hay logo INAX.
 

@@ -162,6 +162,7 @@ def analyze_crop(path, sec, x0, y0, x1, y1):
     return {
         "luma": float(gray.mean()),
         "bright_pct": float((gray > 190).mean()),
+        "dark_pct": float((gray < 100).mean()),
         "busy": float(lap.mean()),
         "skin_pct": float(_skin_mask(crop).mean()),
         "red_pct": float(_red_mask(crop).mean()),

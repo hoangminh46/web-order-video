@@ -258,7 +258,10 @@ export function createApp(config) {
   const preview = createPreview();
   const worker = createWorker(db, effectiveConfig, { renders });
   const learner = createSkillLearner(effectiveConfig);
-  const chats = createChatService(db, effectiveConfig, effectiveConfig.isCapcutRunning ? { isCapcutRunning: effectiveConfig.isCapcutRunning } : {});
+  const chats = createChatService(db, effectiveConfig, {
+    ...(effectiveConfig.isCapcutRunning ? { isCapcutRunning: effectiveConfig.isCapcutRunning } : {}),
+    ...(effectiveConfig.auditDraft ? { auditDraft: effectiveConfig.auditDraft } : {}),
+  });
   const app = express();
 
   // A tunnel on this machine terminates HTTPS; trusting loopback lets the session cookie be Secure.
@@ -1371,9 +1374,21 @@ export function createApp(config) {
       title: req.body?.title,
       projectPath: req.body?.projectPath ?? null,
       runner: req.body?.runner,
-      skill: req.body?.skill,
     });
     res.status(201).json(thread);
+  });
+
+  api.get('/chats/notes', (req, res) => {
+    res.json({ notes: chats.listEditorNotes() });
+  });
+
+  api.put('/chats/notes/:file', (req, res) => {
+    res.json(chats.saveEditorNote(req.params.file, req.body?.content));
+  });
+
+  api.delete('/chats/notes/:file', (req, res) => {
+    chats.deleteEditorNote(req.params.file);
+    res.status(204).end();
   });
 
   api.get('/chats/:id', (req, res) => {
@@ -1386,7 +1401,6 @@ export function createApp(config) {
       projectPath: req.body?.projectPath,
       runner: req.body?.runner,
       pinned: req.body?.pinned,
-      skill: req.body?.skill,
     }));
   });
 
@@ -1497,6 +1511,11 @@ export function createApp(config) {
 
   api.get('/chats/:id/attachments/:file', (req, res) => {
     const file = chats.resolveAttachmentFile(Number(req.params.id), req.params.file);
+    res.sendFile(file);
+  });
+
+  api.get('/chats/:id/work-file', (req, res) => {
+    const file = chats.resolveWorkFile(Number(req.params.id), req.query.path);
     res.sendFile(file);
   });
 

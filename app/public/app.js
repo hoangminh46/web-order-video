@@ -383,7 +383,126 @@ const richText = (value) => value.split('\n').map((line, index) => {
   return [index ? '\n' : null, heading ? h('strong', { class: 'md-heading' }, inlineText(heading[1])) : inlineText(line)];
 });
 
-function mdInline(value) {
+function workImageUrl(rawSrc, threadId) {
+  if (!threadId) return null;
+  let s = String(rawSrc ?? '').trim().replaceAll('\\', '/');
+  if (!s || /^(?:https?:|data:|javascript:|file:|\/\/)/i.test(s)) return null;
+  const workMatch = s.match(/(?:^|\/)chat-work\/thread-(\d+)\/(.+)$/i);
+  if (workMatch) {
+    if (Number(workMatch[1]) !== Number(threadId)) return null;
+    s = workMatch[2];
+  }
+  s = s.replace(/^\.?\//, '');
+  if (!s || s.includes('..') || /^[a-zA-Z]:/.test(s) || !/\.(png|jpe?g|webp|gif)$/i.test(s)) return null;
+  return `${API_BASE}/chats/${threadId}/work-file?path=${encodeURIComponent(s)}`;
+}
+
+const CHAT_IMG_EXT = /\.(png|jpe?g|webp|gif)$/i;
+const CHAT_VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv)$/i;
+const CHAT_AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg)$/i;
+
+function chatMediaKind(att) {
+  if (att?.kind === 'image' || att?.kind === 'video' || att?.kind === 'audio') return att.kind;
+  const name = String(att?.name ?? '');
+  if (CHAT_IMG_EXT.test(name)) return 'image';
+  if (CHAT_VIDEO_EXT.test(name)) return 'video';
+  if (CHAT_AUDIO_EXT.test(name)) return 'audio';
+  return null;
+}
+
+function openChatMediaModal({ url, kind = 'image', title = '' }) {
+  const label = title || (kind === 'video' ? 'Xem video' : kind === 'audio' ? 'Nghe âm thanh' : 'Ảnh xem trước');
+  const downloadName = /\.[a-z0-9]{2,5}$/i.test(title) ? title : '';
+  const badgeIcon = kind === 'video' ? 'video' : kind === 'audio' ? 'volume' : 'eye';
+  const stage = h('div', { class: `chat-media-stage is-${kind}` });
+  let mediaEl = null;
+  let closed = false;
+
+  const showLoadError = () => {
+    if (closed) return;
+    stage.classList.remove('is-zoomed');
+    stage.replaceChildren(h('div', { class: 'chat-media-error' },
+      icon('alert'),
+      h('p', {}, kind === 'video'
+        ? 'Trình duyệt không phát trực tiếp được định dạng video này.'
+        : kind === 'audio'
+          ? 'Trình duyệt không phát trực tiếp được tệp âm thanh này.'
+          : 'Không tải được ảnh xem trước.'),
+      h('a', { class: 'button small', href: url, download: downloadName }, icon('download'), 'Tải về máy')));
+  };
+
+  if (kind === 'video') {
+    mediaEl = h('video', { class: 'chat-media-video', src: url, controls: true, autoplay: true, playsInline: true, preload: 'metadata' });
+    mediaEl.addEventListener('error', showLoadError);
+    stage.append(mediaEl);
+  } else if (kind === 'audio') {
+    mediaEl = h('audio', { class: 'chat-media-audio', src: url, controls: true, autoplay: true, preload: 'metadata' });
+    mediaEl.addEventListener('error', showLoadError);
+    stage.append(h('div', { class: 'chat-media-audio-card' },
+      h('div', { class: 'chat-media-audio-icon', 'aria-hidden': 'true' }, icon('volume')),
+      h('div', { class: 'chat-media-audio-name', title: label }, label),
+      mediaEl));
+  } else {
+    mediaEl = h('img', { class: 'chat-media-img', src: url, alt: label, title: 'Bấm để phóng to / thu nhỏ' });
+    mediaEl.addEventListener('click', () => stage.classList.toggle('is-zoomed'));
+    mediaEl.addEventListener('error', showLoadError);
+    stage.append(mediaEl);
+  }
+
+  const closeModal = () => modal.close();
+  const modal = h('dialog', { class: `chat-media-dialog is-${kind}`, 'aria-label': label },
+    h('div', { class: 'chat-media-shell' },
+      h('div', { class: 'chat-media-head' },
+        h('div', { class: 'chat-media-title-wrap' },
+          h('span', { class: 'chat-media-badge', 'aria-hidden': 'true' }, icon(badgeIcon)),
+          h('span', { class: 'chat-media-title', title: label }, label)),
+        h('div', { class: 'chat-media-actions' },
+          h('a', { class: 'chat-media-action', href: url, download: downloadName, title: 'Tải về', 'aria-label': 'Tải về' }, icon('download')),
+          h('button', { type: 'button', class: 'chat-media-close', title: 'Đóng (Esc)', 'aria-label': 'Đóng', onclick: closeModal }, icon('close')))),
+      stage));
+
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeModal();
+  });
+  modal.addEventListener('close', () => {
+    closed = true;
+    if (mediaEl && (kind === 'video' || kind === 'audio')) {
+      mediaEl.pause();
+      mediaEl.removeAttribute('src');
+      mediaEl.load();
+    }
+    modal.remove();
+  }, { once: true });
+
+  document.body.append(modal);
+  modal.showModal();
+}
+
+function onChatMediaClick(item) {
+  return (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    openChatMediaModal(item);
+  };
+}
+
+function makeMdFigure(alt, url) {
+  const img = h('img', { class: 'chat-md-img', src: url, alt: alt || 'Ảnh xem trước', loading: 'lazy' });
+  const figure = h('figure', { class: 'chat-md-figure' },
+    h('a', {
+      class: 'chat-md-img-link',
+      href: url,
+      title: alt || 'Xem ảnh cỡ lớn',
+      onclick: onChatMediaClick({ url, kind: 'image', title: alt || 'Ảnh xem trước' }),
+    }, img),
+    alt ? h('figcaption', { class: 'chat-md-caption' }, alt) : null);
+  img.addEventListener('error', () => {
+    figure.replaceChildren(h('code', {}, alt || 'Không tải được ảnh'));
+  });
+  return figure;
+}
+
+function mdInline(value, opts = {}) {
   const str = String(value ?? '');
   if (!str) return [];
   const out = [];
@@ -405,6 +524,22 @@ function mdInline(value) {
         continue;
       }
     }
+    if (str[i] === '!' && str[i + 1] === '[') {
+      const closeBracket = str.indexOf(']', i + 2);
+      if (closeBracket >= i + 2 && str[closeBracket + 1] === '(') {
+        const closeParen = str.indexOf(')', closeBracket + 2);
+        if (closeParen > closeBracket + 2) {
+          const alt = str.slice(i + 2, closeBracket).trim();
+          const src = str.slice(closeBracket + 2, closeParen).trim();
+          const url = workImageUrl(src, opts.threadId);
+          flush();
+          if (url) out.push(makeMdFigure(alt, url));
+          else out.push(h('code', {}, alt || src));
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
     if (str[i] === '[') {
       const closeBracket = str.indexOf(']', i + 1);
       if (closeBracket > i + 1 && str[closeBracket + 1] === '(') {
@@ -414,7 +549,7 @@ function mdInline(value) {
           const href = str.slice(closeBracket + 2, closeParen).trim();
           flush();
           if (/^https?:\/\//i.test(href)) {
-            out.push(h('a', { class: 'md-link', href, target: '_blank', rel: 'noopener noreferrer' }, mdInline(label)));
+            out.push(h('a', { class: 'md-link', href, target: '_blank', rel: 'noopener noreferrer' }, mdInline(label, opts)));
           } else {
             out.push(h('code', {}, label));
           }
@@ -428,7 +563,7 @@ function mdInline(value) {
       if (end > i + 2) {
         if (str[end + 2] === '*') end += 1;
         flush();
-        out.push(h('strong', {}, mdInline(str.slice(i + 2, end))));
+        out.push(h('strong', {}, mdInline(str.slice(i + 2, end), opts)));
         i = end + 2;
         continue;
       }
@@ -437,7 +572,7 @@ function mdInline(value) {
       const end = str.indexOf('~~', i + 2);
       if (end > i + 2) {
         flush();
-        out.push(h('del', {}, mdInline(str.slice(i + 2, end))));
+        out.push(h('del', {}, mdInline(str.slice(i + 2, end), opts)));
         i = end + 2;
         continue;
       }
@@ -459,7 +594,7 @@ function mdInline(value) {
       }
       if (found > i + 1) {
         flush();
-        out.push(h('em', {}, mdInline(str.slice(i + 1, found))));
+        out.push(h('em', {}, mdInline(str.slice(i + 1, found), opts)));
         i = found + 1;
         continue;
       }
@@ -476,6 +611,7 @@ const MD_HR = /^\s*(?:---+|___+|\*\*\*+)\s*$/;
 const MD_HEADING = /^(#{1,6})\s+(.+)$/;
 const MD_QUOTE = /^\s*>\s?(.*)$/;
 const MD_LIST = /^(\s*)(?:([-*•])|(\d+)\.)\s+(.*)$/;
+const MD_IMAGE = /^\s*!\[([^\]]*)\]\(([^)\n]+)\)\s*$/;
 const MD_TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$/;
 
 function splitTableRow(line) {
@@ -496,6 +632,7 @@ function isBlockStart(lines, i) {
     || MD_HEADING.test(line)
     || MD_QUOTE.test(line)
     || MD_LIST.test(line)
+    || MD_IMAGE.test(line)
     || isTableStart(lines, i);
 }
 
@@ -526,7 +663,7 @@ function makeCodeBlock(lang, codeText) {
     h('pre', { class: 'md-pre' }, h('code', {}, codeText)));
 }
 
-function renderMarkdown(value) {
+function renderMarkdown(value, opts = {}) {
   const raw = String(value ?? '').replace(/\r\n?/g, '\n');
   if (!raw.trim()) return [];
   const lines = raw.split('\n');
@@ -536,6 +673,16 @@ function renderMarkdown(value) {
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+
+    // Standalone image block (only relative workDir images served via /api/chats/:id/work-file)
+    const imgMatch = line.match(MD_IMAGE);
+    if (imgMatch) {
+      const alt = imgMatch[1].trim();
+      const url = workImageUrl(imgMatch[2].trim(), opts.threadId);
+      blocks.push(url ? makeMdFigure(alt, url) : h('p', { class: 'md-p' }, h('code', {}, alt || imgMatch[2].trim())));
       i += 1;
       continue;
     }
@@ -566,7 +713,7 @@ function renderMarkdown(value) {
     const heading = line.match(MD_HEADING);
     if (heading) {
       const level = Math.min(heading[1].length, 4);
-      blocks.push(h(`h${level + 2 > 6 ? 6 : level + 2}`, { class: `md-h md-h${level}` }, mdInline(heading[2].trim())));
+      blocks.push(h(`h${level + 2 > 6 ? 6 : level + 2}`, { class: `md-h md-h${level}` }, mdInline(heading[2].trim(), opts)));
       i += 1;
       continue;
     }
@@ -578,7 +725,7 @@ function renderMarkdown(value) {
         quoteLines.push(lines[i].match(MD_QUOTE)[1]);
         i += 1;
       }
-      blocks.push(h('blockquote', { class: 'md-quote' }, renderMarkdown(quoteLines.join('\n'))));
+      blocks.push(h('blockquote', { class: 'md-quote' }, renderMarkdown(quoteLines.join('\n'), opts)));
       continue;
     }
 
@@ -599,10 +746,10 @@ function renderMarkdown(value) {
       const colCount = Math.max(headers.length, ...rows.map((r) => r.length));
       const headRow = h('tr', {}, ...Array.from({ length: colCount }, (_, c) => h('th', {
         style: aligns[c] && aligns[c] !== 'left' ? `text-align:${aligns[c]}` : null,
-      }, mdInline(headers[c] ?? ''))));
+      }, mdInline(headers[c] ?? '', opts))));
       const bodyRows = rows.map((row) => h('tr', {}, ...Array.from({ length: colCount }, (_, c) => h('td', {
         style: aligns[c] && aligns[c] !== 'left' ? `text-align:${aligns[c]}` : null,
-      }, mdInline(row[c] ?? '')))));
+      }, mdInline(row[c] ?? '', opts)))));
       blocks.push(h('div', { class: 'md-table-wrap' },
         h('table', { class: 'md-table' },
           h('thead', {}, headRow),
@@ -637,7 +784,7 @@ function renderMarkdown(value) {
           else rootLists.push(listEl);
           stack.push({ indent, tag, el: listEl, lastLi: null });
         }
-        const li = h('li', {}, mdInline(content));
+        const li = h('li', {}, mdInline(content, opts));
         stack[stack.length - 1].el.append(li);
         stack[stack.length - 1].lastLi = li;
         i += 1;
@@ -655,7 +802,7 @@ function renderMarkdown(value) {
     const children = [];
     para.forEach((pLine, idx) => {
       if (idx > 0) children.push(h('br'));
-      children.push(...mdInline(pLine));
+      children.push(...mdInline(pLine, opts));
     });
     blocks.push(h('p', { class: 'md-p' }, children));
   }
@@ -2330,7 +2477,15 @@ function renderExportActions(order) {
   ];
 }
 
-const formatWhen = (iso) => new Date(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+const formatWhen = (value) => {
+  if (!value) return '';
+  const iso = typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(value) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(value)
+    ? `${value.replace(' ', 'T')}Z`
+    : value;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+};
 
 // Earlier demos kept before each run; any of them can be watched or put back.
 function openVersions(order) {
@@ -4100,71 +4255,45 @@ async function showTheme() {
 
 const CHAT_QUICK_PROJECT = [
   {
-    icon: 'film',
-    title: 'Kiểm tra & tóm tắt timeline',
-    desc: 'Xem thời lượng, các track, text đang có và phát hiện lỗi lệch/chồng',
-    prompt: 'Hãy đọc và tóm tắt cấu trúc project CapCut này (thời lượng, các track, danh sách chữ/phụ đề) và chỉ ra nếu có đoạn bị chồng hoặc bất thường.',
+    title: 'Xem lại timeline',
+    prompt: 'Đọc project CapCut này, tóm tắt thời lượng, các track, danh sách chữ và kiểm tra xem có đoạn nào bị lỗi hoặc chồng không.',
   },
   {
-    icon: 'pencil',
-    title: 'Rà & sửa chính tả phụ đề',
-    desc: 'Tìm lỗi chính tả, ngắt dòng xấu trên toàn bộ text và sửa giúp',
-    prompt: 'Kiểm tra toàn bộ text và phụ đề đang có trong project, liệt kê các lỗi chính tả hoặc ngắt dòng chưa đẹp rồi sửa trực tiếp giúp tôi.',
+    title: 'Rà chính tả phụ đề',
+    prompt: 'Kiểm tra toàn bộ chữ và phụ đề trong project, liệt kê lỗi chính tả hoặc ngắt dòng chưa gọn rồi sửa giúp.',
   },
   {
-    icon: 'edit',
-    title: 'Đổi font & màu chữ đồng loạt',
-    desc: 'Thống nhất kiểu chữ, cỡ chữ hoặc áp style của team lên toàn bộ text',
-    prompt: 'Liệt kê các kiểu chữ (font, cỡ, màu) đang dùng trong project này và gợi ý cách đồng bộ lại cho đẹp mắt hơn.',
+    title: 'Đồng bộ font chữ',
+    prompt: 'Liệt kê các font, cỡ chữ và màu đang dùng trong project này để thống nhất lại.',
   },
   {
-    icon: 'volume',
-    title: 'Gợi ý & chèn SFX điểm cắt',
-    desc: 'Rà các điểm chuyển cảnh chính và thêm SFX từ kho dùng chung',
-    prompt: 'Kiểm tra các điểm cắt / chuyển cảnh chính trong project và chèn SFX phù hợp từ kho dùng chung vào những chỗ nên nhấn.',
+    title: 'Chèn SFX chuyển cảnh',
+    prompt: 'Xem các điểm cắt chính trong project và chèn SFX phù hợp từ kho dùng chung.',
   },
 ];
 
 const CHAT_QUICK_FREE = [
   {
-    icon: 'troly',
-    title: 'Viết hook 3 giây đầu',
-    desc: 'Gợi ý 5 câu mở đầu giữ chân người xem cho video ngắn 9:16',
-    prompt: 'Giúp tôi viết 5 phương án hook 3 giây đầu thật thu hút cho video ngắn 9:16 (hỏi thêm nếu cần chủ đề cụ thể).',
+    title: 'Viết mở đầu 3 giây',
+    prompt: 'Gợi ý giúp 5 câu mở đầu 3 giây cho video ngắn 9:16 (hỏi thêm nếu cần chủ đề).',
   },
   {
-    icon: 'mic',
-    title: 'Rút gọn kịch bản voice-off',
-    desc: 'Biên tập lời thoại gọn, nhanh, dễ cắt nhịp và lên phụ đề',
-    prompt: 'Tôi muốn rút gọn một đoạn kịch bản đọc voice-off sao cho gọn, tự nhiên và dễ dựng trong 20–30 giây. Tôi sẽ dán nội dung ở tin nhắn sau.',
+    title: 'Rút gọn lời thoại',
+    prompt: 'Rút gọn đoạn lời thoại voice-off sao cho gọn, tự nhiên và đọc vừa khoảng 20–30 giây. Tôi sẽ gửi nội dung ngay sau đây.',
   },
   {
-    icon: 'film',
-    title: 'Tư vấn nhịp cắt & B-roll',
-    desc: 'Gợi ý cấu trúc dựng, nhịp cắt và cách rải B-roll theo nội dung',
-    prompt: 'Gợi ý giúp tôi cấu trúc nhịp cắt A-roll / B-roll và cách đặt tiêu đề nổi bật cho video bán hàng ngắn.',
+    title: 'Chia nhịp cắt B-roll',
+    prompt: 'Gợi ý cách chia nhịp cắt A-roll / B-roll và đặt tiêu đề cho video bán hàng ngắn.',
   },
   {
-    icon: 'task',
-    title: 'Gợi ý phụ đề & từ khoá nhấn',
-    desc: 'Tách cụm phụ đề ngắn dễ đọc và chọn từ khoá nổi bật trên màn hình',
-    prompt: 'Giúp tôi tách lời thoại thành các cụm phụ đề ngắn (3–5 từ/dòng) và đánh dấu từ khoá nên nhấn mạnh trên video dọc 9:16. Tôi sẽ dán lời thoại ngay sau đây.',
+    title: 'Tách phụ đề theo dòng',
+    prompt: 'Tách lời thoại thành các dòng phụ đề ngắn (3–5 từ/dòng) và đánh dấu từ nên nhấn trên video dọc 9:16. Tôi sẽ gửi lời thoại ngay sau đây.',
   },
 ];
 
 function parseRunnerLabel(label) {
   const m = String(label ?? '').match(/^(.+?)\s*\((.+)\)$/);
   return m ? { name: m[1].trim(), sub: m[2].trim() } : { name: String(label ?? ''), sub: '' };
-}
-
-function formatProjectMeta(summary) {
-  if (!summary || summary.error) return null;
-  const parts = [];
-  if (summary.width && summary.height) parts.push(`${summary.width}×${summary.height}`);
-  if (summary.durationSec) parts.push(`${summary.durationSec}s`);
-  if (summary.textCount) parts.push(`${summary.textCount} chữ`);
-  else if (summary.trackCount) parts.push(`${summary.trackCount} track`);
-  return parts.join(' · ');
 }
 
 function formatProjectListMeta(project) {
@@ -4174,20 +4303,288 @@ function formatProjectListMeta(project) {
   return parts.join(' · ');
 }
 
+async function openEditorNotes() {
+  let notes = [];
+  try {
+    const res = await api('/chats/notes');
+    notes = res.notes ?? [];
+  } catch (err) {
+    showToast({ title: 'Không tải được ghi nhớ', body: err.message, tone: 'failed' });
+    return;
+  }
+
+  let selectedFile = notes[0]?.file ?? null;
+  let dirty = false;
+  let saving = false;
+  let creating = false;
+  let query = '';
+
+  const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
+  const countBadge = h('span', { class: 'count' });
+  const sideTopSlot = h('div', { class: 'chat-notes-side-top' });
+  const searchInput = h('input', {
+    type: 'search',
+    class: 'chat-notes-search',
+    placeholder: 'Tìm ghi nhớ…',
+    'aria-label': 'Tìm ghi nhớ',
+    oninput: () => {
+      query = searchInput.value.trim().toLowerCase();
+      renderListItems();
+    },
+  });
+  const searchWrap = h('div', { class: 'chat-notes-search-wrap', hidden: true }, icon('search'), searchInput);
+  const listSlot = h('div', { class: 'chat-notes-list' });
+  const editorSlot = h('div', { class: 'chat-notes-editor' });
+  const errBox = errorBox();
+
+  const currentNote = () => notes.find((n) => n.file === selectedFile) ?? null;
+
+  const confirmDiscard = async () => {
+    if (!dirty) return true;
+    return ask('Nội dung đang sửa chưa được lưu. Bỏ thay đổi này?', 'Bỏ thay đổi');
+  };
+
+  const renderSideTop = () => {
+    countBadge.textContent = String(notes.length);
+    searchWrap.hidden = notes.length < 5 && !query;
+    if (creating) {
+      const nameInput = h('input', {
+        type: 'text',
+        class: 'chat-notes-new-input',
+        placeholder: 'Tên khách (vd: shop-abc)',
+        maxLength: 60,
+      });
+      const submitNew = async () => {
+        const raw = nameInput.value.trim();
+        if (!raw) return;
+        const slug = raw
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/gi, 'd')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '');
+        const file = `${slug || 'khach-moi'}.md`;
+        if (notes.some((n) => n.file.toLowerCase() === file.toLowerCase())) {
+          showToast({ title: 'File đã tồn tại', body: `Đã có ${file}.`, tone: 'failed' });
+          return;
+        }
+        try {
+          const template = `# ${raw}\n> Nhận diện: tên project hoặc sản phẩm của ${raw}\n\n- `;
+          const saved = await api(`/chats/notes/${encodeURIComponent(file)}`, { method: 'PUT', body: { content: template } });
+          const res = await api('/chats/notes');
+          notes = res.notes ?? [];
+          selectedFile = saved.file;
+          creating = false;
+          dirty = false;
+          renderAllNotes();
+        } catch (err) {
+          showError(errBox, err);
+        }
+      };
+      sideTopSlot.replaceChildren(h('form', {
+        class: 'chat-notes-new-form',
+        onsubmit: (e) => { e.preventDefault(); submitNew(); },
+      },
+        nameInput,
+        h('div', { class: 'row end' },
+          h('button', { type: 'button', class: 'ghost small', onclick: () => { creating = false; renderSideTop(); } }, 'Huỷ'),
+          h('button', { type: 'submit', class: 'primary small' }, 'Tạo'))));
+      requestAnimationFrame(() => nameInput.focus());
+    } else {
+      sideTopSlot.replaceChildren(h('button', {
+        type: 'button',
+        class: 'primary small chat-notes-add-btn',
+        onclick: async () => {
+          if (!(await confirmDiscard())) return;
+          dirty = false;
+          creating = true;
+          renderSideTop();
+        },
+      }, icon('plus'), 'Thêm khách mới'));
+    }
+  };
+
+  const renderListItems = () => {
+    const visible = query
+      ? notes.filter((n) => `${n.title} ${n.file} ${n.hint}`.toLowerCase().includes(query))
+      : notes;
+
+    if (!visible.length) {
+      listSlot.replaceChildren(h('div', { class: 'chat-notes-empty' }, 'Không tìm thấy ghi nhớ phù hợp.'));
+      return;
+    }
+
+    listSlot.replaceChildren(...visible.map((n) => {
+      const active = n.file === selectedFile;
+      return h('button', {
+        type: 'button',
+        class: `chat-notes-item ${active ? 'on' : ''}`,
+        title: n.title,
+        onclick: async () => {
+          if (n.file === selectedFile) return;
+          if (!(await confirmDiscard())) return;
+          selectedFile = n.file;
+          dirty = false;
+          errBox.hidden = true;
+          renderAllNotes();
+        },
+      },
+        h('div', { class: 'chat-notes-item-top' },
+          h('span', { class: 'chat-notes-item-title' }, n.title),
+          n.isCore ? h('span', { class: 'chat-notes-badge' }, 'Chung') : null),
+        h('span', { class: 'chat-notes-item-file' }, n.file));
+    }));
+  };
+
+  const renderEditor = () => {
+    const note = currentNote();
+    if (!note) {
+      editorSlot.replaceChildren(h('div', { class: 'chat-notes-empty-editor' }, 'Chọn một ghi nhớ ở danh sách bên trái để xem hoặc chỉnh sửa.'));
+      return;
+    }
+    const shortcutHint = isMac ? '⌘S để lưu' : 'Ctrl+S để lưu';
+    const statusEl = h('span', { class: 'chat-notes-status' }, shortcutHint);
+    const resetBtn = h('button', { type: 'button', class: 'ghost small', hidden: true }, 'Bỏ sửa');
+    const saveBtn = h('button', { type: 'button', class: 'primary small', disabled: true }, 'Lưu');
+    const ta = h('textarea', {
+      class: 'chat-notes-textarea',
+      spellcheck: 'false',
+      oninput: () => {
+        dirty = ta.value !== note.content;
+        saveBtn.disabled = !dirty || saving;
+        resetBtn.hidden = !dirty;
+        statusEl.textContent = dirty ? 'Có thay đổi chưa lưu' : shortcutHint;
+        statusEl.classList.toggle('is-dirty', dirty);
+        statusEl.classList.remove('is-saved');
+      },
+    });
+    ta.value = note.content;
+
+    resetBtn.onclick = () => {
+      ta.value = note.content;
+      dirty = false;
+      saveBtn.disabled = true;
+      resetBtn.hidden = true;
+      statusEl.textContent = shortcutHint;
+      statusEl.classList.remove('is-dirty', 'is-saved');
+    };
+
+    const doSave = async () => {
+      if (saving || !dirty) return;
+      saving = true;
+      saveBtn.disabled = true;
+      errBox.hidden = true;
+      try {
+        const updated = await api(`/chats/notes/${encodeURIComponent(note.file)}`, {
+          method: 'PUT',
+          body: { content: ta.value },
+        });
+        const idx = notes.findIndex((x) => x.file === updated.file);
+        if (idx >= 0) notes[idx] = updated;
+        dirty = false;
+        resetBtn.hidden = true;
+        statusEl.textContent = 'Đã lưu';
+        statusEl.classList.remove('is-dirty');
+        statusEl.classList.add('is-saved');
+        renderListItems();
+        showToast({ title: 'Đã lưu ghi nhớ', body: updated.file, tone: 'done' });
+      } catch (err) {
+        showError(errBox, err);
+        saveBtn.disabled = false;
+      } finally {
+        saving = false;
+      }
+    };
+    saveBtn.onclick = doSave;
+    ta.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        doSave();
+      }
+    });
+
+    const delBtn = !note.isCore ? h('button', {
+      type: 'button',
+      class: 'ghost small danger-text chat-notes-del-btn',
+      onclick: async () => {
+        if (!(await ask(`Xoá file ghi nhớ "${note.file}"?`, 'Xoá', true))) return;
+        try {
+          await api(`/chats/notes/${encodeURIComponent(note.file)}`, { method: 'DELETE' });
+          notes = notes.filter((x) => x.file !== note.file);
+          selectedFile = notes[0]?.file ?? null;
+          dirty = false;
+          renderAllNotes();
+          showToast({ title: 'Đã xoá ghi nhớ', body: note.file, tone: 'done' });
+        } catch (err) {
+          showError(errBox, err);
+        }
+      },
+    }, icon('trash'), 'Xoá') : null;
+
+    editorSlot.replaceChildren(
+      h('div', { class: 'chat-notes-editor-head' },
+        h('div', { class: 'chat-notes-editor-meta' },
+          h('div', { class: 'chat-notes-editor-title-row' },
+            h('strong', { class: 'chat-notes-editor-title', title: note.title }, note.title),
+            h('code', { class: 'chat-notes-file-pill' }, note.file)),
+          note.hint ? h('span', { class: 'muted small chat-notes-editor-hint', title: note.hint }, note.hint) : null),
+        delBtn),
+      ta,
+      h('div', { class: 'chat-notes-editor-foot' },
+        statusEl,
+        h('div', { class: 'row' }, resetBtn, saveBtn)));
+  };
+
+  const renderAllNotes = () => {
+    renderSideTop();
+    renderListItems();
+    renderEditor();
+  };
+
+  const closeDialog = async () => {
+    if (!(await confirmDiscard())) return;
+    dirty = false;
+    modal.close();
+  };
+
+  const modal = h('dialog', { class: 'wide chat-notes-dialog' },
+    h('div', { class: 'chat-notes-head' },
+      h('div', { class: 'chat-notes-head-text' },
+        h('div', { class: 'chat-notes-head-title' },
+          h('h2', {}, 'Ghi nhớ thói quen'),
+          countBadge),
+        h('p', { class: 'muted small chat-notes-sub' }, 'Trợ lý đọc các ghi chú này mỗi khi sửa project và tự cập nhật khi bạn chỉnh tay trong CapCut.')),
+      h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: closeDialog }, icon('close'))),
+    errBox,
+    h('div', { class: 'chat-notes-body' },
+      h('aside', { class: 'chat-notes-sidebar' },
+        h('div', { class: 'chat-notes-side-head' }, sideTopSlot, searchWrap),
+        listSlot),
+      editorSlot));
+
+  modal.addEventListener('cancel', (e) => {
+    if (dirty) {
+      e.preventDefault();
+      closeDialog();
+    }
+  });
+  modal.addEventListener('close', () => modal.remove(), { once: true });
+  document.body.append(modal);
+  renderAllNotes();
+  modal.showModal();
+}
+
 async function showChat(requestedId = null) {
-  const [chatsRes, capcutRes, skillsRes] = await Promise.all([
+  const [chatsRes, capcutRes] = await Promise.all([
     api('/chats'),
     api('/capcut/projects').catch(() => ({ draftsDir: null, projects: [] })),
-    api('/skills').catch(() => ({ skills: [] })),
   ]);
-  const chatSkills = (skillsRes.skills ?? []).filter((s) => s.enabled);
 
   let threads = chatsRes.threads ?? [];
   let projects = capcutRes.projects ?? [];
   let activeThread = null;
   let draftProjectPath = '';
   let draftRunner = state.defaultRunner || 'claude';
-  let draftSkill = '';
   let sending = false;
   let refreshingProjects = false;
   let railQuery = '';
@@ -4247,7 +4644,7 @@ async function showChat(requestedId = null) {
   let editing = false;
   const editBar = h('div', { class: 'chat-edit-bar', hidden: true },
     icon('pencil'),
-    h('span', {}, 'Đang sửa tin nhắn cuối. Gửi để AI bỏ câu trả lời cũ và trả lời lại.'),
+    h('span', {}, 'Đang sửa tin nhắn cuối. Gửi lại để cập nhật câu trả lời.'),
     h('button', { type: 'button', class: 'ghost small', onclick: () => setEditing(false) }, 'Huỷ'));
   const errBox = errorBox();
   const fileInput = h('input', {
@@ -4276,7 +4673,7 @@ async function showChat(requestedId = null) {
   const attachBtn = h('button', {
     type: 'button',
     class: 'ghost small chat-attach-btn',
-    title: 'Đính kèm file hoặc cả thư mục (hoặc kéo thả, dán ảnh Ctrl+V)',
+    title: 'Đính kèm file, thư mục hoặc kéo thả / dán ảnh (Ctrl+V)',
     'aria-label': 'Đính kèm file hoặc thư mục',
     'aria-haspopup': 'menu',
     onclick: () => {
@@ -4293,7 +4690,7 @@ async function showChat(requestedId = null) {
   const textarea = h('textarea', {
     class: 'chat-input',
     rows: 2,
-    placeholder: 'Nhắn yêu cầu cho AI… (kéo thả file, thư mục hoặc Ctrl+V dán ảnh trực tiếp)',
+    placeholder: 'Nhập yêu cầu…',
   });
   let inputHistory = [];
   try { inputHistory = JSON.parse(localStorage.getItem('chatInputHistory') || '[]'); } catch {}
@@ -4415,11 +4812,11 @@ async function showChat(requestedId = null) {
 
   const updateLiveBubble = () => {
     const wasNearBottom = msgSlot.scrollHeight - msgSlot.scrollTop - msgSlot.clientHeight < 140;
-    if (liveLabelEl) liveLabelEl.textContent = liveStatus || 'AI đang xử lý…';
+    if (liveLabelEl) liveLabelEl.textContent = liveStatus || 'Đang xử lý…';
     if (liveBodyEl) {
       liveBodyEl.hidden = !liveText;
       if (liveText) {
-        const nodes = renderMarkdown(liveText);
+        const nodes = renderMarkdown(liveText, { threadId: activeThread?.id });
         liveBodyEl.replaceChildren(...nodes, h('span', { class: 'chat-cursor', 'aria-hidden': 'true' }));
       }
     }
@@ -4614,7 +5011,7 @@ async function showChat(requestedId = null) {
           icon(hasProj ? 'folder' : 'chat')),
         h('div', { class: 'chat-thread-main' },
           h('div', { class: 'chat-thread-title-row' },
-            t.status === 'running' ? h('span', { class: 'chat-live-dot', title: 'AI đang xử lý' }) : null,
+            t.status === 'running' ? h('span', { class: 'chat-live-dot', title: 'Đang xử lý' }) : null,
             isPinned ? h('span', { class: 'chat-pin-mark', title: 'Đã ghim' }, icon('pin')) : null,
             titleNode),
           h('div', { class: 'chat-thread-meta' },
@@ -4695,7 +5092,7 @@ async function showChat(requestedId = null) {
       renderAll();
       showToast({
         title: nextPath ? 'Đã gắn project CapCut' : 'Đã chuyển sang Chat tự do',
-        body: activeThread.project_name || 'AI sẽ không sửa file project nào.',
+        body: activeThread.project_name || 'Không gắn với project CapCut nào.',
         tone: 'done',
       });
     } catch (err) {
@@ -4724,31 +5121,8 @@ async function showChat(requestedId = null) {
       showToast({
         title: `Đã chuyển sang ${label}`,
         body: activeThread.messages?.length
-          ? 'Lượt chat tiếp theo sẽ giữ mạch hội thoại gần đây và file đính kèm cũ.'
-          : 'Sẵn sàng trò chuyện.',
-        tone: 'done',
-      });
-    } catch (err) {
-      showError(errBox, err);
-    }
-  };
-
-  const selectSkill = async (next) => {
-    const current = activeThread ? (activeThread.skill || '') : draftSkill;
-    if (next === current) return;
-    errBox.hidden = true;
-    if (!activeThread) {
-      draftSkill = next;
-      renderBar();
-      return;
-    }
-    try {
-      activeThread = await api(`/chats/${activeThread.id}`, { method: 'PATCH', body: { skill: next || null } });
-      chatPage.activeThread = activeThread;
-      renderBar();
-      showToast({
-        title: next ? `Đã chọn skill ${chatSkills.find((s) => s.id === next)?.adminLabel ?? next}` : 'Đã bỏ chọn skill',
-        body: next ? 'Từ lượt sau, AI sửa project theo quy chuẩn của skill này.' : 'AI quay lại sửa theo ghi chú khách và tài nguyên trong project.',
+          ? 'Lượt tiếp theo vẫn giữ mạch hội thoại hiện tại.'
+          : 'Đã sẵn sàng.',
         tone: 'done',
       });
     } catch (err) {
@@ -4777,10 +5151,8 @@ async function showChat(requestedId = null) {
   const renderBar = () => {
     const currentProjectPath = activeThread ? (activeThread.project_path ?? '') : draftProjectPath;
     const currentRunner = activeThread ? (activeThread.runner || state.defaultRunner || 'claude') : draftRunner;
-    const currentSkill = activeThread ? (activeThread.skill || '') : draftSkill;
     const isRunning = activeThread?.status === 'running';
     const runnerEntries = Object.entries(Object.keys(state.runners).length ? state.runners : RUNNER_NAMES);
-    const metaText = formatProjectMeta(activeThread?.project_summary);
     const currentProjectObj = projects.find((p) => p.path === currentProjectPath);
     const currentProjectLabel = currentProjectPath
       ? (activeThread?.project_name || currentProjectObj?.name || currentProjectPath)
@@ -4791,10 +5163,8 @@ async function showChat(requestedId = null) {
       proj: currentProjectPath,
       projLabel: currentProjectLabel,
       runner: currentRunner,
-      skill: currentSkill,
       running: isRunning,
       refreshing: refreshingProjects,
-      meta: metaText ?? '',
       capcutDrafts: Boolean(chatsRes.capcutDrafts),
       runners: runnerEntries.map(([k]) => k).join(','),
       projects: projects.map((p) => `${p.path}:${p.modifiedMs || 0}:${p.encrypted ? 1 : 0}`).join('|'),
@@ -4931,17 +5301,7 @@ async function showChat(requestedId = null) {
 
         const menuHead = searchInput
           ? h('div', { class: 'chat-menu-head' },
-            h('div', { class: 'chat-menu-search-wrap' }, icon('search'), searchInput),
-            h('button', {
-              type: 'button',
-              class: `ghost small chat-menu-refresh ${refreshingProjects ? 'is-spinning' : ''}`,
-              title: 'Tải lại danh sách project CapCut',
-              'aria-label': 'Tải lại danh sách project',
-              onclick: (e) => {
-                e.stopPropagation();
-                reloadProjects();
-              },
-            }, icon('refresh')))
+            h('div', { class: 'chat-menu-search-wrap' }, icon('search'), searchInput))
           : null;
 
         const menu = h('div', { class: 'chat-select-menu is-project' }, menuHead, listEl);
@@ -4975,7 +5335,7 @@ async function showChat(requestedId = null) {
           disabled: isRunning,
           'aria-haspopup': 'listbox',
           'aria-expanded': 'false',
-          'aria-label': 'Chọn mô hình AI',
+          'aria-label': 'Chọn model',
           onclick: (e) => {
             e.stopPropagation();
             if (isRunning) return;
@@ -5009,63 +5369,26 @@ async function showChat(requestedId = null) {
             icon('check'));
         });
 
-        const menu = h('div', { class: 'chat-select-menu is-runner', role: 'listbox', 'aria-label': 'Chọn mô hình AI' },
-          h('div', { class: 'chat-menu-section' }, h('span', {}, 'Mô hình AI')),
+        const menu = h('div', { class: 'chat-select-menu is-runner', role: 'listbox', 'aria-label': 'Chọn model' },
+          h('div', { class: 'chat-menu-section' }, h('span', {}, 'Model')),
           ...options);
 
         const wrap = h('div', { class: 'chat-select is-runner' }, btn, menu);
         return wrap;
       })();
 
-      // Skill picker: same dropdown as the model picker; the choice is stored per thread.
-      const skillPicker = (() => {
-        if (!chatSkills.length) return null;
-        const active = chatSkills.find((s) => s.id === currentSkill);
-        const btn = h('button', {
-          type: 'button',
-          class: 'chat-select-btn is-runner',
-          'aria-haspopup': 'listbox',
-          'aria-expanded': 'false',
-          'aria-label': 'Chọn skill để AI sửa theo',
-          title: active ? active.hint || active.adminLabel : 'AI sửa theo ghi chú khách và tài nguyên trong project',
-          onclick: (e) => {
-            e.stopPropagation();
-            closeAgentSelects(wrap);
-            const isOpen = wrap.classList.toggle('open');
-            btn.setAttribute('aria-expanded', String(isOpen));
-          },
-        },
-          h('span', { class: 'chat-select-ico', 'aria-hidden': 'true' }, icon('pencil')),
-          h('span', { class: 'chat-select-text' },
-            h('span', { class: 'chat-select-name' }, active ? active.adminLabel : 'Không theo skill')),
-          icon('chevronDown'));
-        const opt = (id, name, sub) => h('button', {
-          type: 'button',
-          role: 'option',
-          class: `chat-select-opt ${id === currentSkill ? 'on' : ''}`,
-          'aria-selected': String(id === currentSkill),
-          onclick: () => {
-            closeAgentSelects();
-            selectSkill(id);
-          },
-        },
-          h('span', { class: 'tile-body' },
-            h('span', { class: 'tile-name' }, name),
-            sub ? h('span', { class: 'tile-sub' }, sub) : null),
-          icon('check'));
-        const menu = h('div', { class: 'chat-select-menu is-runner', role: 'listbox', 'aria-label': 'Chọn skill' },
-          h('div', { class: 'chat-menu-section' }, h('span', {}, 'Sửa theo skill')),
-          opt('', 'Không theo skill', 'Theo ghi chú khách và tài nguyên trong project'),
-          ...chatSkills.map((s) => opt(s.id, s.adminLabel, s.id)));
-        const wrap = h('div', { class: 'chat-select is-runner' }, btn, menu);
-        return wrap;
-      })();
+      const notesBtn = h('button', {
+        type: 'button',
+        class: 'chat-select-btn is-notes',
+        title: 'Xem và chỉnh sửa ghi nhớ thói quen editor',
+        onclick: () => openEditorNotes(),
+      },
+        h('span', { class: 'chat-select-ico', 'aria-hidden': 'true' }, icon('task')),
+        h('span', { class: 'chat-select-name' }, 'Ghi nhớ'));
 
-      const metaChip = metaText
-        ? h('span', { class: 'chat-meta-chip', title: 'Thông số project đang gắn' }, icon('film'), h('span', {}, metaText))
-        : (!currentProjectPath && !projects.length && !chatsRes.capcutDrafts
-          ? h('span', { class: 'chat-meta-chip is-muted' }, 'Chưa phát hiện CapCut')
-          : null);
+      const metaChip = !currentProjectPath && !projects.length && !chatsRes.capcutDrafts
+        ? h('span', { class: 'chat-meta-chip is-muted' }, 'Chưa phát hiện CapCut')
+        : null;
 
       return [
         h('div', { class: 'chat-bar-left' },
@@ -5073,7 +5396,7 @@ async function showChat(requestedId = null) {
           refreshBtn,
           metaChip),
         h('div', { class: 'chat-bar-right' },
-          skillPicker,
+          notesBtn,
           runnerPicker),
       ];
     });
@@ -5084,14 +5407,14 @@ async function showChat(requestedId = null) {
           icon('alert'),
           h('div', {},
             h('strong', {}, 'Project bị mã hoá: '),
-            'CapCut bản này lưu project dạng mã hoá nên AI không đọc hay sửa được. AI vẫn hỗ trợ tư vấn và xử lý media.')));
+            'Bản CapCut này mã hoá file project nên không thể đọc hay sửa trực tiếp. Vẫn có thể chat và xử lý media bình thường.')));
     } else if (activeThread?.capcut_running) {
       alertSlot.replaceChildren(
         h('div', { class: 'chat-alert', role: 'status' },
           icon('alert'),
           h('div', {},
             h('strong', {}, 'CapCut đang mở: '),
-            'AI vẫn trả lời và tư vấn được nhưng sẽ không sửa project, vì CapCut sẽ ghi đè mất thay đổi. Đóng CapCut rồi gửi lại nếu cần AI sửa.')));
+            'Vẫn trả lời được nhưng chưa thể sửa project vì CapCut sẽ ghi đè thay đổi. Hãy đóng CapCut rồi gửi lại nếu cần sửa.')));
     } else {
       alertSlot.replaceChildren();
     }
@@ -5126,25 +5449,16 @@ async function showChat(requestedId = null) {
       if (!msgs.length && !isRunning && !queuedMsgs.length) {
         const quickList = hasProject ? CHAT_QUICK_PROJECT : CHAT_QUICK_FREE;
         return h('div', { class: 'chat-welcome' },
-          h('div', { class: 'chat-welcome-icon', 'aria-hidden': 'true' }, icon(hasProject ? 'folder' : 'troly')),
-          h('div', { class: `chat-mode-pill ${hasProject ? 'is-project' : ''}` },
-            icon(hasProject ? 'folder' : 'troly'),
-            h('span', {}, hasProject ? `Đang gắn: ${projName}` : 'Chế độ Chat tự do')),
-          h('h2', {}, hasProject ? 'Sẵn sàng chỉnh sửa project' : 'Trợ lý AI & Sửa Project CapCut'),
+          h('h2', {}, hasProject ? `Project ${projName}` : 'Trợ lý AI'),
           h('p', { class: 'muted' }, hasProject
-            ? 'Nhắn bất kỳ yêu cầu nào bạn muốn AI sửa trên project này. Hệ thống tự động sao lưu trước mỗi lượt sửa để bạn hoàn tác 1 click.'
-            : 'Chọn một project CapCut ở thanh phía trên để sửa trực tiếp, hoặc chat tự do để lên kịch bản, hook và ý tưởng dựng video.'),
-          h('div', { class: 'chat-quick-grid' },
+            ? 'Nhập yêu cầu chỉnh sửa cho project này. Bản cũ được tự động sao lưu trước mỗi lần sửa.'
+            : 'Chọn project CapCut ở thanh trên để sửa trực tiếp, hoặc nhắn bên dưới để hỏi đáp.'),
+          h('div', { class: 'chat-quick-list' },
             ...quickList.map((q) => h('button', {
               type: 'button',
-              class: 'chat-quick-card',
+              class: 'chat-quick-chip',
               onclick: () => sendText(q.prompt),
-            },
-              h('div', { class: 'chat-quick-top' },
-                h('span', { class: 'chat-quick-ico', 'aria-hidden': 'true' }, icon(q.icon || 'troly')),
-                h('strong', {}, q.title),
-                h('span', { class: 'chat-quick-arrow', 'aria-hidden': 'true' }, icon('arrowRight'))),
-              h('span', { class: 'chat-quick-desc' }, q.desc)))));
+            }, q.title))));
       }
 
       const lastUserId = msgs.filter((m) => m.role === 'user').at(-1)?.id;
@@ -5161,9 +5475,24 @@ async function showChat(requestedId = null) {
                     h('span', {}, a.name));
                 }
                 const url = `${API_BASE}/chats/${activeThread.id}/attachments/${encodeURIComponent(a.stored)}`;
-                if (a.kind === 'image') {
-                  return h('a', { class: 'chat-att-img-link', href: url, target: '_blank', rel: 'noreferrer', title: a.name },
-                    h('img', { class: 'chat-att-img', src: url, alt: a.name }));
+                const mediaKind = chatMediaKind(a);
+                if (mediaKind === 'image') {
+                  return h('a', {
+                    class: 'chat-att-img-link',
+                    href: url,
+                    title: a.name,
+                    onclick: onChatMediaClick({ url, kind: 'image', title: a.name }),
+                  }, h('img', { class: 'chat-att-img', src: url, alt: a.name }));
+                }
+                if (mediaKind === 'video' || mediaKind === 'audio') {
+                  return h('a', {
+                    class: 'chat-att-pill is-media',
+                    href: url,
+                    title: `Xem ${a.name}`,
+                    onclick: onChatMediaClick({ url, kind: mediaKind, title: a.name }),
+                  },
+                  icon(mediaKind === 'video' ? 'video' : 'volume'),
+                  h('span', {}, a.name));
                 }
                 return h('a', { class: 'chat-att-pill', href: url, target: '_blank', rel: 'noreferrer', title: a.name },
                   icon('paperclip'),
@@ -5174,7 +5503,7 @@ async function showChat(requestedId = null) {
                 m.id === lastUserId && !isRunning ? h('button', {
                   type: 'button',
                   class: 'ghost small chat-copy-btn',
-                  title: 'Sửa tin nhắn này rồi để AI trả lời lại',
+                  title: 'Sửa và gửi lại',
                   onclick: () => setEditing(true, m.text),
                 }, icon('pencil'), h('span', {}, 'Sửa')) : null,
                 formatWhen(m.created_at))));
@@ -5211,7 +5540,7 @@ async function showChat(requestedId = null) {
           h('div', { class: 'chat-avatar', 'aria-hidden': 'true' }, icon('troly')),
           h('div', { class: 'chat-bubble is-ai' },
             msgSteps.length ? buildStepsBox(msgSteps, false, false) : null,
-            h('div', { class: 'chat-md chat-ai-body' }, renderMarkdown(m.text)),
+            h('div', { class: 'chat-md chat-ai-body' }, renderMarkdown(m.text, { threadId: activeThread?.id })),
             hasEditBar ? h('div', { class: 'chat-edit-strip' },
               m.can_undo ? h('span', { class: 'chat-backup-tag' }, icon('folder'), 'Đã sửa project · Có bản sao lưu') : null,
               m.can_undo ? h('button', {
@@ -5219,7 +5548,7 @@ async function showChat(requestedId = null) {
                 class: 'small chat-undo-btn',
                 disabled: isRunning,
                 onclick: async () => {
-                  if (!(await ask('Khôi phục file draft CapCut về đúng trạng thái trước lượt sửa này?', 'Hoàn tác'))) return;
+                  if (!(await ask('Khôi phục project CapCut về trạng thái trước lượt sửa này?', 'Hoàn tác'))) return;
                   try {
                     activeThread = await api(`/chats/${activeThread.id}/messages/${m.id}/undo`, { method: 'POST' });
                     renderAll();
@@ -5229,7 +5558,7 @@ async function showChat(requestedId = null) {
                   }
                 },
               }, icon('undo'), 'Hoàn tác') : null,
-              m.restored_at ? h('span', { class: 'chat-restored-tag' }, icon('check'), 'Đã hoàn tác về bản gốc') : null) : null,
+              m.restored_at ? h('span', { class: 'chat-restored-tag' }, icon('check'), 'Đã hoàn tác') : null) : null,
             h('div', { class: 'chat-msg-foot' },
               h('span', { class: 'chat-msg-meta' },
                 modelLabel ? h('span', { class: `chat-runner-pill is-${m.runner}` }, modelLabel) : null,
@@ -5239,17 +5568,17 @@ async function showChat(requestedId = null) {
                 m === lastMsg && !isRunning ? h('button', {
                   type: 'button',
                   class: 'ghost small chat-copy-btn',
-                  title: 'Bỏ câu trả lời này và để AI trả lời lại',
+                  title: 'Trả lời lại',
                   onclick: () => retryLast(),
                 }, icon('refresh'), h('span', {}, 'Tạo lại')) : null))));
       });
 
       if (isRunning) {
-        liveLabelEl = h('span', { class: 'chat-thinking-label' }, liveStatus || activeThread.status_label || 'AI đang xử lý…');
+        liveLabelEl = h('span', { class: 'chat-thinking-label' }, liveStatus || activeThread.status_label || 'Đang xử lý…');
         liveStepsEl = h('div', { class: 'chat-live-steps', hidden: !liveSteps.length },
           liveSteps.length ? buildStepsBox(liveSteps, true, false) : null);
         liveBodyEl = h('div', { class: 'chat-md chat-ai-body chat-live-body', hidden: !liveText },
-          ...(liveText ? [...renderMarkdown(liveText), h('span', { class: 'chat-cursor', 'aria-hidden': 'true' })] : []));
+          ...(liveText ? [...renderMarkdown(liveText, { threadId: activeThread?.id }), h('span', { class: 'chat-cursor', 'aria-hidden': 'true' })] : []));
         nodes.push(h('div', { class: 'chat-msg is-ai' },
           h('div', { class: 'chat-avatar is-pulsing', 'aria-hidden': 'true' }, icon('troly')),
           h('div', { class: 'chat-bubble is-ai is-streaming' },
@@ -5264,7 +5593,7 @@ async function showChat(requestedId = null) {
         nodes.push(h('div', { class: 'chat-error-banner', role: 'alert' },
           icon('alert'),
           h('div', {},
-            h('strong', {}, 'AI gặp lỗi: '),
+            h('strong', {}, 'Có lỗi xảy ra: '),
             activeThread.error,
             h('div', {}, h('button', { type: 'button', class: 'small', onclick: () => retryLast() }, icon('refresh'), 'Thử lại')))));
       }
@@ -5275,7 +5604,7 @@ async function showChat(requestedId = null) {
             m.attachments?.length ? h('div', { class: 'chat-att-list' }, ...m.attachments.map((a) => h('span', { class: 'chat-att-pill', title: a.name }, icon(a.kind === 'folder' ? 'folder' : 'paperclip'), h('span', {}, a.name)))) : null,
             m.text ? h('div', { class: 'prose' }, m.text) : null,
             h('div', { class: 'chat-msg-foot' },
-              h('span', { class: 'chat-queued-tag' }, isRunning ? 'Đang chờ · AI làm xong lượt này sẽ tự xử lý' : 'Chưa gửi'),
+              h('span', { class: 'chat-queued-tag' }, isRunning ? 'Đang chờ lượt hiện tại xong' : 'Chưa gửi'),
               h('button', {
                 type: 'button',
                 class: 'ghost small chat-copy-btn',
@@ -5349,13 +5678,13 @@ async function showChat(requestedId = null) {
   const retryLast = async (text) => {
     if (sending || !activeThread || activeThread.status === 'running') return false;
     const last = activeThread.messages?.at(-1);
-    if (last?.can_undo && !(await ask('Câu trả lời trước đã sửa project CapCut. Làm lại sẽ hoàn tác thay đổi đó trước khi AI chạy lại. Tiếp tục?', 'Tiếp tục'))) return false;
+    if (last?.can_undo && !(await ask('Lượt trước đã sửa project CapCut. Chạy lại sẽ hoàn tác thay đổi đó trước. Tiếp tục?', 'Tiếp tục'))) return false;
     errBox.hidden = true;
     sending = true;
     sendBtn.disabled = true;
     try {
       liveText = '';
-      liveStatus = 'Đang khởi động AI…';
+      liveStatus = 'Đang chuẩn bị…';
       liveSteps = [];
       activeThread = await api(`/chats/${activeThread.id}/retry`, { method: 'POST', body: text === undefined ? {} : { text } });
       chatPage.activeThread = activeThread;
@@ -5404,7 +5733,6 @@ async function showChat(requestedId = null) {
           body: {
             projectPath: draftProjectPath || null,
             runner: draftRunner,
-            skill: draftSkill || null,
           },
         });
         history.replaceState(null, '', `#/chat/${activeThread.id}`);
@@ -5426,7 +5754,7 @@ async function showChat(requestedId = null) {
       clearPendingFiles();
       if (!running) {
         liveText = '';
-        liveStatus = 'Đang khởi động AI…';
+        liveStatus = 'Đang chuẩn bị…';
         liveSteps = [];
       }
       activeThread = await api(`/chats/${activeThread.id}/messages`, {
@@ -5478,9 +5806,7 @@ async function showChat(requestedId = null) {
     h('div', { class: 'chat-composer-foot' },
       h('div', { class: 'chat-composer-tools' },
         fileInput,
-        attachWrap,
-        h('span', { class: 'chat-hint' },
-          h('kbd', {}, 'Enter'), ' gửi · ', h('kbd', {}, 'Shift+Enter'), ' xuống dòng')),
+        attachWrap),
       h('div', { class: 'row' }, stopBtn, sendBtn)));
 
   // Drag & drop files onto the composer box.
@@ -5584,7 +5910,7 @@ async function showChat(requestedId = null) {
       msgSlot,
       composerForm));
 
-  shell(workspace, { title: 'Trợ lý AI & Sửa CapCut', navKey: 'chat' });
+  shell(workspace, { title: 'Trợ lý AI', navKey: 'chat' });
   renderAll(true);
 }
 

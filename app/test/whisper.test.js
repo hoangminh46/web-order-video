@@ -121,3 +121,41 @@ test('speech_gaps finds pauses inside kept A-roll but keeps short breaths and so
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /self-check ok/);
 });
+
+test('compute_aligned_segments skips pre-speech room noise and breaths while preserving soft initial consonants', () => {
+  const code = `
+import sys, numpy as np
+sys.path.insert(0, ${JSON.stringify(path.dirname(TRANSCRIBE_MEDIA))})
+import transcribe_media as tm
+
+sr = 16000
+audio = np.zeros(int(4.0 * sr), dtype=np.float32)
+t = np.arange(len(audio)) / sr
+# Elevated room noise/breath (-26 dB) before real speech, plus a brief click (-18 dB) at 0.55s.
+audio[int(0.55 * sr):int(0.60 * sr)] = 0.18 * np.sin(2 * np.pi * 1000 * t[int(0.55 * sr):int(0.60 * sr)])
+audio[int(0.70 * sr):int(1.20 * sr)] = 0.07 * np.sin(2 * np.pi * 600 * t[int(0.70 * sr):int(1.20 * sr)])
+# Soft consonant "Kh-" (-24 dB) at 1.20-1.25s, then loud speech (-11 dB) from 1.25-3.00s.
+audio[int(1.20 * sr):int(1.25 * sr)] = 0.09 * np.sin(2 * np.pi * 2000 * t[int(1.20 * sr):int(1.25 * sr)])
+audio[int(1.25 * sr):int(3.00 * sr)] = 0.40 * np.sin(2 * np.pi * 200 * t[int(1.25 * sr):int(3.00 * sr)])
+
+segs = [{
+    "s": 0.93,
+    "e": 3.00,
+    "t": "Khi mà có gạch rồi",
+    "w": [
+        {"w": "Khi", "s": 0.93, "e": 1.37},
+        {"w": "mà", "s": 1.37, "e": 1.55},
+        {"w": "có", "s": 1.55, "e": 1.90},
+        {"w": "gạch", "s": 1.90, "e": 2.40},
+        {"w": "rồi", "s": 2.40, "e": 3.00},
+    ],
+}]
+out = tm.compute_aligned_segments(segs, audio, sr)
+assert len(out) == 1
+assert 1.10 <= out[0]["onset_s"] <= 1.25, f"Expected onset_s right before real speech (~1.15-1.20s), got {out[0]['onset_s']}"
+print("OK", out[0]["onset_s"], out[0]["onset_e"])
+`;
+  const res = spawnSync(PYTHON_BIN, ['-c', code], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  assert.match(res.stdout, /^OK /);
+});

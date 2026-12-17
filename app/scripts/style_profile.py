@@ -294,6 +294,8 @@ def draft_events(d, project_dir="", rename=None):
                 "size": round(to_px_size(size) * scale, 1), "x": x, "y": y,
                 "color": rgb_to_hex(fill, mat.get("text_color") or "#FFFFFF"),
                 "font": os.path.basename(((st0.get("font") or {}).get("path") or mat.get("font_path") or "").replace("\\", "/")),
+                "font_path": (st0.get("font") or {}).get("path") or mat.get("font_path") or "",
+                "align": {0: "left", 2: "right"}.get(mat.get("alignment", 1), "center"),
                 "bg": has_bg, "bg_color": (mat.get("background_color") or "").upper() if has_bg else "",
                 "stroke": bool(strokes),
                 "anim": anim_in,
@@ -678,12 +680,23 @@ def compare(rules, m):
     return (round(100 * sum(scores) / len(scores)) if scores else None), misses
 
 
+def window_events(events, total, window):
+    """Events inside window (start, end) seconds, moved to start at 0: one video out of a project that holds several."""
+    if not window:
+        return events, total
+    a, b = window
+    b = min(b, total) if b else total
+    kept = [dict(e, at=round(e["at"] - a, 3)) for e in events if a - 0.01 <= e["at"] < b]
+    return kept, max(0.0, b - a)
+
+
 def build_profile(samples, whisper_model=None, cache_dir=None, rename=None):
-    """samples: [(name, project_dir, draft)]. Returns the profile written to references/style_profile.json."""
+    """samples: [(name, project_dir, draft[, (start, end)])]. Returns the profile written to references/style_profile.json."""
     measured = []
     all_events = []
-    for name, project_dir, d in samples:
+    for name, project_dir, d, *window in samples:
         events, total, canvas = draft_events(d, project_dir, rename)
+        events, total = window_events(events, total, window[0] if window else None)
         all_events.append(events)
         words = subtitle_words(events)
         source = "phụ đề CapCut" if words else ""
@@ -693,9 +706,10 @@ def build_profile(samples, whisper_model=None, cache_dir=None, rename=None):
         measured.append({"name": name, "canvas": list(canvas), "speechSource": source or "không có", "metrics": measure(events, total, canvas, words or None)})
     # Text roles only line up when every sample was measured with speech; otherwise all are measured without it.
     if not all(s["metrics"]["speech"] for s in measured):
-        for (name, project_dir, d), s in zip(samples, measured):
+        for (name, project_dir, d, *window), s in zip(samples, measured):
             if s["metrics"]["speech"]:
                 events, total, canvas = draft_events(d, project_dir, rename)
+                events, total = window_events(events, total, window[0] if window else None)
                 s["metrics"] = measure(events, total, canvas, None)
     rules = combine([s["metrics"] for s in measured])
     for s in measured:
@@ -741,16 +755,49 @@ def rules_markdown(profile):
 """
 
 
-def check(profile_path, plan_path, work_dir):
+def parse_spec(spec):
+    """'folder@start-end' -> (folder, (start, end)); end 0 means to the end."""
+    m = re.match(r"^(.*)@([\d.]+)-([\d.]*)$", spec)
+    return (m.group(1), (float(m.group(2)), float(m.group(3) or 0))) if m else (spec, None)
+
+
+def read_draft(folder):
+    folder = os.path.abspath(folder)
+    draft = next((os.path.join(folder, n) for n in ("draft_content.json", "draft_info.json") if os.path.isfile(os.path.join(folder, n))), None)
+    if not draft:
+        raise SystemExit(f"Không thấy file draft trong {folder}")
+    with open(draft, encoding="utf-8") as f:
+        return folder, json.load(f)
+
+
+def check(profile_path, plan_path, work_dir, draft_spec=None):
     with open(profile_path, encoding="utf-8") as f:
         profile = json.load(f)
-    with open(plan_path, encoding="utf-8") as f:
-        plan = json.load(f)
-    events, total, canvas = plan_events(plan)
+    if draft_spec:
+        folder, window = parse_spec(draft_spec)
+        folder, d = read_draft(folder)
+        events, total, canvas = draft_events(d, folder)
+        events, total = window_events(events, total, window)
+    else:
+        with open(plan_path, encoding="utf-8") as f:
+            events, total, canvas = plan_events(json.load(f))
     words = plan_words(events, work_dir) if profile.get("speech") else []
     m = measure(events, total, canvas, words or None)
     score, misses = compare(profile["rules"], m)
     return {"score": score, "misses": misses, "metrics": m, "samples": len(profile["samples"])}
+
+
+def learn(specs, out, whisper_model=None):
+    samples = []
+    for spec in specs:
+        folder, window = parse_spec(spec)
+        folder, d = read_draft(folder)
+        samples.append((os.path.basename(folder) + (f" @{spec.rsplit('@', 1)[1]}" if window else ""), folder, d, window))
+    profile = build_profile(samples, whisper_model=whisper_model)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(profile, f, ensure_ascii=False, indent=1)
+    print(rules_markdown(profile))
+    print(f"Đã ghi {out}. Chấm bản dựng: style_profile.py check --profile \"{out}\" --plan <plan.json> --work <work>")
 
 
 def main():
@@ -758,11 +805,22 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check", help="Score a plan.json against a learned style profile")
     c.add_argument("--profile", required=True)
-    c.add_argument("--plan", required=True)
+    c.add_argument("--plan", default="")
+    c.add_argument("--draft", default="", help="score a CapCut project folder instead of a plan (append @start-end for a part)")
     c.add_argument("--work", default=".")
     c.add_argument("--out", default="")
+    lp = sub.add_parser("learn", help="Measure the style of the editor's sample projects into a profile")
+    lp.add_argument("--project", action="append", required=True,
+                    help="sample project folder; append @start-end (seconds) to measure only that part, e.g. the sample at the back")
+    lp.add_argument("--out", required=True)
+    lp.add_argument("--whisper", default="", help="Whisper model to hear speech when the samples have no captions (slower)")
     args = ap.parse_args()
-    res = check(args.profile, args.plan, args.work)
+    if args.cmd == "learn":
+        learn(args.project, args.out, args.whisper or None)
+        return
+    if not args.plan and not args.draft:
+        ap.error("check needs --plan or --draft")
+    res = check(args.profile, args.plan, args.work, args.draft or None)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(res, f, ensure_ascii=False, indent=1)

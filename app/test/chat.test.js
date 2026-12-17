@@ -18,6 +18,9 @@ let server;
 let close;
 let cookie = '';
 let capcutOpen = false;
+// What the stand-in for the after-turn audit reports, and what it was asked to check.
+let auditIssues = [];
+const auditCalls = [];
 
 async function call(url, { method = 'GET', body } = {}) {
   const headers = { 'x-app-request': '1', cookie };
@@ -53,6 +56,18 @@ before(async () => {
     duration: 15_000_000,
     tracks: [{ type: 'video', segments: [{ id: 's1' }] }, { type: 'text', segments: [{ id: 't1' }] }],
     materials: { texts: [{ id: 't1', content: JSON.stringify({ text: 'Tiêu đề gốc' }) }] },
+  }));
+  // Only the editor's logo laid out: still a new edit.
+  fs.mkdirSync(path.join(capcutDrafts, 'LogoProject'), { recursive: true });
+  fs.writeFileSync(path.join(capcutDrafts, 'LogoProject', 'draft_content.json'), JSON.stringify({
+    canvas_config: { width: 1080, height: 1920 }, duration: 4_000_000,
+    tracks: [{ type: 'video', segments: [{ id: 'p1', material_id: 'm1', target_timerange: { start: 0, duration: 4_000_000 } }] }],
+    materials: { videos: [{ id: 'm1', type: 'photo', path: 'logo.png' }] },
+  }));
+  // A project as editors hand it over: sources in the Media panel, nothing on the timeline yet.
+  fs.mkdirSync(path.join(capcutDrafts, 'EmptyProject'), { recursive: true });
+  fs.writeFileSync(path.join(capcutDrafts, 'EmptyProject', 'draft_content.json'), JSON.stringify({
+    canvas_config: { width: 1920, height: 1080 }, duration: 0, tracks: [], materials: {},
   }));
 
   // Fake Claude CLI that supports partial streaming deltas, attachment reading, and draft editing.
@@ -118,6 +133,10 @@ if (prompt.includes('BREAK_DRAFT')) {
     claudeBin: fakeRunner,
     capcutDrafts,
     isCapcutRunning: () => capcutOpen,
+    auditDraft: (args) => {
+      auditCalls.push(args);
+      return { child: null, done: Promise.resolve(auditIssues) };
+    },
   });
   close = created.close;
   server = created.app.listen(0, '127.0.0.1');
@@ -361,25 +380,24 @@ test('each turn tells the AI when the draft was edited by hand or CapCut is open
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 
-test('a chosen skill is named in every turn and can be cleared', async () => {
+test('assistant relies on editor-notes and shared assets, decoupled from order skills', async () => {
   const projDir = path.join(capcutDrafts, 'DemoProject');
-  assert.equal((await call('/api/chats', { method: 'POST', body: { skill: 'no-such-skill' } })).status, 400);
+  // Legacy/extra skill field is ignored cleanly rather than coupling chat threads to skills.
   const created = await call('/api/chats', { method: 'POST', body: { projectPath: projDir, skill: 'bltk-01' } });
   assert.equal(created.status, 201);
-  assert.equal(created.data.skill, 'bltk-01');
+  assert.equal(created.data.skill, null);
   const id = created.data.id;
 
-  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 1' } });
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT kiểm tra quy tắc' } });
   const t1 = (await waitIdle(id)).messages.at(-1).text;
-  assert.ok(t1.includes('Editor đã chọn style `bltk-01`'), 'first turn names the skill');
-  assert.ok(t1.includes(path.join('bltk-01', 'SKILL.md')));
-  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 2' } });
-  assert.ok((await waitIdle(id)).messages.at(-1).text.includes('Editor đã chọn style `bltk-01`'), 'a resumed turn still names it');
-
-  const cleared = await call(`/api/chats/${id}`, { method: 'PATCH', body: { skill: null } });
-  assert.equal(cleared.data.skill, null);
-  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 3' } });
-  assert.ok(!(await waitIdle(id)).messages.at(-1).text.includes('Editor đã chọn style'));
+  assert.ok(!t1.includes('SKILL.md'), 'chat prompt must not depend on order SKILL.md files');
+  assert.ok(!t1.includes('Editor đã chọn style'), 'chat prompt must not inject skill override');
+  assert.ok(t1.includes('chung.md'), 'chat prompt lists chung.md');
+  assert.ok(t1.includes('bltk-gach.md'), 'chat prompt lists bltk-gach.md');
+  assert.ok(t1.includes('namkhanh.md'), 'chat prompt lists distilled namkhanh.md');
+  assert.ok(t1.includes('batch <project> <ops.json>'), 'chat prompt advertises batch command');
+  assert.ok(t1.includes('preview '), 'chat prompt advertises visual preview command');
+  assert.ok(t1.includes('`logos`, `stickers`'), 'chat prompt points to shared logos and stickers');
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 
@@ -793,4 +811,127 @@ test('messages sent while AI runs are queued, merged into the next turn, and kep
   assert.equal(sent.messages.at(-2).text, 'giữ lại');
   assert.equal(sent.messages.at(-1).role, 'assistant');
   assert.equal((await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: '' } })).status, 400);
+});
+
+test('work-file serves preview images inside thread workDir safely and blocks traversal or non-images', async () => {
+  const id = (await call('/api/chats', { method: 'POST', body: {} })).data.id;
+  const dataRoot = path.join(tmpDir, 'data');
+  const workDir = path.join(dataRoot, 'chat-work', `thread-${id}`);
+  const gridsDir = path.join(workDir, 'grids');
+  fs.mkdirSync(gridsDir, { recursive: true });
+  const fakeJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  fs.writeFileSync(path.join(workDir, 'preview_sheet.jpg'), fakeJpg);
+  fs.writeFileSync(path.join(gridsDir, 'clip_001.jpg'), fakeJpg);
+  fs.writeFileSync(path.join(workDir, 'transcript.json'), '{}');
+  fs.writeFileSync(path.join(dataRoot, 'outside.png'), fakeJpg);
+
+  const fetchRaw = (rel) => fetch(`${base}/api/chats/${id}/work-file?path=${encodeURIComponent(rel)}`, { headers: { cookie } });
+
+  const r1 = await fetchRaw('preview_sheet.jpg');
+  assert.equal(r1.status, 200);
+  assert.deepEqual(Buffer.from(await r1.arrayBuffer()), fakeJpg);
+
+  // Nested path works with both POSIX '/' and Windows '\'
+  assert.equal((await fetchRaw('grids/clip_001.jpg')).status, 200);
+  assert.equal((await fetchRaw('grids\\clip_001.jpg')).status, 200);
+
+  // Non-image, traversal, and missing files are refused.
+  assert.equal((await fetchRaw('transcript.json')).status, 400);
+  assert.equal((await fetchRaw('../../outside.png')).status, 404);
+  assert.equal((await fetchRaw('missing.jpg')).status, 404);
+});
+
+test('editor-notes API lists, saves, validates cross-platform filenames, and protects chung.md', async () => {
+  const initial = await call('/api/chats/notes');
+  assert.equal(initial.status, 200);
+  assert.ok(Array.isArray(initial.data.notes));
+  assert.equal(initial.data.notes[0].file, 'chung.md');
+  assert.equal(initial.data.notes[0].isCore, true);
+
+  // Create & update a client note
+  const created = await call('/api/chats/notes/shop-test', {
+    method: 'PUT',
+    body: { content: '# Shop Test\n> Nhận diện: shop test\n\n- Giữ nhịp nhanh.\n' },
+  });
+  assert.equal(created.status, 200);
+  assert.equal(created.data.file, 'shop-test.md');
+  assert.equal(created.data.title, 'Shop Test');
+  assert.equal(created.data.hint, 'shop test');
+  assert.equal(created.data.isCore, false);
+
+  const listed = await call('/api/chats/notes');
+  assert.ok(listed.data.notes.some((n) => n.file === 'shop-test.md'));
+
+  // Reject unsafe or Windows-reserved filenames on every OS
+  for (const bad of ['CON.md', 'bad:name.md', '..evil.md', '.hidden.md']) {
+    const res = await call(`/api/chats/notes/${encodeURIComponent(bad)}`, { method: 'PUT', body: { content: 'x' } });
+    assert.equal(res.status, 400, `expected 400 for ${bad}`);
+  }
+
+  // chung.md cannot be deleted, but can be updated
+  assert.equal((await call('/api/chats/notes/chung.md', { method: 'DELETE' })).status, 400);
+  const origChung = initial.data.notes[0].content;
+  const updChung = await call('/api/chats/notes/chung.md', { method: 'PUT', body: { content: `${origChung}\n- Test line\n` } });
+  assert.equal(updChung.status, 200);
+
+  // Delete client note
+  assert.equal((await call('/api/chats/notes/shop-test.md', { method: 'DELETE' })).status, 204);
+  assert.equal((await call('/api/chats/notes/shop-test.md', { method: 'DELETE' })).status, 404);
+});
+
+test('an empty project gets the order pipeline: prep, storyboard check, skill plan, style check, demo QA, apply', async () => {
+  const projDir = path.join(capcutDrafts, 'EmptyProject');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT edit video cho dự án này' } });
+  const t1 = (await waitIdle(id)).messages.at(-1).text;
+  assert.ok(t1.includes('QUY TRÌNH DỰNG MỚI'), 'an empty timeline is a new edit');
+  for (const piece of [` prep "${projDir}"`, 'storyboard.py', 'broll_index.json', 'style_profile.py', 'render.mjs', ` apply "${projDir}"`, path.join('bltk-01', 'SKILL.md')]) {
+    assert.ok(t1.includes(piece), `the pipeline names ${piece}`);
+  }
+  assert.ok(t1.includes(` audit "${projDir}"`), 'every edit ends with the audit');
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('after a turn that changed the project, the system audit adds only its new warnings to the reply', async () => {
+  const projDir = path.join(capcutDrafts, 'DemoProject');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
+
+  auditCalls.length = 0;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'xin chào' } });
+  assert.equal((await waitIdle(id)).messages.at(-1).text, 'Trả lời lượt 1');
+  assert.equal(auditCalls.length, 0, 'a turn that changed nothing is not audited');
+
+  auditIssues = [{ kind: 'person-overlap', at: 1.5, detail: 'Chữ "GIÁ TỐT" đè lên người nói (80%)' }];
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'EDIT_DRAFT' } });
+  const reply = (await waitIdle(id)).messages.at(-1).text;
+  auditIssues = [];
+  assert.ok(reply.startsWith('Đã đổi chữ thành Tiêu đề đã sửa.'));
+  assert.ok(reply.includes('1.50s: Chữ "GIÁ TỐT" đè lên người nói (80%)'), reply);
+  assert.equal(auditCalls.length, 1);
+  assert.equal(auditCalls[0].projectPath, projDir);
+  assert.ok(fs.existsSync(auditCalls[0].beforeFile), 'the audit compares against the draft from before the turn');
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('a project with the editor rough cut or sample is built from that sample with the order checks, never a skill', async () => {
+  const projDir = path.join(capcutDrafts, 'DemoProject');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT dựng video từ bản ráp thô' } });
+  const t1 = (await waitIdle(id)).messages.at(-1).text;
+  assert.ok(t1.includes('PHẦN EDITOR LÀM SẴN'));
+  for (const piece of [` prep "${projDir}"`, 'storyboard.py', `learn --project "${projDir}@`, `--draft "${projDir}@0-`, '--to <giây hết bản mới>']) {
+    assert.ok(t1.includes(piece), `the in-project pipeline names ${piece}`);
+  }
+  assert.ok(!t1.includes('SKILL.md') && !t1.includes(' apply "'), 'the look comes from the sample, not a skill plan');
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('a project holding only the editor set pieces is still a new edit that keeps them', async () => {
+  const projDir = path.join(capcutDrafts, 'LogoProject');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT edit video' } });
+  const t1 = (await waitIdle(id)).messages.at(-1).text;
+  assert.ok(t1.includes('QUY TRÌNH DỰNG MỚI') && t1.includes('apply tự ẩn các lớp đó'));
+  assert.ok(t1.includes(` apply "${projDir}"`));
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
 });

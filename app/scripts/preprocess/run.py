@@ -431,7 +431,8 @@ def main():
                 run_cmd([PY, os.path.join(HERE, "catalog_media.py"), "--strips", *(str(i) for i in picks)], cwd=broll_dir)
 
     progress(44, "Tổng hợp dữ liệu tiền xử lý")
-    write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir, converted_count)
+    write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir, converted_count,
+                  apply_cmd=inp.get("apply_cmd") or "")
     print("PREPROCESS_DONE", flush=True)
 
 
@@ -445,7 +446,7 @@ def list_dir_files(d):
     return out
 
 
-def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir, converted_count=0):
+def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir, converted_count=0, apply_cmd=""):
     clips = json.load(open(os.path.join(work_dir, "clips.json"), encoding="utf-8"))
     transcript = json.load(open(os.path.join(work_dir, "transcript.json"), encoding="utf-8"))
 
@@ -549,7 +550,9 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
         f"- Đo âm lượng quanh điểm cắt: `python \"{os.path.join(kit, 'onset.py')}\" <giây_đầu> <giây_cuối> ...`",
         f"- Kiểm tra `plan.json` (Safe-Zone, va chạm, tương phản, đè người, khoảng đen; `plan.py` tự chạy sẵn): `python \"{os.path.join(kit, 'audit.py')}\" \"{plan_json}\"`",
         f"- Ảnh xem trước plan trên khung hình thật (chạy trong `work/`, ghi `preview_*.jpg`): `python \"{os.path.join(kit, 'preview.py')}\" \"{plan_json}\"`",
-        f"- Dựng CapCut: `node \"{capcut_tool}\" build \"{plan_json}\"`",
+        # The chat builds into the editor's own project instead of a new one.
+        (f"- Dựng vào project CapCut của editor (1 lần sau khi QA đạt): `{apply_cmd}`" if apply_cmd
+         else f"- Dựng CapCut: `node \"{capcut_tool}\" build \"{plan_json}\"`"),
         f"- Render video demo (Remotion, 1080x1920 30fps như bản xuất) kèm ảnh kiểm duyệt `work/demo_qa_*.jpg`: `node \"{render_mjs}\" \"{plan_json}\" \"{demo_mp4}\" --draft`",
     ]
 

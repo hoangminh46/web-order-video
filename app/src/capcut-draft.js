@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDraft, probeMedia, validatePlan } from './capcut.js';
+import { buildDraft, forCapcut, probeMedia, validatePlan } from './capcut.js';
 
 const DRAFT_FILES = ['draft_content.json', 'draft_info.json'];
 const US = 1_000_000;
@@ -120,6 +120,36 @@ export function checkDraft(data) {
   return errors;
 }
 
+const CAPCUT_CACHE_RE = /[\\/]CapCut[\\/]User Data[\\/]Cache[\\/]/i;
+const DRAFT_PLACEHOLDER_RE = /^##_draftpath_placeholder_[^#]+_##[\\/]?/;
+
+// Finds referenced video/audio files whose path does not exist on this machine, separating CapCut Cloud cache from dead local paths.
+export function checkMissingMedia(data, projectDir = null) {
+  const index = materialIndex(data);
+  const seen = new Set();
+  const local = [];
+  const cache = [];
+  for (const track of data.tracks ?? []) {
+    for (const seg of track.segments ?? []) {
+      const entry = index.get(seg.material_id);
+      if (!entry || (entry.key !== 'videos' && entry.key !== 'audios')) continue;
+      const raw = typeof entry.mat.path === 'string' ? entry.mat.path.trim() : '';
+      if (!raw) continue;
+      const resolved = DRAFT_PLACEHOLDER_RE.test(raw) && projectDir
+        ? path.join(projectDir, raw.replace(DRAFT_PLACEHOLDER_RE, ''))
+        : raw;
+      if (fs.existsSync(resolved)) continue;
+      const key = `${entry.key}:${raw}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const item = { kind: entry.key === 'audios' ? 'âm thanh' : 'video/ảnh', name: entry.mat.name || entry.mat.material_name || path.basename(raw), path: raw };
+      if (CAPCUT_CACHE_RE.test(raw)) cache.push(item);
+      else local.push(item);
+    }
+  }
+  return { local, cache };
+}
+
 function describe(seg, entry) {
   if (!entry) return 'không rõ';
   const { key, mat } = entry;
@@ -141,13 +171,15 @@ function describe(seg, entry) {
 
 const num = (v) => String(Math.round(v * 1000) / 1000);
 
-// Position (CapCut units: x = px/(W/2), y = -px/(H/2)), zoom and keyframes: what editors most often retouch by hand.
+// Position (CapCut units: x = px/(W/2), y = -px/(H/2)), zoom, rotation and keyframes: what editors most often retouch by hand.
 function pose(seg) {
   const out = [];
   const { x = 0, y = 0 } = seg.clip?.transform ?? {};
   if (Math.abs(x) > 1e-3 || Math.abs(y) > 1e-3) out.push(`vị trí ${num(x)},${num(y)}`);
   const scale = seg.clip?.scale?.x ?? 1;
   if (Math.abs(scale - 1) > 1e-3) out.push(`phóng ${num(scale)}`);
+  const rot = seg.clip?.rotation ?? 0;
+  if (Math.abs(rot) > 1e-3) out.push(`xoay ${num(rot)}°`);
   const kf = (seg.common_keyframes ?? []).reduce((n, k) => n + (k.keyframe_list?.length ?? 0), 0);
   if (kf) out.push(`${kf} keyframe`);
   return out;
@@ -301,7 +333,7 @@ function virtualFolders(projectDir) {
 }
 
 // Media imported into the project's Media panel (including nested folders), whether or not it reached the timeline.
-function mediaPanel(projectDir, data) {
+export function mediaPanel(projectDir, data) {
   let meta;
   try { meta = JSON.parse(fs.readFileSync(path.join(projectDir, 'draft_meta_info.json'), 'utf8')); } catch { return []; }
   const used = new Set(['videos', 'audios'].flatMap((k) => (data.materials?.[k] ?? []).map((m) => normMediaPath(projectDir, m.path))));
@@ -333,6 +365,18 @@ function mediaPanel(projectDir, data) {
 }
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Visible camera footage or sound on the timeline: what makes a project already edited, as opposed to one
+// holding only the editor's set pieces (logo, Adjust, text, stickers) around which a new edit can be built.
+export function footageSegments(data) {
+  const kind = new Map();
+  for (const m of data.materials?.videos ?? []) if (m?.id) kind.set(m.id, m.type === 'photo' ? 'photo' : 'video');
+  for (const m of data.materials?.audios ?? []) if (m?.id) kind.set(m.id, 'audio');
+  return (data.tracks ?? [])
+    .filter((t) => t.type === 'video' || t.type === 'audio')
+    .flatMap((t) => (t.segments ?? []).map((s) => ({ s, type: t.type })))
+    .filter(({ s, type }) => s.visible !== false && (type === 'audio' || kind.get(s.material_id) !== 'photo')).length;
+}
 
 export const footagePaths = (data) => (data.materials?.videos ?? []).map((m) => m.path).filter(Boolean);
 
@@ -527,6 +571,7 @@ export function cloneSegment(data, src, ref, { start, dur, text } = {}) {
   };
   const copy = structuredClone(seg);
   copy.id = newId();
+  copy.visible = true; // a clone of a hidden sample piece is new content meant to be seen
   copy.material_id = copyRef(seg.material_id);
   copy.extra_material_refs = (seg.extra_material_refs ?? []).map(copyRef);
   copy.target_timerange = { start: toUs(start, '--start'), duration: seg.target_timerange.duration };
@@ -743,10 +788,15 @@ export function applyPreset(data, refs, preset, { keepPosition = false } = {}) {
   return { count: segs.length, notes };
 }
 
-export function styleText(data, refs, { font, color, size } = {}) {
-  if (font === undefined && color === undefined && size === undefined) throw new DraftError('Cần ít nhất một trong --font, --color, --size.');
+export function styleText(data, refs, { font, color, size, bgColor, bgAlpha } = {}) {
+  if (font === undefined && color === undefined && size === undefined && bgColor === undefined && bgAlpha === undefined) {
+    throw new DraftError('Cần ít nhất một trong --font, --color, --size, --bg-color, --bg-alpha.');
+  }
   if (font !== undefined && (!/\.(ttf|otf)$/i.test(font) || !fs.existsSync(font))) throw new DraftError(`Không thấy file font ${font} (.ttf/.otf).`);
   const fill = color === undefined ? null : rgb(color);
+  const bgRgb = bgColor === undefined ? null : rgb(bgColor);
+  const bgA = bgAlpha === undefined ? null : Number(bgAlpha);
+  if (bgA !== null && (!Number.isFinite(bgA) || bgA < 0 || bgA > 1)) throw new DraftError('--bg-alpha phải là số từ 0 đến 1.');
   const n = size === undefined ? null : Number(size);
   if (n !== null && !(n > 0)) throw new DraftError('--size phải là số > 0 (cùng đơn vị cỡ chữ hiện trong CapCut).');
   const fontPath = font === undefined ? null : path.resolve(font).replaceAll('\\', '/');
@@ -762,8 +812,33 @@ export function styleText(data, refs, { font, color, size } = {}) {
     if (fill) mat.text_color = color.toUpperCase();
     if (n !== null) mat.font_size = n;
     if (fontPath) Object.assign(mat, { font_path: fontPath, font_id: '', font_resource_id: '', fonts: [] });
+    if (bgRgb || bgA !== null) {
+      const baseFlag = Number.isInteger(mat.check_flag) ? mat.check_flag : 39;
+      if (bgRgb) mat.background_color = bgColor.toLowerCase();
+      const nextAlpha = bgA !== null ? bgA : (mat.background_alpha > 0 ? mat.background_alpha : 1);
+      mat.background_alpha = nextAlpha;
+      mat.background_style = nextAlpha > 0 ? (mat.background_style || 1) : 0;
+      mat.check_flag = nextAlpha > 0 ? (baseFlag | 16) : (baseFlag & ~16);
+    }
   }
   return segs.length;
+}
+
+export function moveTrack(data, fromIdx, toIdx) {
+  const tracks = data.tracks ?? [];
+  const from = Number(fromIdx);
+  const to = Number(toIdx);
+  if (!Number.isInteger(from) || from < 0 || from >= tracks.length) throw new DraftError(`Chỉ số track nguồn không hợp lệ: ${fromIdx} (có 0..${tracks.length - 1}).`);
+  if (!Number.isInteger(to) || to < 0 || to >= tracks.length) throw new DraftError(`Chỉ số track đích không hợp lệ: ${toIdx} (có 0..${tracks.length - 1}).`);
+  const hasMain = tracks[0]?.type === 'video' && (tracks[0].flag ?? 0) === 0;
+  if (hasMain && from === 0 && to !== 0) throw new DraftError('Không dời track chính (track 0) ra khỏi vị trí 0.');
+  if (hasMain && to === 0 && from !== 0) throw new DraftError('Không dời track khác lên vị trí 0 (đang là track video chính).');
+  const [moved] = tracks.splice(from, 1);
+  tracks.splice(to, 0, moved);
+  tracks.forEach((t, ti) => {
+    for (const seg of t.segments ?? []) seg.track_render_index = ti;
+  });
+  return { type: moved.type, name: moved.name || '', from, to };
 }
 
 export function setTime(data, ref, { start, dur, from } = {}) {
@@ -794,33 +869,527 @@ export function removeSegment(data, ref) {
   updateDuration(data);
 }
 
+const resolveRefs = (data, refs) => String(refs ?? '')
+  .split(',')
+  .map((r) => r.trim())
+  .filter(Boolean)
+  .map((r) => findSegment(data, r));
+
+export function setVisible(data, refs, visible = false) {
+  const hits = resolveRefs(data, refs);
+  if (!hits.length) throw new DraftError('Cần ít nhất một mã đoạn.');
+  for (const { seg } of hits) seg.visible = Boolean(visible);
+  return hits.length;
+}
+
+export function setVolume(data, refs, { level, db } = {}) {
+  if (level === undefined && db === undefined) throw new DraftError('Cần --level (0..10) hoặc --db (ví dụ -6, +3).');
+  if (level !== undefined && db !== undefined) throw new DraftError('Chỉ truyền một trong --level hoặc --db.');
+  let gain;
+  if (db !== undefined) {
+    const n = Number(db);
+    if (!Number.isFinite(n) || n > 20) throw new DraftError('--db phải là số ≤ 20.');
+    gain = n <= -60 ? 0 : Math.round((10 ** (n / 20)) * 1000) / 1000;
+  } else {
+    const n = Number(level);
+    if (!Number.isFinite(n) || n < 0 || n > 10) throw new DraftError('--level phải là số từ 0 đến 10 (1 = mặc định, 0 = tắt tiếng).');
+    gain = Math.round(n * 1000) / 1000;
+  }
+  const index = materialIndex(data);
+  const hits = resolveRefs(data, refs);
+  if (!hits.length) throw new DraftError('Cần ít nhất một mã đoạn.');
+  for (const { track, seg } of hits) {
+    const entry = index.get(seg.material_id);
+    if ((track.type !== 'audio' && track.type !== 'video') || entry?.mat?.type === 'photo') {
+      throw new DraftError(`Đoạn ${seg.id.slice(0, 8)} không có âm thanh.`);
+    }
+    seg.volume = gain;
+    if (gain > 0) seg.last_nonzero_volume = gain;
+  }
+  return { count: hits.length, gain };
+}
+
+export function setTransform(data, refs, { x, y, scale, rotation, pxX, pxY } = {}) {
+  if (x === undefined && y === undefined && scale === undefined && rotation === undefined && pxX === undefined && pxY === undefined) {
+    throw new DraftError('Cần ít nhất một trong --x, --y, --px-x, --px-y, --scale, --rotation.');
+  }
+  const cc = data.canvas_config ?? {};
+  const W = cc.width || 1080;
+  const H = cc.height || 1920;
+  const toNum = (v, flag) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw new DraftError(`${flag} phải là số hợp lệ.`);
+    return n;
+  };
+  const nextX = x !== undefined ? toNum(x, '--x') : (pxX !== undefined ? (toNum(pxX, '--px-x') - W / 2) / (W / 2) : undefined);
+  const nextY = y !== undefined ? toNum(y, '--y') : (pxY !== undefined ? (H / 2 - toNum(pxY, '--px-y')) / (H / 2) : undefined);
+  const nextScale = scale !== undefined ? toNum(scale, '--scale') : undefined;
+  if (nextScale !== undefined && !(nextScale > 0)) throw new DraftError('--scale phải > 0.');
+  const nextRot = rotation !== undefined ? toNum(rotation, '--rotation') : undefined;
+
+  const hits = resolveRefs(data, refs);
+  if (!hits.length) throw new DraftError('Cần ít nhất một mã đoạn.');
+  for (const { track, seg } of hits) {
+    if (track.type === 'audio') throw new DraftError(`Đoạn âm thanh ${seg.id.slice(0, 8)} không có khung hình để đặt vị trí/phóng to.`);
+    if (!seg.clip) {
+      seg.clip = { alpha: 1, flip: { horizontal: false, vertical: false }, rotation: 0, scale: { x: 1, y: 1 }, transform: { x: 0, y: 0 } };
+    }
+    seg.clip.transform ??= { x: 0, y: 0 };
+    seg.clip.scale ??= { x: 1, y: 1 };
+    if (nextX !== undefined) seg.clip.transform.x = Math.round(nextX * 10000) / 10000;
+    if (nextY !== undefined) seg.clip.transform.y = Math.round(nextY * 10000) / 10000;
+    if (nextScale !== undefined) seg.clip.scale = { x: nextScale, y: nextScale };
+    if (nextRot !== undefined) seg.clip.rotation = nextRot;
+  }
+  return hits.length;
+}
+
+export function setSpeed(data, ref, speedVal, { keepDuration = false } = {}) {
+  const sp = Number(speedVal);
+  if (!Number.isFinite(sp) || sp < 0.1 || sp > 100) throw new DraftError('Tốc độ phải là số từ 0.1 đến 100.');
+  const { seg } = findSegment(data, ref);
+  const index = materialIndex(data);
+  const entry = index.get(seg.material_id);
+  if (!seg.source_timerange || entry?.mat?.type === 'photo') {
+    throw new DraftError(`Đoạn ${seg.id.slice(0, 8)} không hỗ trợ đổi tốc độ (chỉ áp dụng cho video/âm thanh).`);
+  }
+  const tr = seg.target_timerange;
+  const sr = seg.source_timerange;
+  if (keepDuration) {
+    const needed = Math.max(1, Math.round(tr.duration * sp));
+    const length = entry?.mat?.duration;
+    if (Number.isFinite(length) && length > 0 && sr.start + needed > length + TOLERANCE) {
+      throw new DraftError(`File nguồn chỉ dài ${sec(length)}s, không đủ để giữ thời lượng ${sec(tr.duration)}s ở tốc độ ${sp}x.`);
+    }
+    sr.duration = needed;
+  } else {
+    tr.duration = Math.max(1, Math.round(sr.duration / sp));
+  }
+  seg.speed = sp;
+  // Update or attach dedicated speed material (clone if shared with another segment).
+  const speedRefs = (seg.extra_material_refs ?? []).filter((id) => index.get(id)?.key === 'speeds');
+  if (speedRefs.length) {
+    const speedId = speedRefs[0];
+    const shared = allSegments(data).filter((s) => (s.extra_material_refs ?? []).includes(speedId)).length > 1;
+    if (shared) {
+      const mat = copyMaterial(data, index.get(speedId));
+      mat.speed = sp;
+      seg.extra_material_refs = seg.extra_material_refs.map((id) => (id === speedId ? mat.id : id));
+    } else {
+      index.get(speedId).mat.speed = sp;
+    }
+  } else {
+    const mat = { curve_speed: null, id: newId(), mode: 0, speed: sp, type: 'speed' };
+    (data.materials.speeds ??= []).push(mat);
+    (seg.extra_material_refs ??= []).push(mat.id);
+  }
+  updateDuration(data);
+  return { id: seg.id.slice(0, 8), speed: sp, durationSec: sec(tr.duration) };
+}
+
+export function splitSegment(data, ref, atSec) {
+  const atUs = toUs(atSec, '--at');
+  const { track, seg } = findSegment(data, ref);
+  const start = seg.target_timerange.start;
+  const dur = seg.target_timerange.duration;
+  const end = start + dur;
+  if (atUs <= start + TOLERANCE || atUs >= end - TOLERANCE) {
+    throw new DraftError(`Mốc cắt ${sec(atUs)}s phải nằm giữa đoạn ${seg.id.slice(0, 8)} (${sec(start)}–${sec(end)}s).`);
+  }
+  const leftDur = atUs - start;
+  const rightDur = end - atUs;
+  const index = materialIndex(data);
+  const right = structuredClone(seg);
+  right.id = newId();
+  const cloneRef = (id) => {
+    const entry = index.get(id);
+    if (!entry) throw new DraftError(`Đoạn ${ref} tham chiếu material ${id} không tồn tại.`);
+    return copyMaterial(data, entry).id;
+  };
+  right.material_id = cloneRef(seg.material_id);
+  right.extra_material_refs = (seg.extra_material_refs ?? []).map(cloneRef);
+
+  // Transitions live at the tail of a clip: keep on right half, drop from left half.
+  seg.extra_material_refs = (seg.extra_material_refs ?? []).filter((id) => index.get(id)?.key !== 'transitions');
+
+  seg.target_timerange.duration = leftDur;
+  right.target_timerange = { start: atUs, duration: rightDur };
+
+  if (seg.source_timerange) {
+    const speed = seg.speed ?? 1;
+    const origSrcStart = seg.source_timerange.start;
+    const origSrcDur = seg.source_timerange.duration;
+    const leftSrcDur = Math.max(1, Math.min(origSrcDur - 1, Math.round(leftDur * speed)));
+    seg.source_timerange.duration = leftSrcDur;
+    right.source_timerange = { start: origSrcStart + leftSrcDur, duration: Math.max(1, origSrcDur - leftSrcDur) };
+  }
+
+  // Fit animations on both halves.
+  const freshIndex = materialIndex(data);
+  for (const id of seg.extra_material_refs ?? []) {
+    const m = freshIndex.get(id)?.mat;
+    if (m?.animations) fitAnimations(m, dur, leftDur);
+  }
+  for (const id of right.extra_material_refs ?? []) {
+    const m = freshIndex.get(id)?.mat;
+    if (m?.animations) fitAnimations(m, dur, rightDur);
+  }
+
+  // Partition segment keyframes cleanly if present.
+  if (Array.isArray(seg.common_keyframes) && seg.common_keyframes.length) {
+    const splitOffset = seg.source_timerange ? seg.source_timerange.duration : leftDur;
+    for (const kf of seg.common_keyframes) {
+      if (Array.isArray(kf.keyframe_list)) kf.keyframe_list = kf.keyframe_list.filter((p) => (p.time_offset ?? 0) <= splitOffset);
+    }
+    for (const kf of right.common_keyframes ?? []) {
+      if (Array.isArray(kf.keyframe_list)) {
+        kf.keyframe_list = kf.keyframe_list
+          .filter((p) => (p.time_offset ?? 0) >= splitOffset)
+          .map((p) => ({ ...p, id: newId(), time_offset: Math.max(0, (p.time_offset ?? 0) - splitOffset) }));
+      }
+    }
+  }
+
+  const idx = track.segments.indexOf(seg);
+  track.segments.splice(idx + 1, 0, right);
+  updateDuration(data);
+  return { leftId: seg.id.slice(0, 8), rightId: right.id.slice(0, 8) };
+}
+
+export function shiftSegments(data, { after, by, track = null, type = null } = {}) {
+  if (after === undefined || by === undefined) throw new DraftError('shift cần --after (giây) và --by (độ lệch giây, dương hoặc âm).');
+  const afterUs = toUs(after, '--after');
+  const byNum = Number(by);
+  if (!Number.isFinite(byNum) || byNum === 0) throw new DraftError('--by phải là số giây khác 0.');
+  const byUs = Math.round(byNum * US);
+  const trackIdx = track !== null && track !== undefined && track !== '' ? Number(track) : null;
+  if (trackIdx !== null && (!Number.isInteger(trackIdx) || trackIdx < 0 || trackIdx >= (data.tracks ?? []).length)) {
+    throw new DraftError(`--track ${track} không hợp lệ (có ${(data.tracks ?? []).length} track).`);
+  }
+
+  const targets = [];
+  (data.tracks ?? []).forEach((tr, ti) => {
+    if (trackIdx !== null && ti !== trackIdx) return;
+    if (type && tr.type !== type) return;
+    for (const seg of tr.segments ?? []) {
+      if ((seg.target_timerange?.start ?? 0) >= afterUs - TOLERANCE) targets.push(seg);
+    }
+  });
+  for (const seg of targets) {
+    if (seg.target_timerange.start + byUs < 0) {
+      throw new DraftError(`Dời ${byNum}s làm đoạn ${seg.id.slice(0, 8)} (mốc ${sec(seg.target_timerange.start)}s) bị âm.`);
+    }
+  }
+  for (const seg of targets) seg.target_timerange.start += byUs;
+  updateDuration(data);
+  return targets.length;
+}
+
+const CANVAS_PRESETS = {
+  '9:16': [1080, 1920, '9:16'],
+  '16:9': [1920, 1080, '16:9'],
+  '1:1': [1080, 1080, '1:1'],
+  '4:5': [1080, 1350, '4:5'],
+  '3:4': [1080, 1440, '3:4'],
+  '4:3': [1440, 1080, '4:3'],
+};
+
+export function setCanvas(data, spec) {
+  let width; let height; let ratio;
+  if (typeof spec === 'string') {
+    const s = spec.trim().toLowerCase();
+    if (CANVAS_PRESETS[s]) {
+      [width, height, ratio] = CANVAS_PRESETS[s];
+    } else {
+      const m = s.match(/^(\d+)\s*[x×]\s*(\d+)$/);
+      if (!m) throw new DraftError(`Khung hình "${spec}" không hợp lệ. Dùng dạng 1080x1920, 1920x1080, 9:16, 16:9, 1:1 hoặc 4:5.`);
+      width = Number(m[1]);
+      height = Number(m[2]);
+    }
+  } else if (spec && typeof spec === 'object') {
+    if (spec.size) return setCanvas(data, spec.size);
+    width = Number(spec.width);
+    height = Number(spec.height);
+    ratio = spec.ratio;
+  }
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 64 || height < 64 || width > 7680 || height > 7680) {
+    throw new DraftError('Kích thước khung hình phải là số nguyên từ 64 đến 7680.');
+  }
+  if (!ratio) {
+    const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+    const g = gcd(width, height);
+    const rw = width / g;
+    const rh = height / g;
+    ratio = rw <= 21 && rh <= 21 ? `${rw}:${rh}` : (width === height ? '1:1' : width > height ? '16:9' : '9:16');
+  }
+  data.canvas_config = { ...data.canvas_config, width, height, ratio };
+  return { width, height, ratio };
+}
+
+export function runBatch(data, rawOps, { projectDir = null, probe = probeMedia } = {}) {
+  const ops = Array.isArray(rawOps) ? rawOps : rawOps?.ops;
+  if (!Array.isArray(ops) || !ops.length) throw new DraftError('File batch cần mảng thao tác (hoặc { "ops": [...] }) không rỗng.');
+  const vars = new Map();
+  const resolveRef = (val) => {
+    if (val === undefined || val === null) return val;
+    return String(val).split(',').map((part) => {
+      const t = part.trim();
+      if (t.startsWith('$')) {
+        const key = t.slice(1);
+        if (!vars.has(key)) throw new DraftError(`Không thấy biến "${t}" (chưa được gán bằng "as" ở bước trước).`);
+        return vars.get(key);
+      }
+      return t;
+    }).join(',');
+  };
+  const log = [];
+  const srcCache = new Map();
+  const loadSrc = (from) => {
+    if (!from) return null;
+    if (!projectDir) throw new DraftError('Không có thư mục project để mở --from.');
+    if (!srcCache.has(from)) srcCache.set(from, sourceProject(projectDir, from));
+    return srcCache.get(from);
+  };
+  let presetsCache = null;
+
+  ops.forEach((item, idx) => {
+    const step = idx + 1;
+    const op = String(item?.op ?? '').trim().toLowerCase();
+    try {
+      if (op === 'canvas') {
+        const r = setCanvas(data, item.size ?? { width: item.width, height: item.height, ratio: item.ratio });
+        log.push(`#${step} canvas ${r.width}x${r.height} (${r.ratio})`);
+      } else if (op === 'text') {
+        const id = resolveRef(item.id);
+        setText(data, id, item.text);
+        log.push(`#${step} text ${id}`);
+      } else if (op === 'style') {
+        const id = resolveRef(item.id);
+        const n = styleText(data, id, {
+          font: item.font,
+          color: item.color,
+          size: item.size,
+          bgColor: item.bgColor ?? item.bg_color,
+          bgAlpha: item.bgAlpha ?? item.bg_alpha,
+        });
+        log.push(`#${step} style ${n} đoạn`);
+      } else if (op === 'move-track' || op === 'movetrack') {
+        const r = moveTrack(data, item.from, item.to);
+        log.push(`#${step} move-track ${r.type} ${r.from} → ${r.to}`);
+      } else if (op === 'time') {
+        const id = resolveRef(item.id);
+        setTime(data, id, { start: item.start, dur: item.dur, from: item.from });
+        log.push(`#${step} time ${id}`);
+      } else if (op === 'hide') {
+        const id = resolveRef(item.id);
+        const visible = item.show !== undefined ? Boolean(item.show) : (item.visible !== undefined ? Boolean(item.visible) : false);
+        const n = setVisible(data, id, visible);
+        log.push(`#${step} ${visible ? 'show' : 'hide'} ${n} đoạn`);
+      } else if (op === 'volume') {
+        const id = resolveRef(item.id);
+        const r = setVolume(data, id, { level: item.level ?? item.volume, db: item.db });
+        log.push(`#${step} volume ${r.count} đoạn → ${r.gain}`);
+      } else if (op === 'transform') {
+        const id = resolveRef(item.id);
+        const n = setTransform(data, id, { x: item.x, y: item.y, scale: item.scale, rotation: item.rotation, pxX: item.pxX ?? item.px_x, pxY: item.pxY ?? item.px_y });
+        log.push(`#${step} transform ${n} đoạn`);
+      } else if (op === 'speed') {
+        const id = resolveRef(item.id);
+        const r = setSpeed(data, id, item.speed, { keepDuration: Boolean(item.keepDur ?? item.keepDuration) });
+        log.push(`#${step} speed ${r.id} → ${r.speed}x (${r.durationSec}s)`);
+      } else if (op === 'split') {
+        const id = resolveRef(item.id);
+        const r = splitSegment(data, id, item.at);
+        if (item.as) vars.set(String(item.as), r.rightId);
+        log.push(`#${step} split ${r.leftId} | ${r.rightId}`);
+      } else if (op === 'shift') {
+        const n = shiftSegments(data, { after: item.after, by: item.by, track: item.track, type: item.type });
+        log.push(`#${step} shift ${n} đoạn (${item.by > 0 ? '+' : ''}${item.by}s)`);
+      } else if (op === 'delete') {
+        const id = resolveRef(item.id);
+        removeSegment(data, id);
+        log.push(`#${step} delete ${id}`);
+      } else if (op === 'clone') {
+        const r = cloneSegment(data, loadSrc(item.from), resolveRef(item.id), { start: item.start, dur: item.dur, text: item.text });
+        if (item.as) vars.set(String(item.as), r.id);
+        log.push(`#${step} clone → ${r.id}${r.notes.length ? ` — ${r.notes.join(' ')}` : ''}`);
+      } else if (op === 'transition' || op === 'animation') {
+        const msg = attachFrom(data, loadSrc(item.from), resolveRef(item.id), resolveRef(item.sample), op);
+        log.push(`#${step} ${msg}`);
+      } else if (op === 'preset') {
+        if (!projectDir) throw new DraftError('Không có thư mục project để tìm preset.');
+        presetsCache ??= textPresets(projectDir);
+        const want = String(item.name ?? '').trim().toLowerCase();
+        const preset = presetsCache.find((p) => p.name.toLowerCase() === want);
+        if (!preset) throw new DraftError(`Không có preset "${item.name}".`);
+        const r = applyPreset(data, resolveRef(item.id), preset, { keepPosition: Boolean(item.keepPosition ?? item.keep_position) });
+        log.push(`#${step} preset "${preset.name}" (${r.count} đoạn)${r.notes.length ? ` — ${r.notes.join(' ')}` : ''}`);
+      } else if (op === 'add') {
+        const n = addTracks(data, item.plan ?? item, probe);
+        log.push(`#${step} add ${n} track`);
+      } else {
+        throw new DraftError(`Thao tác "${op}" không được hỗ trợ.`);
+      }
+    } catch (err) {
+      throw new DraftError(`Bước ${step} (${op || '?'}): ${err.message}`);
+    }
+  });
+  return { count: ops.length, log };
+}
+
+const DEFAULT_EFFECT_TEMPLATE = path.join(APP_ROOT, 'skills', 'bltk-01', 'assets', 'tpl.json');
+
+// Collect reusable transitions and text animations already present in the target draft (matched case-insensitively by name).
+function draftEffectCatalog(data) {
+  const index = materialIndex(data);
+  const transitions = new Map();
+  const textAnims = new Map();
+  for (const m of data.materials?.transitions ?? []) {
+    if (m?.name && !transitions.has(m.name.trim().toLowerCase())) transitions.set(m.name.trim().toLowerCase(), m);
+  }
+  for (const track of data.tracks ?? []) {
+    if (track.type !== 'text') continue;
+    for (const seg of track.segments ?? []) {
+      for (const ref of seg.extra_material_refs ?? []) {
+        const entry = index.get(ref);
+        if (entry?.key !== 'material_animations') continue;
+        for (const a of entry.mat.animations ?? []) {
+          const key = a?.name?.trim().toLowerCase();
+          const kind = a?.type || 'in';
+          if (key && !textAnims.has(`${kind}:${key}`)) textAnims.set(`${kind}:${key}`, a);
+        }
+      }
+    }
+  }
+  return { transitions, textAnims };
+}
+
 // New layers are built by the same builder as orders, then moved over: CapCut gets segments shaped exactly like the ones it already opens.
-export function addTracks(data, plan, probe = probeMedia) {
+// withFx keeps the adjust and effect tracks the plan's grade and effects build: a whole edit applied to a project needs them.
+export function addTracks(data, plan, probe = probeMedia, { withFx = false } = {}) {
   const tracks = plan?.tracks;
   if (!Array.isArray(tracks) || !tracks.length) throw new DraftError('plan cần "tracks".');
   const bad = tracks.filter((t) => !ADDABLE.has(t.type));
   if (bad.length) throw new DraftError(`Lệnh add chỉ thêm track text, audio, image, video (không thêm được: ${bad.map((t) => t.type).join(', ')}).`);
+  const empty = tracks.findIndex((t) => !Array.isArray(t.items) || !t.items.length);
+  if (empty !== -1) throw new DraftError(`Plan có lỗi:\n- track ${empty} (${tracks[empty].name || tracks[empty].type}): chưa có item`);
+
   const cc = data.canvas_config ?? {};
-  const full = { ...plan, canvas: [cc.width, cc.height] };
-  const errors = validatePlan(full, probe);
+  const { transitions: draftTrans, textAnims: draftAnims } = draftEffectCatalog(data);
+  const pendingTrans = new Map(); // `${trackIdx}:${sortedItemIdx}` -> { mat, dur }
+  const pendingAnims = new Map(); // `${trackIdx}:${sortedItemIdx}` -> [{ anim, kind, ownDur }]
+  let needsTransitionTpl = false;
+
+  const preparedTracks = tracks.map((track, ti) => {
+    const sorted = [...track.items].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+    const items = sorted.map((raw, ii) => {
+      const item = { ...raw };
+      if (track.type === 'video' && item.transition) {
+        const tName = typeof item.transition === 'string' ? item.transition : item.transition.name;
+        const tDur = typeof item.transition === 'object' ? item.transition.dur : undefined;
+        const hit = tName ? draftTrans.get(String(tName).trim().toLowerCase()) : null;
+        if (hit) {
+          pendingTrans.set(`${ti}:${ii}`, { mat: hit, dur: tDur });
+          delete item.transition;
+        } else {
+          needsTransitionTpl = true;
+        }
+      } else if (track.type === 'text') {
+        const picked = [];
+        for (const [key, ownKey] of [['in', 'inDur'], ['out', 'outDur'], ['loop', null]]) {
+          const val = item[key];
+          if (!val) continue;
+          const hit = draftAnims.get(`${key}:${String(val).trim().toLowerCase()}`);
+          if (hit) {
+            picked.push({ anim: hit, kind: key, ownDur: ownKey ? item[ownKey] : undefined });
+            delete item[key];
+          }
+        }
+        if (picked.length) pendingAnims.set(`${ti}:${ii}`, picked);
+      }
+      return item;
+    });
+    return { ...track, items, _ti: ti };
+  });
+
+  const full = { ...plan, canvas: [cc.width, cc.height], tracks: preparedTracks };
+  if (!full.template && needsTransitionTpl && fs.existsSync(DEFAULT_EFFECT_TEMPLATE)) {
+    full.template = DEFAULT_EFFECT_TEMPLATE;
+  }
+  const { plan: mapped } = forCapcut(full);
+  const errors = validatePlan(mapped, probe);
   if (errors.length) throw new DraftError(`Plan có lỗi:\n${errors.map((e) => `- ${e}`).join('\n')}`);
-  // An empty first video track takes the main-track slot, so added clips stay overlays (no gap fillers, flag 2).
-  const mini = buildDraft({ ...full, tracks: [{ type: 'video', items: [] }, ...tracks] }, probe);
+  // If the draft has no populated video track yet and the first added track is video, let it become the real main track (flag 0)
+  // instead of leaving an empty main track and pushing A-roll onto an overlay (flag 2).
+  const hasMainVideo = (data.tracks ?? []).some((t) => t.type === 'video' && (t.segments?.length ?? 0) > 0);
+  const promoteMain = !hasMainVideo && mapped.tracks[0]?.type === 'video';
+  if (promoteMain && data.tracks?.[0]?.type === 'video' && !(data.tracks[0].segments?.length)) {
+    data.tracks.shift();
+  }
+  const mini = buildDraft(
+    promoteMain ? mapped : { ...mapped, tracks: [{ type: 'video', items: [] }, ...mapped.tracks] },
+    probe,
+  );
   const index = materialIndex(mini);
+  let addedIdx = 0;
+  let placedMain = false;
   for (const track of mini.tracks) {
-    if (track.type === 'adjust' || track.type === 'effect' || !track.segments.length) continue;
-    const ti = data.tracks.length;
-    for (const seg of track.segments) {
-      seg.track_render_index = ti;
+    const isFx = track.type === 'adjust' || track.type === 'effect';
+    if ((isFx && !withFx) || !track.segments.length) continue;
+    const isPromotedMain = promoteMain && !placedMain && track.type === 'video';
+    // Grade and effect tracks come from plan-level settings, not from a plan track, so they do not advance the plan's track count.
+    const srcTrackIdx = isFx ? -1 : (mapped.tracks[addedIdx]?._ti ?? addedIdx);
+    if (!isFx) addedIdx += 1;
+    track.segments.forEach((seg, ii) => {
       for (const id of [seg.material_id, ...(seg.extra_material_refs ?? [])]) {
         const entry = index.get(id);
         if (!entry) continue;
         index.delete(id);
         (data.materials[entry.key] ??= []).push(entry.mat);
       }
+      const pTrans = pendingTrans.get(`${srcTrackIdx}:${ii}`);
+      if (pTrans) {
+        const trMat = structuredClone(pTrans.mat);
+        trMat.id = newId();
+        if (typeof pTrans.dur === 'number' && Number.isFinite(pTrans.dur) && pTrans.dur > 0) {
+          trMat.duration = Math.max(100_000, Math.round(pTrans.dur * 10) * 100_000);
+        }
+        (data.materials.transitions ??= []).push(trMat);
+        (seg.extra_material_refs ??= []).push(trMat.id);
+      }
+      const pAnims = pendingAnims.get(`${srcTrackIdx}:${ii}`);
+      if (pAnims?.length) {
+        const trDur = seg.target_timerange.duration;
+        const built = pAnims.map(({ anim, kind, ownDur }) => {
+          const a = structuredClone(anim);
+          a.start = 0;
+          const share = kind === 'loop' ? 1.0 : kind === 'out' ? 0.3 : 0.5;
+          a.duration = share >= 1
+            ? trDur
+            : Math.floor(Math.min(typeof ownDur === 'number' && ownDur > 0 ? Math.round(ownDur * US) : a.duration, trDur * share));
+          return a;
+        });
+        const existingHolderId = (seg.extra_material_refs ?? []).find((id) => (data.materials.material_animations ?? []).some((m) => m.id === id));
+        if (existingHolderId) {
+          const holder = data.materials.material_animations.find((m) => m.id === existingHolderId);
+          holder.animations.push(...built);
+        } else {
+          const holder = { id: newId(), multi_language_current: 'none', type: 'sticker_animation', animations: built };
+          (data.materials.material_animations ??= []).push(holder);
+          (seg.extra_material_refs ??= []).push(holder.id);
+        }
+      }
+    });
+    if (isPromotedMain) {
+      data.tracks.unshift(track);
+      placedMain = true;
+    } else {
+      data.tracks.push(track);
     }
-    data.tracks.push(track);
   }
+  data.tracks.forEach((t, ti) => {
+    for (const seg of t.segments ?? []) seg.track_render_index = ti;
+  });
   updateDuration(data);
   return tracks.length;
 }
