@@ -24,4 +24,4 @@
 - 1 "Chói lòa 2" ở chỗ đổi ý + Kasha ngay trước.
 - SFX: 回答错误 (vol ~2) chỗ nêu vấn đề, Explosion 0.62, Culin 0.68 chỗ giải pháp, 回答正确 0.86, TING 0.8 đầu CTA.
 - Nhạc "Product reveal" vol 0.40 từ giây 21.6, fade ra 0,3 s.
-- Giọng thu: cắt khi sóng vừa hết, hình kết thúc đúng lúc giọng hết.
+- Giọng thu: chừa đệm đuôi an toàn (~0,05–0,08 s sau khi sóng tắt hẳn, câu cuối ~0,10–0,15 s) để không cắt lẹm âm cuối; hình kết thúc khớp lúc giọng hết.

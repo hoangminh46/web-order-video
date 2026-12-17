@@ -427,6 +427,10 @@ test('the first prompt points the AI at the CapCut and media tools', async () =>
   for (const f of ['chung.md', 'bltk-tbvs-inax.md', 'melia.md', 'bltk-gach.md', 'ke-chuyen.md']) assert.ok(prompt.includes(path.join(notesDir, f)), f);
   assert.match(prompt, /Khóa thông minh MELIA.*nhận diện: /);
   assert.match(prompt, /Không xoá thứ editor đã đặt trên timeline/);
+  assert.match(prompt, /onset_s.*onset_e/);
+  assert.match(prompt, /chừa đệm an toàn/);
+  assert.doesNotMatch(prompt, /không chừa đuôi/i);
+  assert.match(fs.readFileSync(path.join(notesDir, 'bltk-gach.md'), 'utf8'), /chừa đệm đuôi an toàn/);
   fs.appendFileSync(path.join(notesDir, 'melia.md'), '\n- 17.12.26: điều trợ lý đã học\n');
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT' } });
   await waitIdle(id);
