@@ -1371,6 +1371,7 @@ export function createApp(config) {
       title: req.body?.title,
       projectPath: req.body?.projectPath ?? null,
       runner: req.body?.runner,
+      skill: req.body?.skill,
     });
     res.status(201).json(thread);
   });
@@ -1385,6 +1386,7 @@ export function createApp(config) {
       projectPath: req.body?.projectPath,
       runner: req.body?.runner,
       pinned: req.body?.pinned,
+      skill: req.body?.skill,
     }));
   });
 

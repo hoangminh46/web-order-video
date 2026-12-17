@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { capcutRunning, sha256File } from './capcut.js';
 import { checkDraft, findDraftFile, isEncryptedDraft, syncCopies } from './capcut-draft.js';
 import { formatRunnerInput, normalizeRunner, quoteShellArgs, resolveRunnerBin } from './claude.js';
-import { loadSkills } from './skills.js';
+import { getSkill, loadSkills } from './skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
@@ -212,8 +212,10 @@ function notesList(dir) {
 }
 
 // Facts that can change between turns, so they are restated on every turn, resumed or not.
-function turnNotes({ capcutOpen, editedByHand, learnFrom, projectPath, notesDir }) {
+function turnNotes({ capcutOpen, editedByHand, learnFrom, projectPath, notesDir, skill = null }) {
   const notes = [];
+  // Repeated every turn so it holds on resumed sessions and after the editor switches skill mid-thread.
+  if (skill) notes.push(`Editor đã chọn style \`${skill.id}\` (${skill.adminLabel}) cho cuộc trò chuyện này. Trước khi sửa, đọc \`${skill.skillMdPath}\`${fs.existsSync(skill.styleMdPath) ? ` và \`${skill.styleMdPath}\`` : ''} (cùng tài nguyên trong thư mục \`${skill.dir}\`) rồi áp quy chuẩn của style (font, màu, kiểu chữ và hộp chữ, vị trí, animation, chuyển cảnh, SFX, nhạc, nhịp cắt) bằng các lệnh sửa project. Ở cuộc trò chuyện này style đứng trên ghi chú của khách và \`chung.md\`; lời editor ở lượt này vẫn cao nhất. Script của skill (plan.py, finish(), \`capcut.mjs build\`) chỉ dùng cho order dựng mới: cần dữ liệu tiền xử lý và dựng lại project mới, nên KHÔNG chạy để sửa project này; chỉ đọc chúng để tra thông số. Video/ảnh vẫn chỉ lấy trong project theo quy tắc 1.`);
   if (editedByHand) notes.push('File draft CapCut đã thay đổi từ lượt trước (editor vừa sửa tay trong CapCut). Hãy đọc lại file draft trước khi trả lời hoặc sửa, đừng dựa vào nội dung bạn đã đọc trước đó.');
   if (learnFrom) notes.push(`Editor đã tự sửa project sau lượt trả lời trước của bạn: đây là dịp học thói quen của họ. Trước khi làm yêu cầu dưới đây, xem họ đã đổi gì: \`${NODE} "${DRAFT_TOOL}" diff "${learnFrom}" "${projectPath}"\` (dòng "-" là bản bạn để lại, "+" là bản editor đã sửa; cùng mã đoạn = đoạn bị sửa). Nếu thay đổi cho thấy một thói quen dùng lại được ở video khác (âm lượng, font, cỡ/vị trí chữ, độ phóng, nhịp cắt, SFX, chuyển cảnh, thứ editor ẩn hay bỏ, cảnh họ thay), ghi 1–3 dòng ngắn có ngày (dd.mm.yy) vào file ghi chú của khách đó trong \`${notesDir}\`: chưa có file thì tạo file mới cùng dạng (dòng \`# Tên khách\`, dòng \`> Nhận diện: ...\`); thói quen chung mọi khách thì ghi vào \`chung.md\`. Không ghi việc chỉ đúng cho video này (đổi nội dung chữ, sửa một lỗi riêng), không ghi trùng điều đã có; điều mới trái điều cũ thì sửa điều cũ và ghi ngày. Cuối câu trả lời, thêm 1 dòng "Đã ghi nhớ: ..." nếu bạn đã ghi.`);
   if (capcutOpen) notes.push('CapCut ĐANG MỞ trên máy editor: lượt này KHÔNG được sửa file draft hay file nào trong thư mục project (CapCut sẽ ghi đè và mất hết thay đổi). Chỉ đọc, phân tích và trả lời. Nếu editor yêu cầu sửa, hãy nói rõ bạn sẽ sửa gì và nhắc editor đóng CapCut rồi gửi lại.');
@@ -223,7 +225,7 @@ function turnNotes({ capcutOpen, editedByHand, learnFrom, projectPath, notesDir 
 function buildFirstTurnPrompt({ thread, userMessage, attachments, config, workDir, notes = '', recentHistory = [] }) {
   const skills = loadSkills(config.skillsDir).filter((s) => s.enabled);
   const skillsLine = skills.length
-    ? skills.map((s) => `- \`${s.id}\` (${s.label}): \`${path.join(config.skillsDir, s.id, 'SKILL.md')}\``).join('\n')
+    ? skills.map((s) => `- \`${s.id}\` (${s.adminLabel}): \`${path.join(config.skillsDir, s.id, 'SKILL.md')}\``).join('\n')
     : '(chưa có skill nào đang bật)';
 
   const projectSummary = thread.project_path ? summarizeCapcutDraft(thread.project_path) : null;
@@ -369,6 +371,19 @@ function toolActivityLabel(name, input) {
   return name ? `Đang dùng ${name}…` : 'AI đang xử lý…';
 }
 
+/** The thread's chosen skill, or null when none is set or it was since disabled or removed. */
+function chatSkill(config, id) {
+  if (!id) return null;
+  const skill = getSkill(config.skillsDir, id);
+  return skill?.enabled ? skill : null;
+}
+
+function normalizeChatSkill(config, id) {
+  if (id === null || id === undefined || id === '') return null;
+  if (!chatSkill(config, String(id))) throw new ChatError(400, 'Skill không tồn tại hoặc đang tắt.');
+  return String(id);
+}
+
 export function createChatService(db, config, { isCapcutRunning = capcutRunning } = {}) {
   // Recover threads interrupted by a previous server restart.
   db.prepare("UPDATE chat_threads SET status = 'idle', status_label = NULL WHERE status = 'running'").run();
@@ -505,18 +520,19 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
     return file;
   }
 
-  function createThread({ title, projectPath, runner } = {}) {
+  function createThread({ title, projectPath, runner, skill } = {}) {
     const resolved = resolveCapcutProject(projectPath);
     const normRunner = normalizeRunner(runner, config.runner || 'claude');
     const finalTitle = String(title ?? '').trim() || (resolved.projectName ? `Sửa ${resolved.projectName}` : 'Cuộc trò chuyện mới');
+    const normSkill = normalizeChatSkill(config, skill);
     const info = db.prepare(`
-      INSERT INTO chat_threads (title, project_path, project_name, runner)
-      VALUES (?, ?, ?, ?)
-    `).run(finalTitle, resolved.projectPath, resolved.projectName, normRunner);
+      INSERT INTO chat_threads (title, project_path, project_name, runner, skill)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(finalTitle, resolved.projectPath, resolved.projectName, normRunner, normSkill);
     return getThread(Number(info.lastInsertRowid));
   }
 
-  function updateThread(id, { title, projectPath, runner, pinned } = {}) {
+  function updateThread(id, { title, projectPath, runner, pinned, skill } = {}) {
     const existing = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(id);
     if (!existing) throw new ChatError(404, 'Không tìm thấy cuộc trò chuyện.');
     const changingRunConfig = projectPath !== undefined || runner !== undefined;
@@ -545,13 +561,15 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
     }
     const nextTitle = title !== undefined && String(title).trim() ? String(title).trim().slice(0, 120) : existing.title;
     const nextPinned = pinned !== undefined ? (pinned ? 1 : 0) : existing.pinned;
+    // No session reset: the skill note is sent with every turn, so the switch takes effect on the next one.
+    const nextSkill = skill !== undefined ? normalizeChatSkill(config, skill) : existing.skill;
     const touchUpdated = resetSession || nextTitle !== existing.title;
     db.prepare(`
       UPDATE chat_threads
-      SET title = ?, project_path = ?, project_name = ?, runner = ?, session_id = ?, pinned = ?,
+      SET title = ?, project_path = ?, project_name = ?, runner = ?, session_id = ?, pinned = ?, skill = ?,
           updated_at = ${touchUpdated ? "datetime('now')" : 'updated_at'}
       WHERE id = ?
-    `).run(nextTitle, nextPath, nextName, nextRunner, resetSession ? null : existing.session_id, nextPinned, existing.id);
+    `).run(nextTitle, nextPath, nextName, nextRunner, resetSession ? null : existing.session_id, nextPinned, nextSkill, existing.id);
     return getThread(existing.id);
   }
 
@@ -690,6 +708,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning 
       learnFrom: handEdited && fs.existsSync(path.join(base, 'draft_content.json')) ? base : null,
       projectPath: thread.project_path,
       notesDir: editorNotesDir(config),
+      skill: chatSkill(config, thread.skill),
     });
     const prompt = useSession
       ? `${notes}${userMessage || '(Xem các file đính kèm bên dưới)'}${formatAttachmentPrompt(attachments, workDir)}`

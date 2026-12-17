@@ -180,5 +180,6 @@ export function openDb(dataDir) {
   addColumn('chat_messages', 'queued', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('chat_threads', 'draft_hash', 'TEXT');
   addColumn('chat_threads', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('chat_threads', 'skill', 'TEXT');
   return db;
 }

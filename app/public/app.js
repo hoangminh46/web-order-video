@@ -4175,16 +4175,19 @@ function formatProjectListMeta(project) {
 }
 
 async function showChat(requestedId = null) {
-  const [chatsRes, capcutRes] = await Promise.all([
+  const [chatsRes, capcutRes, skillsRes] = await Promise.all([
     api('/chats'),
     api('/capcut/projects').catch(() => ({ draftsDir: null, projects: [] })),
+    api('/skills').catch(() => ({ skills: [] })),
   ]);
+  const chatSkills = (skillsRes.skills ?? []).filter((s) => s.enabled);
 
   let threads = chatsRes.threads ?? [];
   let projects = capcutRes.projects ?? [];
   let activeThread = null;
   let draftProjectPath = '';
   let draftRunner = state.defaultRunner || 'claude';
+  let draftSkill = '';
   let sending = false;
   let refreshingProjects = false;
   let railQuery = '';
@@ -4730,6 +4733,29 @@ async function showChat(requestedId = null) {
     }
   };
 
+  const selectSkill = async (next) => {
+    const current = activeThread ? (activeThread.skill || '') : draftSkill;
+    if (next === current) return;
+    errBox.hidden = true;
+    if (!activeThread) {
+      draftSkill = next;
+      renderBar();
+      return;
+    }
+    try {
+      activeThread = await api(`/chats/${activeThread.id}`, { method: 'PATCH', body: { skill: next || null } });
+      chatPage.activeThread = activeThread;
+      renderBar();
+      showToast({
+        title: next ? `Đã chọn skill ${chatSkills.find((s) => s.id === next)?.adminLabel ?? next}` : 'Đã bỏ chọn skill',
+        body: next ? 'Từ lượt sau, AI sửa project theo quy chuẩn của skill này.' : 'AI quay lại sửa theo ghi chú khách và tài nguyên trong project.',
+        tone: 'done',
+      });
+    } catch (err) {
+      showError(errBox, err);
+    }
+  };
+
   const reloadProjects = async () => {
     if (refreshingProjects) return;
     refreshingProjects = true;
@@ -4751,6 +4777,7 @@ async function showChat(requestedId = null) {
   const renderBar = () => {
     const currentProjectPath = activeThread ? (activeThread.project_path ?? '') : draftProjectPath;
     const currentRunner = activeThread ? (activeThread.runner || state.defaultRunner || 'claude') : draftRunner;
+    const currentSkill = activeThread ? (activeThread.skill || '') : draftSkill;
     const isRunning = activeThread?.status === 'running';
     const runnerEntries = Object.entries(Object.keys(state.runners).length ? state.runners : RUNNER_NAMES);
     const metaText = formatProjectMeta(activeThread?.project_summary);
@@ -4764,6 +4791,7 @@ async function showChat(requestedId = null) {
       proj: currentProjectPath,
       projLabel: currentProjectLabel,
       runner: currentRunner,
+      skill: currentSkill,
       running: isRunning,
       refreshing: refreshingProjects,
       meta: metaText ?? '',
@@ -4989,6 +5017,50 @@ async function showChat(requestedId = null) {
         return wrap;
       })();
 
+      // Skill picker: same dropdown as the model picker; the choice is stored per thread.
+      const skillPicker = (() => {
+        if (!chatSkills.length) return null;
+        const active = chatSkills.find((s) => s.id === currentSkill);
+        const btn = h('button', {
+          type: 'button',
+          class: 'chat-select-btn is-runner',
+          'aria-haspopup': 'listbox',
+          'aria-expanded': 'false',
+          'aria-label': 'Chọn skill để AI sửa theo',
+          title: active ? active.hint || active.adminLabel : 'AI sửa theo ghi chú khách và tài nguyên trong project',
+          onclick: (e) => {
+            e.stopPropagation();
+            closeAgentSelects(wrap);
+            const isOpen = wrap.classList.toggle('open');
+            btn.setAttribute('aria-expanded', String(isOpen));
+          },
+        },
+          h('span', { class: 'chat-select-ico', 'aria-hidden': 'true' }, icon('pencil')),
+          h('span', { class: 'chat-select-text' },
+            h('span', { class: 'chat-select-name' }, active ? active.adminLabel : 'Không theo skill')),
+          icon('chevronDown'));
+        const opt = (id, name, sub) => h('button', {
+          type: 'button',
+          role: 'option',
+          class: `chat-select-opt ${id === currentSkill ? 'on' : ''}`,
+          'aria-selected': String(id === currentSkill),
+          onclick: () => {
+            closeAgentSelects();
+            selectSkill(id);
+          },
+        },
+          h('span', { class: 'tile-body' },
+            h('span', { class: 'tile-name' }, name),
+            sub ? h('span', { class: 'tile-sub' }, sub) : null),
+          icon('check'));
+        const menu = h('div', { class: 'chat-select-menu is-runner', role: 'listbox', 'aria-label': 'Chọn skill' },
+          h('div', { class: 'chat-menu-section' }, h('span', {}, 'Sửa theo skill')),
+          opt('', 'Không theo skill', 'Theo ghi chú khách và tài nguyên trong project'),
+          ...chatSkills.map((s) => opt(s.id, s.adminLabel, s.id)));
+        const wrap = h('div', { class: 'chat-select is-runner' }, btn, menu);
+        return wrap;
+      })();
+
       const metaChip = metaText
         ? h('span', { class: 'chat-meta-chip', title: 'Thông số project đang gắn' }, icon('film'), h('span', {}, metaText))
         : (!currentProjectPath && !projects.length && !chatsRes.capcutDrafts
@@ -5001,6 +5073,7 @@ async function showChat(requestedId = null) {
           refreshBtn,
           metaChip),
         h('div', { class: 'chat-bar-right' },
+          skillPicker,
           runnerPicker),
       ];
     });
@@ -5331,6 +5404,7 @@ async function showChat(requestedId = null) {
           body: {
             projectPath: draftProjectPath || null,
             runner: draftRunner,
+            skill: draftSkill || null,
           },
         });
         history.replaceState(null, '', `#/chat/${activeThread.id}`);

@@ -361,6 +361,28 @@ test('each turn tells the AI when the draft was edited by hand or CapCut is open
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 
+test('a chosen skill is named in every turn and can be cleared', async () => {
+  const projDir = path.join(capcutDrafts, 'DemoProject');
+  assert.equal((await call('/api/chats', { method: 'POST', body: { skill: 'no-such-skill' } })).status, 400);
+  const created = await call('/api/chats', { method: 'POST', body: { projectPath: projDir, skill: 'bltk-01' } });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.skill, 'bltk-01');
+  const id = created.data.id;
+
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 1' } });
+  const t1 = (await waitIdle(id)).messages.at(-1).text;
+  assert.ok(t1.includes('Editor đã chọn style `bltk-01`'), 'first turn names the skill');
+  assert.ok(t1.includes(path.join('bltk-01', 'SKILL.md')));
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 2' } });
+  assert.ok((await waitIdle(id)).messages.at(-1).text.includes('Editor đã chọn style `bltk-01`'), 'a resumed turn still names it');
+
+  const cleared = await call(`/api/chats/${id}`, { method: 'PATCH', body: { skill: null } });
+  assert.equal(cleared.data.skill, null);
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT 3' } });
+  assert.ok(!(await waitIdle(id)).messages.at(-1).text.includes('Editor đã chọn style'));
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
 test('a video attachment comes with instructions to sample frames', async () => {
   const id = (await call('/api/chats', { method: 'POST', body: {} })).data.id;
   const form = new FormData();
