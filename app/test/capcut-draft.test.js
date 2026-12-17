@@ -349,3 +349,126 @@ test('footage added from outside the project, its Media panel and the allowed di
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('assets reads nested Media panel folders, audio types, relative/placeholder paths and --folder filter', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-folders-'));
+  try {
+    const dir = path.join(root, 'proj');
+    const audioDir = path.join(dir, 'materials', 'audio');
+    const videoDir = path.join(dir, 'materials', 'video');
+    fs.mkdirSync(audioDir, { recursive: true });
+    fs.mkdirSync(videoDir, { recursive: true });
+    const voiceFile = path.join(audioDir, 'giọng đọc.m4a'); // NFC on disk
+    const usedVideo = path.join(videoDir, 'used.mp4');
+    const unusedClip = path.join(videoDir, 'clip.mp4');
+    for (const f of [voiceFile, usedVideo, unusedClip]) fs.writeFileSync(f, 'x');
+
+    const d = sampleDraft();
+    // CapCut stores project-local timeline clips with a draftpath placeholder.
+    d.materials.videos.push({ id: 'V-LOCAL', path: '##_draftpath_placeholder_1234_##/materials/video/used.mp4' });
+    fs.writeFileSync(path.join(dir, 'draft_content.json'), JSON.stringify(d));
+
+    // Groups 0 and 1 repeat the same extracted audio; macOS may store NFD filenames/folder names.
+    const voiceNfdRel = './materials/audio/' + 'giọng đọc.m4a'.normalize('NFD');
+    fs.writeFileSync(path.join(dir, 'draft_meta_info.json'), JSON.stringify({
+      draft_materials: [
+        {
+          type: 0,
+          value: [
+            { id: 'M-USED', file_Path: './materials/video/used.mp4', metetype: 'video' },
+            { id: 'M-CLIP', file_Path: './materials/video/clip.mp4', metetype: 'video' },
+            { id: 'M-VOICE', file_Path: voiceNfdRel, metetype: 'extract_music' },
+            { id: 'M-OFFLINE', file_Path: '/Volumes/EXT/missing.mp3', metetype: 'music' },
+          ],
+        },
+        {
+          type: 1,
+          value: [{ id: 'M-VOICE-DUP', file_Path: voiceNfdRel, metetype: 'extract_music' }],
+        },
+      ],
+    }));
+    fs.writeFileSync(path.join(dir, 'draft_virtual_store.json'), JSON.stringify({
+      draft_virtual_store: [
+        {
+          type: 0,
+          value: [
+            { id: 'F-PARENT', display_name: 'Âm thanh'.normalize('NFD') },
+            { id: 'F-CHILD', display_name: 'VOICE' },
+            { id: 'F-VID', display_name: 'B-ROLL' },
+            { id: 'F-CYCLE', display_name: 'Cycle' },
+          ],
+        },
+        {
+          type: 1,
+          value: [
+            { child_id: 'F-CHILD', parent_id: 'F-PARENT' },
+            { child_id: 'm-voice', parent_id: 'f-child' }, // lowercase UUID still matches
+            { child_id: 'M-CLIP', parent_id: 'F-VID' },
+            { child_id: 'M-USED', parent_id: 'F-VID' },
+            { child_id: 'F-CYCLE', parent_id: 'F-CYCLE' }, // cycle must not hang
+          ],
+        },
+      ],
+    }));
+
+    const report = assetsText(dir, { appRoot: path.join(root, 'no-app') });
+    assert.match(report, /Bảng Media của project: 4 file, 3 file chưa kéo vào timeline \(3 có trên máy\)/);
+    assert.match(report, /- Âm thanh\/VOICE \(1 file chưa dùng\):/);
+    assert.match(report, /\[extract_music\] .*giọng đọc\.m4a/);
+    assert.doesNotMatch(report, /used\.mp4/, 'placeholder timeline clip counts as used');
+    assert.match(report, /missing\.mp3 \(thiếu trên máy\)/);
+
+    // Relative project path passes foreignFootage even when cwd is not projectDir.
+    d.materials.videos.push({ id: 'V-NEW', path: './materials/video/clip.mp4' });
+    assert.deepEqual(foreignFootage(d, [], dir), [
+      'C:/media/a.mp4',
+    ]);
+
+    // CLI --folder matches Vietnamese NFC against NFD virtual folder and shows used + unused items.
+    const byFolder = spawnSync(process.execPath, [CLI, 'assets', dir, '--folder', 'âm thanh'], { encoding: 'utf8' });
+    assert.equal(byFolder.status, 0, byFolder.stderr);
+    assert.match(byFolder.stdout, /khớp thư mục "âm thanh": 1 file \(1 có trên máy\)/);
+    assert.match(byFolder.stdout, /giọng đọc\.m4a/);
+
+    const byVid = assetsText(dir, { folder: 'B-ROLL' });
+    assert.match(byVid, /used\.mp4 \(đang dùng\)/);
+    assert.match(byVid, /clip\.mp4/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('large Media panels summarize by folder instead of dumping hundreds of lines', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-large-media-'));
+  try {
+    const dir = path.join(root, 'proj');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'draft_content.json'), JSON.stringify(sampleDraft()));
+    const items = [];
+    const links = [];
+    for (let i = 0; i < 90; i += 1) {
+      const id = `M-${i}`;
+      items.push({ id, file_Path: `/Volumes/DISK/clip_${i}.mp4`, metetype: i < 10 ? 'music' : 'video' });
+      links.push({ child_id: id, parent_id: i < 10 ? 'F-VOICE' : 'F-BROLL' });
+    }
+    fs.writeFileSync(path.join(dir, 'draft_meta_info.json'), JSON.stringify({ draft_materials: [{ type: 0, value: items }] }));
+    fs.writeFileSync(path.join(dir, 'draft_virtual_store.json'), JSON.stringify({
+      draft_virtual_store: [
+        { type: 0, value: [{ id: 'F-VOICE', display_name: 'VOICE' }, { id: 'F-BROLL', display_name: 'B-ROLL' }] },
+        { type: 1, value: links },
+      ],
+    }));
+
+    const summary = assetsText(dir, { appRoot: path.join(root, 'no-app') });
+    assert.match(summary, /90 file, 90 file chưa kéo vào timeline \(0 có trên máy\)/);
+    assert.match(summary, /- VOICE: 10 file \(10 chưa dùng, 0 có trên máy · 10 audio\)/);
+    assert.match(summary, /- B-ROLL: 80 file \(80 chưa dùng, 0 có trên máy · 80 video\)/);
+    assert.match(summary, /--folder/);
+    assert.doesNotMatch(summary, /clip_50\.mp4/, 'individual files stay collapsed in summary mode');
+
+    const detail = assetsText(dir, { folder: 'VOICE' });
+    assert.match(detail, /clip_0\.mp4 \(thiếu trên máy\)/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

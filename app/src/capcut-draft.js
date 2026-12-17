@@ -231,15 +231,105 @@ function inventory(data) {
   return [...items.values()];
 }
 
-// Media imported into the project's Media panel, whether or not it reached the timeline.
+const MEDIA_TYPES = new Set(['video', 'photo', 'music', 'extract_music', 'video_original_sound', 'sound', 'audio']);
+const MEDIA_LIST_LIMIT = 80;
+
+const isWinAbs = (p) => /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('\\\\');
+const isPosixAbs = (p) => p.startsWith('/') && !p.startsWith('//');
+
+const DRAFT_PLACEHOLDER = /^##_draftpath_placeholder_[^#]+_##[\\/]?/;
+
+// Relative paths (./materials/...) and CapCut's ##_draftpath_placeholder_..._## belong to the project folder.
+function resolveMediaPath(projectDir, filePath) {
+  const s = String(filePath ?? '').trim();
+  if (!s) return '';
+  if (DRAFT_PLACEHOLDER.test(s)) return path.resolve(projectDir, s.replace(DRAFT_PLACEHOLDER, ''));
+  if (isWinAbs(s) || s.startsWith('/') || path.isAbsolute(s)) return s;
+  return path.resolve(projectDir, s);
+}
+
+// Normalizes Windows/macOS paths consistently (including macOS NFD Vietnamese filenames).
+function normMediaPath(projectDir, filePath) {
+  const full = resolveMediaPath(projectDir, filePath);
+  if (!full) return '';
+  let clean = full;
+  if (process.platform === 'win32' && isPosixAbs(full)) clean = path.posix.normalize(full);
+  else if (process.platform !== 'win32' && isWinAbs(full)) clean = path.win32.normalize(full);
+  else clean = path.resolve(full);
+  return clean.replaceAll('\\', '/').normalize('NFC').toLowerCase();
+}
+
+// Returns the real on-disk path (checking NFC/NFD for projects moved between macOS and Windows), or null.
+function existingPath(projectDir, filePath) {
+  const full = resolveMediaPath(projectDir, filePath);
+  if (!full) return null;
+  if (process.platform !== 'win32' && isWinAbs(full)) return null;
+  if (process.platform === 'win32' && isPosixAbs(full)) return null;
+  if (fs.existsSync(full)) return full;
+  const nfc = full.normalize('NFC');
+  if (nfc !== full && fs.existsSync(nfc)) return nfc;
+  const nfd = full.normalize('NFD');
+  if (nfd !== full && fs.existsSync(nfd)) return nfd;
+  return null;
+}
+
+// CapCut stores Media panel folders separately from draft_meta_info.json in draft_virtual_store.json.
+function virtualFolders(projectDir) {
+  let vs;
+  try { vs = JSON.parse(fs.readFileSync(path.join(projectDir, 'draft_virtual_store.json'), 'utf8')); } catch { return () => ''; }
+  const names = new Map();
+  const parentOf = new Map();
+  for (const g of vs?.draft_virtual_store ?? []) {
+    if (g.type === 0) {
+      for (const d of g.value ?? []) if (d?.id) names.set(String(d.id).toLowerCase(), String(d.display_name ?? '').normalize('NFC').trim());
+    } else if (g.type === 1) {
+      for (const l of g.value ?? []) if (l?.child_id) parentOf.set(String(l.child_id).toLowerCase(), String(l.parent_id ?? '').toLowerCase());
+    }
+  }
+  return (id) => {
+    const parts = [];
+    const seen = new Set();
+    let cur = parentOf.get(String(id ?? '').toLowerCase());
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const name = names.get(cur);
+      if (name) parts.unshift(name);
+      cur = parentOf.get(cur);
+    }
+    return parts.join('/');
+  };
+}
+
+// Media imported into the project's Media panel (including nested folders), whether or not it reached the timeline.
 function mediaPanel(projectDir, data) {
   let meta;
   try { meta = JSON.parse(fs.readFileSync(path.join(projectDir, 'draft_meta_info.json'), 'utf8')); } catch { return []; }
-  const norm = (p) => String(p).replaceAll('\\', '/').toLowerCase();
-  const used = new Set(['videos', 'audios'].flatMap((k) => (data.materials?.[k] ?? []).map((m) => norm(m.path ?? ''))));
-  return (meta.draft_materials ?? []).flatMap((g) => g.value ?? [])
-    .filter((v) => v.file_Path && ['video', 'photo', 'music'].includes(v.metetype))
-    .map((v) => ({ file: v.file_Path, type: v.metetype ?? '', used: used.has(norm(v.file_Path)) }));
+  const used = new Set(['videos', 'audios'].flatMap((k) => (data.materials?.[k] ?? []).map((m) => normMediaPath(projectDir, m.path))));
+  const folderOf = virtualFolders(projectDir);
+  const byKey = new Map();
+  for (const g of meta.draft_materials ?? []) {
+    for (const v of g.value ?? []) {
+      if (!v?.file_Path || !MEDIA_TYPES.has(v.metetype)) continue;
+      const file = resolveMediaPath(projectDir, v.file_Path);
+      const key = normMediaPath(projectDir, file);
+      const folder = folderOf(v.id);
+      const prev = byKey.get(key);
+      // Groups 1 and 2 repeat group 0's extracted audio without virtual-folder links; keep the entry that has one.
+      if (prev) {
+        if (!prev.folder && folder) prev.folder = folder;
+        continue;
+      }
+      const found = existingPath(projectDir, file);
+      byKey.set(key, {
+        file: found ?? file,
+        type: v.metetype,
+        folder,
+        used: used.has(key),
+        exists: Boolean(found),
+      });
+    }
+  }
+  return [...byKey.values()];
 }
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -249,7 +339,7 @@ export const footagePaths = (data) => (data.materials?.videos ?? []).map((m) => 
 // Editing a project, footage comes only from what the editor put in it: the timeline before this edit, the
 // Media panel, the project folder, or extraDirs (chat uploads and the assistant's own renders).
 export function foreignFootage(data, before, projectDir, extraDirs = []) {
-  const norm = (p) => path.resolve(String(p)).replaceAll('\\', '/').toLowerCase();
+  const norm = (p) => normMediaPath(projectDir, p);
   const ok = new Set([...before, ...mediaPanel(projectDir, data).map((m) => m.file)].map(norm));
   const roots = [projectDir, ...extraDirs].filter(Boolean).map((d) => `${norm(d)}/`);
   return [...new Set(footagePaths(data))].filter((p) => !ok.has(norm(p)) && !roots.some((r) => norm(p).startsWith(r)));
@@ -262,8 +352,90 @@ function builtByApp(data, appRoot) {
     && list.some((m) => typeof m?.path === 'string' && m.path.replaceAll('\\', '/').toLowerCase().startsWith(root)));
 }
 
-export function assetsText(projectDir, { appRoot = APP_ROOT, top = 10 } = {}) {
+const mediaKindLabel = (t) => (t === 'video' || t === 'photo' ? t : 'audio');
+
+function formatMediaPanel(panel, projectDir, folderQuery) {
+  const lines = [];
+  const labelOf = (f) => f || '(Thư mục gốc)';
+  const groupByFolder = (items) => {
+    const map = new Map();
+    for (const m of items) {
+      const list = map.get(m.folder) ?? [];
+      list.push(m);
+      map.set(m.folder, list);
+    }
+    return [...map.entries()].sort(([a], [b]) => (!a && b ? -1 : a && !b ? 1 : a.localeCompare(b, 'vi')));
+  };
+  const itemLine = (m, indent = '') => {
+    const tags = [m.used && 'đang dùng', !m.exists && 'thiếu trên máy'].filter(Boolean);
+    return `${indent}- [${m.type}] ${m.file}${tags.length ? ` (${tags.join(', ')})` : ''}`;
+  };
+
+  if (folderQuery) {
+    const want = String(folderQuery).normalize('NFC').trim().toLowerCase();
+    const isRootQuery = want === 'root' || want === '(thư mục gốc)' || want === 'thư mục gốc';
+    const hits = panel.filter((m) => (isRootQuery ? !m.folder : m.folder.normalize('NFC').toLowerCase().includes(want)));
+    const online = hits.filter((m) => m.exists).length;
+    lines.push(`== Bảng Media khớp thư mục "${folderQuery}": ${hits.length} file (${online} có trên máy) ==`);
+    if (!hits.length) {
+      const allFolders = [...new Set(panel.map((m) => labelOf(m.folder)))].sort((a, b) => a.localeCompare(b, 'vi'));
+      lines.push('(không khớp thư mục nào)', `Các thư mục đang có: ${allFolders.join(', ') || '(chưa có)'}`);
+      return lines;
+    }
+    for (const [folder, items] of groupByFolder(hits)) {
+      const ok = items.filter((m) => m.exists);
+      const miss = items.filter((m) => !m.exists);
+      lines.push(`- ${labelOf(folder)} (${items.length} file, ${ok.length} có trên máy):`);
+      for (const m of ok) lines.push(itemLine(m, '  '));
+      const shownMiss = miss.slice(0, 50);
+      for (const m of shownMiss) lines.push(itemLine(m, '  '));
+      if (miss.length > shownMiss.length) lines.push(`  ... và ${miss.length - shownMiss.length} file khác thiếu trên máy này`);
+    }
+    return lines;
+  }
+
+  const unused = panel.filter((m) => !m.used);
+  const onlineTotal = panel.filter((m) => m.exists).length;
+  const onlineUnused = unused.filter((m) => m.exists);
+  lines.push(`== 2. Bảng Media của project: ${panel.length} file, ${unused.length} file chưa kéo vào timeline (${onlineTotal} có trên máy) ==`);
+  if (!unused.length) return lines;
+
+  const hasFolders = panel.some((m) => m.folder);
+  const printGrouped = (items) => {
+    if (!hasFolders) {
+      for (const m of items) lines.push(itemLine(m));
+      return;
+    }
+    for (const [folder, list] of groupByFolder(items)) {
+      lines.push(`- ${labelOf(folder)} (${list.length} file chưa dùng):`);
+      for (const m of list) lines.push(itemLine(m, '  '));
+    }
+  };
+
+  if (unused.length <= MEDIA_LIST_LIMIT) {
+    printGrouped(unused);
+  } else if (onlineUnused.length > 0 && onlineUnused.length <= MEDIA_LIST_LIMIT) {
+    printGrouped(onlineUnused);
+    lines.push(`- (Đã ẩn ${unused.length - onlineUnused.length} file thiếu đường dẫn trên máy này; xem theo thư mục: assets "${projectDir}" --folder "<tên>")`);
+  } else {
+    for (const [folder, items] of groupByFolder(panel)) {
+      const u = items.filter((m) => !m.used).length;
+      const ok = items.filter((m) => m.exists).length;
+      const counts = { video: 0, photo: 0, audio: 0 };
+      for (const m of items) counts[mediaKindLabel(m.type)] += 1;
+      const kinds = Object.entries(counts).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ');
+      lines.push(`- ${labelOf(folder)}: ${items.length} file (${u} chưa dùng, ${ok} có trên máy · ${kinds})`);
+    }
+    lines.push(`(Danh sách quá dài; xem file trong một thư mục bằng: assets "${projectDir}" --folder "<tên thư mục>")`);
+  }
+  return lines;
+}
+
+export function assetsText(projectDir, { appRoot = APP_ROOT, top = 10, folder = null } = {}) {
   const { data } = readDraft(projectDir);
+  const panel = mediaPanel(projectDir, data);
+  if (folder) return formatMediaPanel(panel, projectDir, folder).join('\n');
+
   const lines = [];
   const own = inventory(data);
   lines.push('== 1. Tài nguyên đang có trong project này (ưu tiên dùng lại; "mẫu" là mã đoạn để clone) ==');
@@ -272,10 +444,7 @@ export function assetsText(projectDir, { appRoot = APP_ROOT, top = 10 } = {}) {
     lines.push(`- ${kind}: ${own.filter((i) => i.kind === kind).map((i) => `"${i.name}" ×${i.count} (mẫu ${i.seg})`).join(', ')}`);
   }
 
-  const panel = mediaPanel(projectDir, data);
-  const unused = panel.filter((m) => !m.used);
-  lines.push('', `== 2. Bảng Media của project: ${panel.length} file, ${unused.length} file chưa kéo vào timeline ==`);
-  for (const m of unused) lines.push(`- ${m.type ? `[${m.type}] ` : ''}${m.file}`);
+  lines.push('', ...formatMediaPanel(panel, projectDir, null));
 
   // Sibling projects in the same CapCut folder show what this editor reaches for across videos.
   const root = path.dirname(path.resolve(projectDir));

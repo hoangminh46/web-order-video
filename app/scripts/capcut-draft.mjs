@@ -10,9 +10,9 @@ Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy 
 
   timeline <project>                      Xem toàn bộ timeline: track, đoạn, mốc giây, chữ, file, font, màu,
                                           chuyển cảnh, animation, hiệu ứng gắn trên từng đoạn.
-  assets <project>                        Tài nguyên editor có sẵn: (1) trong project, (2) bảng Media (cả file chưa
-                                          kéo vào timeline), (3) bộ hay dùng thống kê từ các project CapCut khác,
-                                          (4) preset chữ editor đã lưu trong CapCut.
+  assets <project> [--folder "<tên>"]     Tài nguyên editor có sẵn: (1) trong project, (2) bảng Media (gồm cả ảnh,
+                                          video, âm thanh và thư mục con; thêm --folder để xem chi tiết một thư mục),
+                                          (3) bộ hay dùng thống kê từ các project CapCut khác, (4) preset chữ đã lưu.
   diff <bản trước> <project>              So hai trạng thái của project (thư mục chứa file draft): dòng "-" chỉ có ở
                                           bản trước, "+" chỉ có ở bản hiện tại (đoạn cùng mã = đoạn đó bị sửa).
   check <project>                         Kiểm tra file project có lỗi không.
@@ -76,7 +76,7 @@ try {
   const { out, rest } = flags(args);
   if (command === 'timeline') console.log(timelineText(readDraft(dir).data));
   else if (command === 'diff') console.log(timelineDiff(readDraft(dir).data, readDraft(path.resolve(rest[0] ?? '')).data));
-  else if (command === 'assets') console.log(assetsText(dir));
+  else if (command === 'assets') console.log(assetsText(dir, { folder: out.folder }));
   else if (command === 'clone') {
     const src = sourceProject(dir, out.from);
     edit(dir, (d) => {
