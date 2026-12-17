@@ -4292,6 +4292,11 @@ async function showChat(requestedId = null) {
     rows: 2,
     placeholder: 'Nhắn yêu cầu cho AI… (kéo thả file, thư mục hoặc Ctrl+V dán ảnh trực tiếp)',
   });
+  let inputHistory = [];
+  try { inputHistory = JSON.parse(localStorage.getItem('chatInputHistory') || '[]'); } catch {}
+  if (!Array.isArray(inputHistory)) inputHistory = [];
+  let historyPos = inputHistory.length;
+  let historyDraft = '';
   const sendBtn = h('button', { type: 'submit', class: 'primary chat-send-btn' }, icon('send'), h('span', {}, 'Gửi'));
   const stopBtn = h('button', { type: 'button', class: 'danger-outline small chat-stop-btn', hidden: true }, icon('close'), 'Dừng');
 
@@ -5311,6 +5316,11 @@ async function showChat(requestedId = null) {
     const hasQueue = activeThread?.messages?.some((m) => m.queued);
     const running = activeThread?.status === 'running';
     if ((!text && !pendingFiles.length && (running || !hasQueue)) || sending) return;
+    if (text && inputHistory.at(-1) !== text) {
+      inputHistory.push(text);
+      localStorage.setItem('chatInputHistory', JSON.stringify(inputHistory.slice(-100)));
+    }
+    historyPos = inputHistory.length;
     errBox.hidden = true;
     sending = true;
     sendBtn.disabled = true;
@@ -5444,7 +5454,20 @@ async function showChat(requestedId = null) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendText(textarea.value);
+      return;
     }
+    // Terminal-style history: Up on the first line / Down on the last line.
+    const up = e.key === 'ArrowUp', down = e.key === 'ArrowDown';
+    if ((!up && !down) || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    const v = textarea.value;
+    if (up && (historyPos === 0 || v.slice(0, textarea.selectionStart).includes('\n'))) return;
+    if (down && (historyPos >= inputHistory.length || v.slice(textarea.selectionEnd).includes('\n'))) return;
+    e.preventDefault();
+    if (historyPos === inputHistory.length) historyDraft = v;
+    historyPos += up ? -1 : 1;
+    textarea.value = historyPos === inputHistory.length ? historyDraft : inputHistory[historyPos];
+    textarea.dispatchEvent(new Event('input'));
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
   });
 
   const sync = async (forceScroll = false) => {
