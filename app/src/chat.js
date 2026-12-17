@@ -14,6 +14,9 @@ const VENV_BIN = path.join(APP_ROOT, '.venv', process.platform === 'win32' ? 'Sc
 const SCRIPTS = path.join(APP_ROOT, 'scripts');
 const DRAFT_TOOL = path.join(SCRIPTS, 'capcut-draft.mjs');
 const BUILD_TOOL = path.join(SCRIPTS, 'capcut.mjs');
+const HYPERFRAMES_RENDER = path.join(SCRIPTS, 'hyperframes-render.mjs');
+const SKILLKIT_DIR = path.join(SCRIPTS, 'skillkit');
+const MOTION_GUIDE = path.join(SKILLKIT_DIR, 'MOTION.md');
 const TRANSCRIBE_TOOL = path.join(SCRIPTS, 'preprocess', 'transcribe_media.py');
 const CATALOG_TOOL = path.join(SCRIPTS, 'preprocess', 'catalog_media.py');
 const NOTES_SEED = path.join(APP_ROOT, 'editor-notes');
@@ -275,6 +278,7 @@ Công cụ media (python: ${py}; mọi file tạm ghi vào \`${workDir}\`):
 - Nghe lời thoại → chữ có mốc thời gian: \`${py} "${TRANSCRIBE_TOOL}" "<file video/audio>" --out "${path.join(workDir, 'transcript.json')}"\` → danh sách câu \`{s, e, onset_s, onset_e: giây, t: chữ, w: từng từ}\`. Khi cắt giọng/lời thoại, LUÔN bám \`onset_s\` / \`onset_e\` (đã căn theo sóng âm -35 dB kèm đệm đuôi) thay vì \`s\` / \`e\` thô của Whisper (thường lệch hoặc kết thúc sớm hơn âm cuối thật); nếu cắt giữa câu, kiểm tra lại mức dB sóng âm quanh điểm cắt để chắc chắn rơi vào khoảng lặng. Dùng khi editor cần cắt giọng, làm/soát phụ đề, tìm chỗ nói câu nào đó, khớp chữ với lời, tóm tắt nội dung nói. Chạy mất từ vài chục giây đến vài phút, nên chỉ chạy khi thật cần lời thoại, và dùng lại transcript.json đã có thay vì chạy lại.
 - Xem nhanh nội dung video: \`cd "${workDir}" && ${py} "${CATALOG_TOOL}" "<file hoặc thư mục video>" && ${py} "${CATALOG_TOOL}" --grids\` → \`grids/clip_NNN.jpg\`, mỗi ảnh 8 khung có ghi số giây. Đọc các ảnh này để biết video có gì; dùng khi editor hỏi về hình ảnh, chọn B-roll, hay gửi video mẫu.
 - Thông số file: \`ffprobe\`; cắt/ghép/chuyển định dạng nhanh: \`ffmpeg\`.
+- Tạo đoạn motion graphics (HyperFrames): khi editor yêu cầu làm đoạn hoạt họa / đồ hoạ chuyển động (kín màn hình hoặc nền trong suốt), đọc chuẩn thiết kế & kỹ thuật tại \`${MOTION_GUIDE}\`, tạo \`index.html\` trong \`${path.join(workDir, 'motion', '<ten>')}\` dùng GSAP timeline (kể cả Canvas/WebGL nhẹ nếu cần 3D), rồi xuất bằng \`${NODE} "${HYPERFRAMES_RENDER}" "<thu_muc_project>" "<file_xuat>" --mode=full|transparent --fps=30\`. Khi gắn clip nền trong suốt trực tiếp vào CapCut Desktop, đổi \`.webm\` sang ProRes 4444 \`.mov\` theo hướng dẫn trong \`MOTION.md\` và kiểm tra bằng \`ffprobe\` trước khi \`add\`.
 
 Tài nguyên dùng chung của team:
 - Kho tài nguyên chung (\`fonts\`, \`sfx\`, \`music\`): \`${SHARED_ASSETS}\`. Khi đang sửa project CapCut có sẵn, chỉ dùng kho này khi lệnh \`assets\` không có thứ cần (hoặc editor yêu cầu); khi chưa gắn project thì chọn từ đây (liệt kê thư mục để xem có gì) thay vì đoán tên file.
@@ -309,6 +313,7 @@ function buildChatArgs(runner, config, { projectPath, sessionId, workDir, upload
   if (uploadsDir && fs.existsSync(uploadsDir)) extraDirs.push(uploadsDir);
   if (projectPath && fs.existsSync(projectPath)) extraDirs.push(projectPath);
   if (fs.existsSync(SHARED_ASSETS)) extraDirs.push(SHARED_ASSETS);
+  if (fs.existsSync(SKILLKIT_DIR)) extraDirs.push(SKILLKIT_DIR);
   if (config.skillsDir && fs.existsSync(config.skillsDir)) extraDirs.push(config.skillsDir);
   if (config.dataDir) extraDirs.push(editorNotesDir(config));
   const uniqueDirs = [...new Set(extraDirs.map((d) => path.resolve(d)))];

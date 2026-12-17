@@ -7,7 +7,7 @@ import { createApp } from '../src/app.js';
 import { buildPrompt } from '../src/claude.js';
 import { openDb } from '../src/db.js';
 import { createEditor } from '../src/editor.js';
-import { buildMotionPrompt, createMotionQueue } from '../src/motion.js';
+import { buildMotionPrompt, createMotionQueue, MOTION_GUIDE } from '../src/motion.js';
 
 const temps = [];
 const mkTmp = () => {
@@ -29,6 +29,10 @@ test('buildMotionPrompt switches instructions between full and transparent modes
   assert.match(fullPrompt, /CHẾ ĐỘ KÍN MÀN HÌNH/);
   assert.match(fullPrompt, /--mode=full/);
   assert.match(fullPrompt, /Chong tham 100%/);
+  assert.match(fullPrompt, /glassmorphism/);
+  assert.match(fullPrompt, /ambient float/);
+  assert.match(fullPrompt, /renderScene\(state\.t\)/);
+  assert.ok(fs.existsSync(MOTION_GUIDE));
 
   const alphaPrompt = buildMotionPrompt({ order, clip: { ...baseClip, mode: 'transparent', output_path: '/tmp/motion_7.webm' }, config, canvas: [1080, 1920] });
   assert.match(alphaPrompt, /CHẾ ĐỘ NỀN TRONG SUỐT/);
@@ -48,11 +52,13 @@ test('buildPrompt includes HyperFrames motion rules only when order.motion_graph
 
   const off = buildPrompt({ id: 1, title: 'T', style: 'auto', brief: '', motion_graphics: 0 }, files, outputDir, { skillsDir: dir });
   assert.doesNotMatch(off, /HOẠT HỌA MOTION GRAPHICS/);
+  assert.doesNotMatch(off, /MOTION\.md/);
 
   const on = buildPrompt({ id: 1, title: 'T', style: 'auto', brief: '', motion_graphics: 1 }, files, outputDir, { skillsDir: dir });
   assert.match(on, /HOẠT HỌA MOTION GRAPHICS/);
   assert.match(on, /"transparent": true/);
   assert.match(on, /--mode=transparent/);
+  assert.match(on, /MOTION\.md/);
 });
 
 test('createMotionQueue runs enqueue, revise, cancel and remove cleanly', async () => {

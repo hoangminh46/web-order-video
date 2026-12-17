@@ -421,7 +421,7 @@ test('the first prompt points the AI at the CapCut and media tools', async () =>
   const id = (await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'DemoProject') } })).data.id;
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT' } });
   const prompt = (await waitIdle(id)).messages.at(-1).text;
-  for (const tool of ['capcut-draft.mjs', 'timeline', 'assets', 'clone', 'bộ hay dùng', 'preset', 'transcribe_media.py', 'catalog_media.py']) assert.ok(prompt.includes(tool), tool);
+  for (const tool of ['capcut-draft.mjs', 'timeline', 'assets', 'clone', 'bộ hay dùng', 'preset', 'transcribe_media.py', 'catalog_media.py', 'hyperframes-render.mjs', 'MOTION.md']) assert.ok(prompt.includes(tool), tool);
   // Client notes are seeded into the data folder, listed with how to recognise the client, and never overwritten.
   const notesDir = path.join(tmpDir, 'data', 'editor-notes');
   for (const f of ['chung.md', 'bltk-tbvs-inax.md', 'melia.md', 'bltk-gach.md', 'ke-chuyen.md']) assert.ok(prompt.includes(path.join(notesDir, f)), f);

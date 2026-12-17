@@ -8,8 +8,15 @@ import { SHARED_ASSETS } from './editor.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HYPERFRAMES_RENDER_SCRIPT = path.join(APP_ROOT, 'scripts', 'hyperframes-render.mjs');
+export const MOTION_GUIDE = path.join(APP_ROOT, 'scripts', 'skillkit', 'MOTION.md');
 const ACTIVE = ['queued', 'running'];
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
+
+export const MOTION_CRAFT_RULES = `Chuẩn thẩm mỹ & chuyển động (bắt buộc để clip sắc nét, có chiều sâu):
+- Thẩm mỹ & vật liệu: không làm đồ hoạ phẳng kiểu slide/icon bẹt. Dùng thẻ kính mờ (glassmorphism) có viền sáng mảnh, rim light cạnh trên, bóng đổ tiếp xúc dưới chân và ánh sáng nội nhẹ; giữ bảng màu trung tính, chỉ dùng 1 màu nhấn của style để làm sáng từ khóa/số liệu chính.
+- Bố cục tối giản: 1 tiêu điểm chính ở trung tâm + 1 dòng tiêu đề ngắn phía trên (display sans đậm, có thể dùng gradient bạc/trắng + màu nhấn cho từ khóa) + tối đa 2 chip/nhãn phụ. Không viết đoạn văn dài.
+- Quy tắc chuyển động: chỉ dùng eased/spring curves (\`power3.out\`, \`expo.out\`, \`back.out(1.3)\`), CẤM \`ease: "none"\` cho chuyển động vào/ra. Chữ trượt nhẹ lên từ trạng thái mờ (\`blur(8px) → 0\`, stagger từng chữ cái cho tiêu đề lớn / từng từ cho dòng ngắn); thẻ nảy vào overshoot nhẹ rồi trôi nổi chậm (ambient float) suốt đoạn giữ; số liệu luôn chạy tăng dần (count-up); biểu đồ/đường viền tự vẽ vào; có thể thêm con trỏ đi đường cong mềm kèm hover glow/ripple khi minh họa tương tác; thêm 1 chi tiết đắt giá (vệt sáng quét qua kính, gợn sóng lan tỏa, vòng xoay nhẹ...). Không dùng CSS \`filter: brightness(...)\` khi chuyển cảnh.
+- Nếu cần vật thể 3D / hạt / ánh sáng trên Canvas 2D hoặc WebGL: giữ nhẹ ở đúng kích thước canvas, điều khiển thời gian tất định theo GSAP (\`const state = { t: 0 }; renderScene(0); tl.to(state, { t: dur, duration: dur, ease: 'none', onUpdate: () => renderScene(state.t) }, 0);\`), và chạy bloom/blur trên canvas thu nhỏ.`;
 
 const orderDir = (config, id) => path.join(config.dataDir, 'orders', String(id));
 const mediaDirOf = (config, id) => path.join(orderDir(config, id), 'work', 'motion_media');
@@ -86,12 +93,12 @@ export function buildMotionPrompt({
 
   const modeRules = transparent
     ? `- CHẾ ĐỘ NỀN TRONG SUỐT (overlay đặt đè lên cảnh người nói / cảnh quay thật):
-  • \`html, body\` và phần tử root BẮT BUỘC \`background: transparent !important;\` — TUYỆT ĐỐI KHÔNG vẽ nền đặc che kín khung hình.
-  • Chỉ vẽ phần tử đồ hoạ nổi (thẻ thông số, biểu đồ gọn, nhãn, mũi tên, icon, callout...) có bóng đổ/viền rõ để nổi bật trên nền video thật.
-  • Giữ vùng safe-zone cho video dọc (tránh mép dưới 18% có phụ đề và cạnh phải 12% có nút TikTok/Reels).`
+  • \`html, body\` và phần tử root BẮT BUỘC \`background: transparent !important;\` — TUYỆT ĐỐI KHÔNG vẽ nền đặc, vignette hay ánh sáng tràn che kín khung hình.
+  • Chỉ vẽ phần tử đồ hoạ nổi (thẻ kính thông số, biểu đồ gọn, nhãn, mũi tên, vật thể, callout...) có viền sáng + bóng đổ rõ để nổi bật trên cả nền sáng lẫn tối.
+  • Giữ vùng safe-zone cho video dọc (tránh mép trên 14%, mép dưới 18% có phụ đề và cạnh phải 12% có nút TikTok/Reels).`
     : `- CHẾ ĐỘ KÍN MÀN HÌNH (B-roll motion graphics thay thế đoạn thiếu cảnh quay):
-  • Thiết kế nền đầy đủ, bố cục hiện đại, chuyển động mượt bằng GSAP, có nhịp vào/giữ/ra rõ ràng trong ${clip.duration}s.
-  • Giữ chữ và chi tiết quan trọng trong vùng safe-zone (cách mép trên/dưới ít nhất 14%, hai bên 8%).`;
+  • Thiết kế nền có chiều sâu (luồng sáng dịu từ trên, vài hạt bụi/bokeh trôi chậm, lưới chấm hoặc đường sóng nền cực mảnh, vignette nhẹ), giữ mặt nền sạch để chủ thể nổi bật, có nhịp vào/giữ/ra rõ ràng trong ${clip.duration}s.
+  • Giữ chữ và chi tiết quan trọng trong vùng safe-zone (cách mép trên 14%, mép dưới 18%, cạnh phải 12%, cạnh trái 8%).`;
 
   const taskBlock = revision
     ? `Hãy SỬA clip HyperFrames hiện có tại \`${clip.project_dir}/index.html\` theo yêu cầu mới:
@@ -107,6 +114,8 @@ Thông số bắt buộc:
 - Style video đang dựng: ${styleHint}.${colorLine}${contextLine}
 - Tiếng Việt phải chuẩn dấu (dùng font hỗ trợ tiếng Việt tốt như Be Vietnam Pro / Inter / Montserrat qua Google Fonts hoặc chép file .ttf/.otf từ \`${fontsDir}\` vào thư mục project rồi khai báo \`@font-face\`).
 ${modeRules}
+
+${MOTION_CRAFT_RULES}
 
 Quy chuẩn HyperFrames (v0.10):
 - Tạo file \`${clip.project_dir}/index.html\` với wrapper gốc:

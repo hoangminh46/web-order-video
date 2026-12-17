@@ -215,6 +215,7 @@ const STORYBOARD_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'story
 const HYPERFRAMES_RENDER = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'hyperframes-render.mjs');
 // The tools and pipeline every plan skill shares (plancore.py, onset.py, preview.py, PIPELINE.md).
 export const SKILLKIT_DIR = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'skillkit');
+export const MOTION_GUIDE = path.join(SKILLKIT_DIR, 'MOTION.md');
 const PREVIEW_CMD = `${DEFAULT_PYTHON} "${path.join(SKILLKIT_DIR, 'preview.py')}" ../capcut/plan.json`;
 
 const STORYBOARD_STOP = '- DỪNG SAU KỊCH BẢN: order này cần người dùng duyệt kịch bản trước khi dựng. Lượt này chỉ làm tới khi `storyboard.py` báo `STORYBOARD OK`; KHÔNG viết `plan.py`, KHÔNG dựng CapCut, KHÔNG render demo (các quy tắc về demo và CapCut ở trên dành cho lượt dựng sau khi được duyệt). Báo cáo cuối thay bằng: thông điệp chính, danh sách nhịp (vai trò, lời, cảnh chọn và lý do), các giả định và chỗ còn phân vân.\n'
@@ -263,7 +264,8 @@ function motionRule(order, outputDir) {
   • Hỗ trợ 2 chế độ tuỳ cảnh:
     1. **Kín màn hình (B-roll thay thế)**: viết \`${motionDir}/<ten>/index.html\`, xuất \`node "${HYPERFRAMES_RENDER}" "${motionDir}/<ten>" "${mediaDir}/<ten>.mp4" --mode=full --fps=30\`, chèn lên track \`video\` B-roll như clip thường.
     2. **Nền trong suốt (overlay đè lên người nói/cảnh quay)**: đặt \`html, body { background: transparent !important; }\`, xuất \`node "${HYPERFRAMES_RENDER}" "${motionDir}/<ten>" "${mediaDir}/<ten>.webm" --mode=transparent --fps=30\`, đặt lên track \`video\` phía trên A-roll và gắn \`"transparent": true\` trên item đó trong \`plan.json\`.
-  • Chuẩn HyperFrames v0.10: wrapper \`<div id="root" data-composition-id="root" data-width="1080" data-height="1920" data-fps="30" data-duration="<giay>">\` (đúng kích thước canvas), animation dùng GSAP \`gsap.timeline({ paused: true })\` gán vào \`window.__timelines["root"]\`, không thêm âm thanh, font hỗ trợ tiếng Việt chuẩn dấu, tuân thủ safe-zone video dọc và màu sắc của style. Script render đã tự chạy \`check\` và \`--workers 1\`.
+  • Chuẩn thẩm mỹ & kỹ thuật: đọc \`${MOTION_GUIDE}\` trước khi tạo clip motion đầu tiên. Áp dụng bố cục tối giản (1 tiêu điểm + 1 tiêu đề ngắn + tối đa 2 chip), thẻ kính có chiều sâu/rim light và 1 màu nhấn của style, chuyển động spring/eased (cấm linear cho vào/ra, chữ trượt lên từ blur + stagger, thẻ float nhẹ, số liệu count-up, cấm CSS \`brightness\` khi chuyển cảnh).
+  • Chuẩn HyperFrames v0.10: wrapper \`<div id="root" data-composition-id="root" data-width="1080" data-height="1920" data-fps="30" data-duration="<giay>">\` (đúng kích thước canvas), mọi animation (kể cả Canvas 2D/WebGL nếu có 3D nhẹ) điều khiển tất định bằng GSAP \`gsap.timeline({ paused: true })\` gán vào \`window.__timelines["root"]\`, không thêm âm thanh, font hỗ trợ tiếng Việt chuẩn dấu, tuân thủ safe-zone video dọc. Script render đã tự chạy \`check\` và \`--workers 1\`.
   • Nêu ngắn gọn trong báo cáo những mốc đã chèn hoạt họa (nếu có).`;
 }
 
@@ -339,7 +341,8 @@ export function buildPrompt(order, files, outputDir, options = {}) {
   const skillFiles = hasPlanTemplate
     ? '`SKILL.md`, `references/style.md`, `scripts/plan_template.py` và chữ ký hàm của thư viện trong `scripts/` của skill'
     : '`SKILL.md`, `references/style.md` và `references/draft_analysis.json`';
-  const readList = `quy trình chung \`${path.join(SKILLKIT_DIR, 'PIPELINE.md')}\`, ${skillFiles}`;
+  const motionDoc = order?.motion_graphics ? `, chuẩn hoạt họa \`${MOTION_GUIDE}\`` : '';
+  const readList = `quy trình chung \`${path.join(SKILLKIT_DIR, 'PIPELINE.md')}\`${motionDoc}, ${skillFiles}`;
   const tokenRule = `\n- Đọc gọn để tiết kiệm token: chỉ đọc ${readList}; KHÔNG đọc mã nguồn backend (\`worker.js\`, \`capcut.js\`, \`claude.js\`, \`build.py\`, \`tpl.json\`).${pythonNote}${prepNote}`;
 
   return `Bạn nhận một order edit video từ web quản lý dùng chung trên máy này. Người dùng đã xem và duyệt order này.
@@ -450,6 +453,7 @@ export function buildArgs(order, files, config, orderDir, resume = false, runner
   const { skill, skillsDir } = resolveSkillForOrder(order, { skillsDir: config.skillsDir });
   const extraDirs = [];
   if (skillsDir && fs.existsSync(skillsDir)) extraDirs.push(skillsDir);
+  if (fs.existsSync(SKILLKIT_DIR)) extraDirs.push(SKILLKIT_DIR);
 
   const addDirs = extraDirs;
 
