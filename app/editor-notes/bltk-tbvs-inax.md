@@ -20,7 +20,7 @@
 ## Âm thanh
 - Giọng voice-off BLTK vol ~5.0–5.6, bật Khử ồn + Làm đẹp giọng. Series INAX Linh: mọi đoạn thoại (file đọc và tiếng gốc mặt nói) để đều ~2.35, không fade.
 - Nhạc "Product reveal" vol 0.40, lấy từ giây 21.6, fade 0.3 / 1.2 s.
-- SFX hay dùng: FIRE WHOOSH ở 0 s; 回答正确 ở chữ hook hoặc nhát cắt; Sparkle / Notification luân phiên khi bật tiêu đề; Pop ở nhát cắt nhanh; Kasha trước Chói lòa; Cash Register đúng chữ giá; Glitter (vol 0.35–0.48) 1 lần ở đoạn nói về men sứ; Boxing Bell ở tên model; TING khoảng 1–3 s sau khi vào CTA (có video editor bỏ).
+- SFX hay dùng: 回答正确 ở chữ hook hoặc nhát cắt; Sparkle / Notification luân phiên khi bật tiêu đề; Pop ở nhát cắt nhanh; Kasha trước Chói lòa; Cash Register đúng chữ giá; Glitter (vol 0.35–0.48) 1 lần ở đoạn nói về men sứ; Boxing Bell ở tên model; TING khoảng 1–3 s sau khi vào CTA (có video editor bỏ).
 - Bật tiếng gốc cảnh có nước chảy hoặc nước xả (vol 1.0–2.3, track riêng).
 
 ## "Khách hàng nói gì" (phỏng vấn tại cửa hàng)
