@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stops the web server and its restart loop, warning first if orders are still running.
+# Stops the web server and its restart loop, warning first if orders or AI chats are still running.
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 . "$ROOT/app/scripts/mac-env.sh"
 
@@ -9,8 +9,8 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 if [ "$ACTIVE" != "0" ] && [ "$ACTIVE" != "" ]; then
-  echo "CẢNH BÁO: Đang có $ACTIVE order đang chạy hoặc xếp hàng."
-  echo "Nếu tắt bây giờ, order đang chạy sẽ bị dừng và báo lỗi."
+  echo "CẢNH BÁO: Đang có $ACTIVE order hoặc trợ lý AI đang chạy."
+  echo "Nếu tắt bây giờ, order đang chạy sẽ bị dừng và báo lỗi; lượt AI đang sửa project sẽ bị huỷ và khôi phục khi bật lại server."
   read -p "Bạn vẫn muốn tắt server? (y/N): " choice
   case "$choice" in
     y|Y ) ;;

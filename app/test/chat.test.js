@@ -935,3 +935,111 @@ test('a project holding only the editor set pieces is still a new edit that keep
   assert.ok(t1.includes(` apply "${projDir}"`));
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
+
+test('a turn cut off by the server stopping is restored on the next start', async () => {
+  const dataDir = path.join(tmpDir, 'data-recover');
+  const proj = path.join(capcutDrafts, 'RecoverProject');
+  fs.mkdirSync(proj, { recursive: true });
+  const draftFile = path.join(proj, 'draft_content.json');
+  const original = fs.readFileSync(path.join(capcutDrafts, 'EmptyProject', 'draft_content.json'), 'utf8');
+  fs.writeFileSync(draftFile, original);
+
+  // The state a hard kill (taskkill /F) leaves: thread running, marker and backup on disk, project half-edited.
+  const db = openDb(dataDir);
+  const threadId = Number(db.prepare("INSERT INTO chat_threads (project_path, project_name, status) VALUES (?, 'RecoverProject', 'running')").run(proj).lastInsertRowid);
+  db.close();
+  const backups = path.join(dataDir, 'chat-backups', `thread-${threadId}`);
+  fs.mkdirSync(backups, { recursive: true });
+  const backupFile = path.join(backups, '1-draft_content.json');
+  fs.writeFileSync(backupFile, original);
+  const { sha256File } = await import('../src/capcut.js');
+  fs.writeFileSync(path.join(backups, 'inflight.json'), JSON.stringify({ backupFile, beforeHash: sha256File(draftFile) }));
+  fs.writeFileSync(draftFile, '{"half": true}');
+
+  const restarted = createApp({ dataDir, password: PASSWORD, claudeBin: fakeRunner, capcutDrafts, isCapcutRunning: () => false });
+  try {
+    assert.equal(fs.readFileSync(draftFile, 'utf8'), original, 'the half-done edit is undone');
+    assert.ok(!fs.existsSync(path.join(backups, 'inflight.json')));
+    const check = openDb(dataDir);
+    assert.equal(check.prepare('SELECT status FROM chat_threads WHERE id = ?').get(threadId).status, 'idle');
+    assert.match(check.prepare('SELECT text FROM chat_messages WHERE thread_id = ?').get(threadId).text, /Server đã tắt[\s\S]*khôi phục project/);
+    check.close();
+  } finally {
+    restarted.close();
+  }
+});
+
+test('Stop restores the project at once, so a turn sent right after starts from the clean draft', async () => {
+  const draftFile = path.join(capcutDrafts, 'DemoProject', 'draft_content.json');
+  const original = fs.readFileSync(draftFile, 'utf8');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'DemoProject') } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'SLOW_EDIT' } });
+  const deadline = Date.now() + 5000;
+  while (fs.readFileSync(draftFile, 'utf8') === original && Date.now() < deadline) await new Promise((r) => setTimeout(r, 30));
+  await call(`/api/chats/${id}/cancel`, { method: 'POST' });
+  assert.equal(fs.readFileSync(draftFile, 'utf8'), original, 'restored before cancel returns');
+  assert.equal((await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'SLOW_OK' } })).status, 202);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await call(`/api/chats/${id}`)).data.status, 'running', 'the old run closing late does not clear the new one');
+  await waitIdle(id);
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('redo after the editor changed the project by hand warns and keeps a copy of that work', async () => {
+  const dir = path.join(capcutDrafts, 'HandEditProject');
+  fs.mkdirSync(dir, { recursive: true });
+  const draftFile = path.join(dir, 'draft_content.json');
+  const original = fs.readFileSync(path.join(capcutDrafts, 'DemoProject', 'draft_content.json'), 'utf8').replace('Tiêu đề đã sửa', 'Tiêu đề gốc');
+  fs.writeFileSync(draftFile, original);
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: dir } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'EDIT_DRAFT' } });
+  assert.equal((await waitIdle(id)).hand_edited, false);
+  const byHand = fs.readFileSync(draftFile, 'utf8').replace('Tiêu đề đã sửa', 'Editor tự sửa');
+  fs.writeFileSync(draftFile, byHand);
+  assert.equal((await call(`/api/chats/${id}`)).data.hand_edited, true);
+
+  await call(`/api/chats/${id}/retry`, { method: 'POST', body: { text: 'chỉ hỏi' } });
+  await waitIdle(id);
+  assert.equal(fs.readFileSync(draftFile, 'utf8'), original);
+  const backups = path.join(tmpDir, 'data', 'chat-backups', `thread-${id}`);
+  const kept = fs.readdirSync(backups).filter((f) => f.startsWith('pre-redo-'));
+  assert.equal(kept.length, 1);
+  assert.equal(fs.readFileSync(path.join(backups, kept[0]), 'utf8'), byHand);
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('switching project drops the old build, backups and hand-edit baseline', async () => {
+  const demo = path.join(capcutDrafts, 'SwitchProject');
+  fs.mkdirSync(demo, { recursive: true });
+  fs.writeFileSync(path.join(demo, 'draft_content.json'), fs.readFileSync(path.join(capcutDrafts, 'DemoProject', 'draft_content.json'), 'utf8').replace('Tiêu đề đã sửa', 'Tiêu đề gốc'));
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: demo } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'EDIT_DRAFT' } });
+  assert.equal((await waitIdle(id)).messages.at(-1).can_undo, true);
+  const build = path.join(tmpDir, 'data', 'chat-work', `thread-${id}`, 'build', 'work');
+  fs.mkdirSync(build, { recursive: true });
+  fs.writeFileSync(path.join(build, 'transcript.json'), '[]');
+
+  const moved = await call(`/api/chats/${id}`, { method: 'PATCH', body: { projectPath: path.join(capcutDrafts, 'LogoProject') } });
+  assert.equal(moved.status, 200);
+  assert.ok(moved.data.messages.every((m) => !m.can_undo), 'the old project backup never lands in the new project');
+  assert.equal(moved.data.hand_edited, false);
+  assert.ok(!fs.existsSync(path.join(tmpDir, 'data', 'chat-work', `thread-${id}`, 'build')));
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('two chats cannot edit the same project at the same time', async () => {
+  const demo = path.join(capcutDrafts, 'DemoProject');
+  const a = (await call('/api/chats', { method: 'POST', body: { projectPath: demo } })).data.id;
+  const b = (await call('/api/chats', { method: 'POST', body: { projectPath: demo } })).data.id;
+  const free = (await call('/api/chats', { method: 'POST', body: {} })).data.id;
+  await call(`/api/chats/${a}/messages`, { method: 'POST', body: { text: 'SLOW_EDIT' } });
+  const blocked = await call(`/api/chats/${b}/messages`, { method: 'POST', body: { text: 'sửa tiếp' } });
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.data.error, /cuộc trò chuyện khác/);
+  assert.equal((await call(`/api/chats/${free}/messages`, { method: 'POST', body: { text: 'hỏi chung' } })).status, 202, 'chats without that project are not blocked');
+  await call(`/api/chats/${a}/cancel`, { method: 'POST' });
+  assert.equal((await call(`/api/chats/${b}/messages`, { method: 'POST', body: { text: 'sửa tiếp' } })).status, 202);
+  await waitIdle(b);
+  await waitIdle(free);
+  for (const t of [a, b, free]) await call(`/api/chats/${t}`, { method: 'DELETE' });
+});

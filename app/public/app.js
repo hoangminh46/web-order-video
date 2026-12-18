@@ -5548,7 +5548,7 @@ async function showChat(requestedId = null) {
                 class: 'small chat-undo-btn',
                 disabled: isRunning,
                 onclick: async () => {
-                  if (!(await ask('Khôi phục project CapCut về trạng thái trước lượt sửa này?', 'Hoàn tác'))) return;
+                  if (!(await ask(`Khôi phục project CapCut về trạng thái trước lượt sửa này?${handEditNote()}`, 'Hoàn tác'))) return;
                   try {
                     activeThread = await api(`/chats/${activeThread.id}/messages/${m.id}/undo`, { method: 'POST' });
                     renderAll();
@@ -5674,11 +5674,16 @@ async function showChat(requestedId = null) {
     textarea.focus();
   };
 
+  // Restoring a backup wipes what the editor changed in CapCut after the AI's turn; say so before they confirm.
+  const handEditNote = () => (activeThread?.hand_edited
+    ? ' ⚠️ Bạn đã tự sửa project trong CapCut sau lượt AI: các chỉnh sửa tay đó cũng sẽ mất.'
+    : '');
+
   // Regenerate / edit / retry. Undoing the old answer's project change happens on the server.
   const retryLast = async (text) => {
     if (sending || !activeThread || activeThread.status === 'running') return false;
     const last = activeThread.messages?.at(-1);
-    if (last?.can_undo && !(await ask('Lượt trước đã sửa project CapCut. Chạy lại sẽ hoàn tác thay đổi đó trước. Tiếp tục?', 'Tiếp tục'))) return false;
+    if (last?.can_undo && !(await ask(`Lượt trước đã sửa project CapCut. Chạy lại sẽ hoàn tác thay đổi đó trước.${handEditNote()} Tiếp tục?`, 'Tiếp tục'))) return false;
     errBox.hidden = true;
     sending = true;
     sendBtn.disabled = true;

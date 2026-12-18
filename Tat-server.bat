@@ -5,8 +5,8 @@ title Tat Web Order Video
 set "ACTIVE=0"
 for /f %%n in ('node "%~dp0app\scripts\count-active.mjs" 2^>nul') do set "ACTIVE=%%n"
 if not "%ACTIVE%"=="0" (
-  echo Dang co %ACTIVE% order chay hoac xep hang.
-  echo Neu tat bay gio, order dang chay se bi dung va bao loi.
+  echo Dang co %ACTIVE% order hoac tro ly AI dang chay.
+  echo Neu tat bay gio, order dang chay se bi dung va bao loi; luot AI dang sua project se bi huy va khoi phuc khi bat lai server.
   choice /m "Van tat server"
   if errorlevel 2 exit /b 0
 )

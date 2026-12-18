@@ -233,12 +233,6 @@ export function addText(style: Partial<EItem> | null, ti = -1, at = get().time) 
   select(id);
 }
 
-/** Transitions are stored under their CapCut name when they have one, so a CapCut export can still use them. */
-export const transitionName = (key: string) => {
-  const t = TRANSITIONS[key];
-  return t.aliases.includes(t.capcut) ? t.capcut : key;
-};
-
 export const describeItem = (it: EItem) => it.text ?? it.runs?.map((r) => r.text).join('') ?? baseName(it.file);
 
 // ---------- localStorage draft autosave & 1-click theme palettes ----------

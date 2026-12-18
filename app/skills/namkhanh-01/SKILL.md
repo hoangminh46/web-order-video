@@ -21,7 +21,7 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 - `scripts/plan_template.py`: bản dựng mẫu. Bước tiền xử lý tự chép thành `work/plan.py`.
 - `scripts/glass.py`: vẽ PNG viên kính / thẻ kính (planlib tự gọi).
 - `scripts/thumbnail.py`: chỉ khi người dùng cần thêm ảnh bìa rời: cùng bố cục với `cover()`, ghi `work/thumbnail.jpg` và `draft_cover.jpg` của project CapCut nếu đã có.
-- `scripts/ccdraft.py`: hàm tìm project CapCut cho `thumbnail.py`.
+- `scripts/ccdraft.py`: hàm tìm project CapCut và kiểm tra CapCut đã đóng, cho `thumbnail.py`.
 - Dùng chung của hệ thống (`<SKILLKIT>`): `plancore.py`, `audit.py`, `onset.py`, `preview.py`, `fetch_asset.py` (tải ảnh sản phẩm/sticker qua `https` vào `work/assets/web/`), `extract_motion.py --tpl <SKILL_DIR>/assets/tpl.json` (bổ sung animation/transition từ CapCut khi người dùng yêu cầu) — xem `PIPELINE.md`.
 - `assets/tpl.json`: cấu trúc CapCut nhân bản từ video mẫu (animation, transition, grade, SFX).
 - `assets/el/`: `logo.png` (logo Nam Khánh), `money_bag.webp`, `magnifier.webp`, `red_line.png`.
@@ -98,4 +98,3 @@ Chỉ cần khi vá tay một project CapCut người dùng đã mở; bản d�
 - Khi có keyframe scale, `uniform_scale.value` phải giữ 1.0, nếu không hình bị bóp méo.
 - Material `vocal_separations` của clip quyết định CapCut phát gì. `removed_sounds: ["human"]` khiến CapCut tách âm ngầm vài phút sau khi mở rồi người nói bị câm, nên clip nhân bản từ project khác phải đặt về trung tính. CapCut tự ghi cùng giá trị khi người dùng áp "Giọng hát" và chuyển giọng sang làn `Giọng hát_...`, nên chỉ sai khi clip không có làn đó. `Timelines/<id>/attachment/patch/mini_draft.json` là bản chụp cũ hơn mà CapCut cũng giữ.
 - CapCut có thể lưu project ở dạng mã hoá (`draft_content.json` bắt đầu bằng chữ base64, không phải `{`). Script không đọc được draft đó, nên không vá: ghi đè bản sao lưu cũ lên sẽ mất công của người dùng. `mini_draft.json` có thể vẫn đọc được để xem trạng thái, chỉ đọc.
-- Đường dẫn hiệu ứng trong `assets/tpl.json` trỏ vào cache CapCut của máy tác giả; `ccdraft.py` tự để trống những đường dẫn không tồn tại để CapCut tải lại hiệu ứng theo id.

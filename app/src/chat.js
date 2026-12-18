@@ -478,10 +478,7 @@ function toolActivityLabel(name, input) {
 }
 
 export function createChatService(db, config, { isCapcutRunning = capcutRunning, auditDraft = runDraftAudit } = {}) {
-  // Recover threads interrupted by a previous server restart.
-  db.prepare("UPDATE chat_threads SET status = 'idle', status_label = NULL WHERE status = 'running'").run();
-
-  const activeRuns = new Map(); // threadId -> { child, cancelled, liveText, statusLabel }
+  const activeRuns = new Map(); // threadId -> { child, cancelled, liveText, statusLabel, abort }
   const subscribers = new Map(); // threadId -> Set<fn(event, payload)>
   let stopped = false;
 
@@ -491,6 +488,39 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
 
   const uploadsDirFor = (threadId) => path.join(uploadsRoot, `thread-${Number(threadId)}`);
   const workDirFor = (threadId) => path.join(workRoot, `thread-${Number(threadId)}`);
+  // Written while a turn may touch the project: the server can be killed hard (taskkill /F, power loss) mid-edit.
+  const inflightFile = (threadId) => path.join(backupsRoot, `thread-${Number(threadId)}`, 'inflight.json');
+
+  // A turn cut off by the server stopping never settled: put the project back as it was before that turn.
+  function recoverInterrupted(thread) {
+    const marker = inflightFile(thread.id);
+    if (!fs.existsSync(marker)) return;
+    let text = 'Server đã tắt khi AI đang xử lý lượt này nên lượt bị dừng giữa chừng.';
+    try {
+      const { backupFile, beforeHash } = JSON.parse(fs.readFileSync(marker, 'utf8'));
+      const draftFile = thread.project_path && findDraftFile(thread.project_path);
+      if (draftFile && fs.existsSync(backupFile) && sha256File(draftFile) !== beforeHash) {
+        fs.copyFileSync(backupFile, draftFile);
+        syncCopies(thread.project_path);
+        text += ' Hệ thống đã khôi phục project về trước lượt này.';
+      }
+      if (thread.project_path) rememberDraft(thread.id, thread.project_path);
+      fs.rmSync(backupFile, { force: true });
+      fs.rmSync(marker, { force: true });
+    } catch (err) {
+      text += ` Không tự khôi phục được project (${err.message}): hãy mở CapCut kiểm tra.`;
+    }
+    db.prepare("INSERT INTO chat_messages (thread_id, role, text) VALUES (?, 'assistant', ?)").run(thread.id, text);
+  }
+
+  // Two chats writing one project would undo each other's turns on restore.
+  function projectBusyElsewhere(thread) {
+    if (!thread.project_path) return false;
+    const key = normPath(thread.project_path);
+    return db.prepare("SELECT id, project_path FROM chat_threads WHERE status = 'running' AND id != ? AND project_path IS NOT NULL")
+      .all(thread.id).some((t) => normPath(t.project_path) === key);
+  }
+  const BUSY_MSG = 'Một cuộc trò chuyện khác đang sửa project CapCut này. Hãy chờ lượt đó xong rồi gửi lại.';
 
   function emit(threadId, event, payload) {
     const subs = subscribers.get(Number(threadId));
@@ -598,6 +628,9 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
         can_undo: Boolean(m.backup_path && !m.restored_at && fs.existsSync(m.backup_path)),
       })),
       project_summary: projectSummary,
+      // The editor changed the project since the AI's last turn: undo or redo would wipe that work.
+      hand_edited: Boolean(thread.draft_hash && projectSummary?.draftFile && fs.existsSync(projectSummary.draftFile)
+        && sha256File(projectSummary.draftFile) !== thread.draft_hash),
       capcut_running: Boolean(thread.project_path && isCapcutRunning()),
     };
   }
@@ -746,12 +779,23 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
         resetSession = true;
       }
     }
+    const projectChanged = nextPath !== existing.project_path;
+    if (projectChanged) {
+      // The old project's build (transcripts, B-roll catalog, plan) and backups must not be applied to the new one.
+      for (const m of db.prepare('SELECT backup_path FROM chat_messages WHERE thread_id = ? AND backup_path IS NOT NULL').all(existing.id)) {
+        fs.rmSync(m.backup_path, { force: true });
+      }
+      db.prepare('UPDATE chat_messages SET backup_path = NULL WHERE thread_id = ?').run(existing.id);
+      fs.rmSync(path.join(workDirFor(existing.id), 'build'), { recursive: true, force: true });
+      fs.rmSync(afterTurnDir(existing.id), { recursive: true, force: true });
+    }
     const nextTitle = title !== undefined && String(title).trim() ? String(title).trim().slice(0, 120) : existing.title;
     const nextPinned = pinned !== undefined ? (pinned ? 1 : 0) : existing.pinned;
     const touchUpdated = resetSession || nextTitle !== existing.title;
     db.prepare(`
       UPDATE chat_threads
       SET title = ?, project_path = ?, project_name = ?, runner = ?, session_id = ?, pinned = ?,
+          draft_hash = ${projectChanged ? 'NULL' : 'draft_hash'},
           updated_at = ${touchUpdated ? "datetime('now')" : 'updated_at'}
       WHERE id = ?
     `).run(nextTitle, nextPath, nextName, nextRunner, resetSession ? null : existing.session_id, nextPinned, existing.id);
@@ -776,6 +820,8 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     run.cancelled = true;
     killTree(run.child);
     activeRuns.delete(numId);
+    // shortcut: on macOS the kill is a SIGTERM, so a tool exiting a few ms later could still write; fine for CapCut edits.
+    run.abort?.();
     db.prepare("UPDATE chat_threads SET status = 'idle', status_label = NULL, error = NULL, updated_at = datetime('now') WHERE id = ?").run(numId);
     emit(numId, 'done', { cancelled: true });
     return true;
@@ -794,6 +840,19 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     fs.copyFileSync(file, path.join(dir, 'draft_content.json'));
   }
 
+  // Undo and redo put a turn's backup back; the state they replace is kept, as the editor may have changed it by hand.
+  function restoreBackup(thread, backupFile, label) {
+    const draftFile = findDraftFile(thread.project_path);
+    if (!draftFile) throw new ChatError(404, 'Không tìm thấy file draft của project CapCut.');
+    const safetyFile = path.join(backupsRoot, `thread-${thread.id}`, `pre-${label}-${Date.now()}-${path.basename(draftFile)}`);
+    fs.mkdirSync(path.dirname(safetyFile), { recursive: true });
+    fs.copyFileSync(draftFile, safetyFile);
+    fs.copyFileSync(backupFile, draftFile);
+    syncCopies(thread.project_path);
+    // Not a hand edit: the next turn must not learn from it.
+    rememberDraft(thread.id, thread.project_path);
+  }
+
   function snapshotDraft(threadId, projectPath) {
     const draftFile = findDraftFile(projectPath);
     if (!draftFile) return null;
@@ -802,6 +861,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     fs.mkdirSync(dir, { recursive: true });
     const backupFile = path.join(dir, `${Date.now()}-${path.basename(draftFile)}`);
     fs.copyFileSync(draftFile, backupFile);
+    fs.writeFileSync(inflightFile(threadId), JSON.stringify({ backupFile, beforeHash }));
     return { draftFile, beforeHash, backupFile };
   }
 
@@ -821,6 +881,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
         thread.id, 'user', ownText, JSON.stringify(ownAttachments));
       return getThread(thread.id);
     }
+    if (projectBusyElsewhere(thread)) throw new ChatError(409, BUSY_MSG);
     // Messages left waiting after an error or Stop go out together with this one; empty text just sends them.
     const queued = takeQueue(thread.id);
     const text = [...queued.map((m) => m.text), ownText].filter(Boolean).join('\n\n');
@@ -845,8 +906,10 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
 
   function runQueue(threadId) {
     const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(threadId);
+    // Busy: the queue stays and is shown, the editor sends it later.
+    if (!thread || projectBusyElsewhere(thread)) return;
     const queued = takeQueue(threadId);
-    if (!thread || !queued.length) return;
+    if (!queued.length) return;
     startTurn(thread, queued.map((m) => m.text).filter(Boolean).join('\n\n'), queued.flatMap((m) => parseAttachments(m.attachments)));
   }
 
@@ -920,7 +983,10 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       });
     } catch (err) {
       // Some spawn failures throw instead of emitting 'error'; without this the thread stays "running" forever.
-      if (snap && !reuseSnap) fs.rmSync(snap.backupFile, { force: true });
+      if (snap && !reuseSnap) {
+        fs.rmSync(snap.backupFile, { force: true });
+        fs.rmSync(inflightFile(thread.id), { force: true });
+      }
       const msg = `Không khởi động được AI (${err.code || err.message}). Kiểm tra cài đặt ${runner} trên máy chủ.`;
       db.prepare("UPDATE chat_threads SET status = 'error', status_label = NULL, error = ?, updated_at = datetime('now') WHERE id = ?").run(msg, thread.id);
       emit(thread.id, 'done', { status: 'error', error: msg });
@@ -979,8 +1045,11 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     };
 
     // Safety net that does not rely on the model: a broken edit, or one left half-done by an error or Stop, never stays in the project.
+    let settled = false;
     const settleDraft = (keepIfValid) => {
-      if (!snap) return { backup: null, note: '' };
+      if (!snap || settled) return { backup: null, note: '' };
+      settled = true;
+      fs.rmSync(inflightFile(thread.id), { force: true });
       let backup = null;
       let note = '';
       try {
@@ -1009,17 +1078,19 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       return { backup, note };
     };
 
+    // Stop: settled right away by cancel(), not when the killed process closes, which may be after a new turn began.
+    runState.abort = () => {
+      const { note } = settleDraft(false);
+      if (note) db.prepare("INSERT INTO chat_messages (thread_id, role, text) VALUES (?, 'assistant', ?)").run(thread.id, `Đã dừng. ${note}`);
+    };
+
     const finish = (spawnErr, code) => {
       if (finished) return;
       finished = true;
-      activeRuns.delete(thread.id);
-      if (stopped) return;
-
-      if (runState.cancelled) {
-        const { note } = settleDraft(false);
-        if (note) db.prepare("INSERT INTO chat_messages (thread_id, role, text) VALUES (?, 'assistant', ?)").run(thread.id, `Đã dừng. ${note}`);
-        return;
-      }
+      // A turn started after Stop owns the slot now.
+      if (activeRuns.get(thread.id) === runState) activeRuns.delete(thread.id);
+      // Server stopping: the marker stays and the next start restores the project.
+      if (stopped || runState.cancelled) return;
 
       // If a resumed session expired, retry once cleanly with recent conversation history.
       // The retry keeps the first snapshot: the failed run may already have touched the draft.
@@ -1200,6 +1271,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(id);
     if (!thread) throw new ChatError(404, 'Không tìm thấy cuộc trò chuyện.');
     if (thread.status === 'running' || activeRuns.has(thread.id)) throw new ChatError(409, 'AI đang trả lời, vui lòng chờ xong hoặc bấm Dừng.');
+    if (projectBusyElsewhere(thread)) throw new ChatError(409, BUSY_MSG);
     const lastUser = db.prepare("SELECT * FROM chat_messages WHERE thread_id = ? AND role = 'user' AND queued = 0 ORDER BY id DESC LIMIT 1").get(thread.id);
     if (!lastUser) throw new ChatError(400, 'Chưa có tin nhắn nào để làm lại.');
     const attachments = parseAttachments(lastUser.attachments);
@@ -1211,11 +1283,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     const backup = later.find((m) => m.backup_path && !m.restored_at && fs.existsSync(m.backup_path))?.backup_path;
     if (backup) {
       if (isCapcutRunning()) throw new ChatError(409, 'CapCut đang mở. Câu trả lời trước đã sửa project, hãy đóng CapCut để hệ thống hoàn tác trước khi làm lại.');
-      const draftFile = findDraftFile(thread.project_path);
-      if (!draftFile) throw new ChatError(404, 'Không tìm thấy file draft của project CapCut.');
-      fs.copyFileSync(backup, draftFile);
-      syncCopies(thread.project_path);
-      rememberDraft(thread.id, thread.project_path);
+      restoreBackup(thread, backup, 'redo');
     }
     for (const m of later) if (m.backup_path) fs.rmSync(m.backup_path, { force: true });
     db.prepare('DELETE FROM chat_messages WHERE thread_id = ? AND id > ? AND queued = 0').run(thread.id, lastUser.id);
@@ -1234,6 +1302,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(threadId);
     if (!thread) throw new ChatError(404, 'Không tìm thấy cuộc trò chuyện.');
     if (thread.status === 'running') throw new ChatError(409, 'AI đang chạy, hãy chờ xong trước khi hoàn tác.');
+    if (projectBusyElsewhere(thread)) throw new ChatError(409, BUSY_MSG);
     if (!thread.project_path) throw new ChatError(400, 'Cuộc trò chuyện này chưa gắn project CapCut.');
     if (isCapcutRunning()) {
       throw new ChatError(409, 'CapCut đang mở. Hãy đóng CapCut trước khi hoàn tác để tránh bị ghi đè lại.');
@@ -1243,17 +1312,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     if (!msg || !msg.backup_path) throw new ChatError(404, 'Tin nhắn này không có bản sao lưu để hoàn tác.');
     if (!fs.existsSync(msg.backup_path)) throw new ChatError(410, 'File sao lưu không còn tồn tại.');
 
-    const draftFile = findDraftFile(thread.project_path);
-    if (!draftFile) throw new ChatError(404, 'Không tìm thấy file draft của project CapCut.');
-
-    // Keep a safety copy of current state before restoring.
-    const safetyFile = path.join(backupsRoot, `thread-${thread.id}`, `pre-undo-${Date.now()}-${path.basename(draftFile)}`);
-    fs.mkdirSync(path.dirname(safetyFile), { recursive: true });
-    fs.copyFileSync(draftFile, safetyFile);
-    fs.copyFileSync(msg.backup_path, draftFile);
-    syncCopies(thread.project_path);
-    // An undo is not a hand edit: the next turn must not learn from it.
-    rememberDraft(thread.id, thread.project_path);
+    restoreBackup(thread, msg.backup_path, 'undo');
 
     db.prepare("UPDATE chat_messages SET restored_at = datetime('now') WHERE id = ?").run(msg.id);
     // Reset session so the next turn re-reads the restored draft cleanly.
@@ -1270,6 +1329,10 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     activeRuns.clear();
     subscribers.clear();
   }
+
+  // Recover threads interrupted by a previous server stop (after every helper above is defined).
+  for (const t of db.prepare("SELECT * FROM chat_threads WHERE status = 'running'").all()) recoverInterrupted(t);
+  db.prepare("UPDATE chat_threads SET status = 'idle', status_label = NULL WHERE status = 'running'").run();
 
   return {
     uploadsDirFor,
