@@ -501,7 +501,10 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
             lines.append(f"- `{os_s:.2f} -> {os_e:.2f}` (whisper {seg['s']:.2f}-{seg['e']:.2f}){warn}: {seg['t']}")
             lines.extend(f"  {n}" for n in notes)
             for a, b in seg.get("noise") or []:
-                lines.append(f"  [TIẾNG KHÔNG RÕ LỜI {a:.2f}-{b:.2f}s — có thể là đếm/vỗ tay trước/sau take; KHÔNG cắt vào đoạn này]")
+                if [a, b] in (seg.get("foreign_voice") or []):
+                    lines.append(f"  [GIỌNG NGƯỜI KHÁC {a:.2f}-{b:.2f}s — ví dụ người quay hô \"quay\"; onset đã đẩy qua, KHÔNG cắt vào đoạn này]")
+                else:
+                    lines.append(f"  [TIẾNG KHÔNG RÕ LỜI {a:.2f}-{b:.2f}s — có thể là đếm/vỗ tay trước/sau take; KHÔNG cắt vào đoạn này]")
             prev_end = os_e
 
     cat_file = os.path.join(broll_dir, "catalog.json")

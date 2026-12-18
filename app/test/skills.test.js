@@ -868,3 +868,42 @@ test('an order learns its style from several uploaded sample videos', { timeout:
   assert.ok(JSON.parse(fs.readFileSync(path.join(skillDir, 'skill.json'), 'utf8')).learnedHash);
   assert.match(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8'), /cần điền/);
 });
+
+test('audit flags another voice at the edge of a speech piece, and CapCut track names set audio roles', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-edge-'));
+  const kit = path.join(APP_ROOT, 'scripts', 'skillkit');
+  const code = `import json, sys, os
+import numpy as np, soundfile as sf
+sys.path.insert(0, ${JSON.stringify(kit)})
+sys.path.insert(0, ${JSON.stringify(path.join(APP_ROOT, 'scripts'))})
+from audit import audit_plan
+from style_profile import _audio_role
+sr, tmp = 16000, ${JSON.stringify(tmp)}
+def take(name, cue_hz):
+    x = np.zeros(int(4.0 * sr), dtype=np.float32)
+    for hz, a, b in ((cue_hz, 0.5, 0.8), (260, 0.95, 3.5)):
+        t = np.arange(int(a * sr), int(b * sr)) / sr
+        x[int(a * sr):int(b * sr)] = 0.3 * (np.sin(2 * np.pi * hz * t) + 0.5 * np.sin(4 * np.pi * hz * t))
+    p = os.path.join(tmp, name)
+    sf.write(p, x, sr)
+    return p
+cue, own = take("cue.wav", 150), take("own.wav", 250)
+plan = lambda f: {"canvas": [1080, 1920], "tracks": [{"type": "audio", "name": "Giọng A-roll", "items": [{"file": f, "at": 10.0, "dur": 3.1, "from": 0.4}]}]}
+hit = [i for i in audit_plan(plan(cue), check_frames=False) if i["kind"] == "foreign-voice"]
+assert len(hit) == 1 and hit[0]["at"] == 10.0 and "10.00–10.50" in hit[0]["detail"], hit
+assert not [i for i in audit_plan(plan(own), check_frames=False) if i["kind"] == "foreign-voice"]
+assert not [i for i in audit_plan(plan(cue), check_frames=False, check_audio=False) if i["kind"] == "foreign-voice"]
+
+segs = [{"at": 0.0, "dur": 3.3, "vol": 1.0, "src": 1.2}, {"at": 3.3, "dur": 1.3, "vol": 1.0, "src": 4.9}]
+assert _audio_role(segs, "sound", "IMG_3834_voice.wav", 34.7, "Giọng A-roll") == "voice"
+assert _audio_role([dict(segs[0], dur=6.0)], "sound", "IMG_3841_voice.wav", 34.7, "Giọng A-roll") == "voice"
+assert _audio_role(segs, "sound", "whoosh.mp3", 34.7, "SFX 1") == "sfx"
+assert _audio_role([dict(segs[0], dur=34.7)], "extract_music", "x.mp3", 34.7, "BGM") == "music"
+# Unnamed tracks (most editors' own projects) keep the old guess from the clips.
+assert _audio_role(segs, "sound", "IMG_3834_voice.wav", 34.7, "") == "sfx"
+print("OK")`;
+  const res = spawnSync(PYTHON_BIN, ['-c', code], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+  fs.rmSync(tmp, { recursive: true, force: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  assert.match(res.stdout, /OK/);
+});

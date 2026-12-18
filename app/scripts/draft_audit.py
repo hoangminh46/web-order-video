@@ -23,7 +23,7 @@ for sub in ("skillkit", "preprocess"):
         sys.path.insert(0, p)
 sys.path.insert(0, HERE)
 
-from audit import audit_plan  # noqa: E402
+from audit import audit_plan, voice_edge_issues  # noqa: E402
 from plancore import capcut_font_scale  # noqa: E402
 from style_profile import draft_events, norm_font, resolve_media_path  # noqa: E402
 
@@ -173,8 +173,9 @@ def pause_issues(plan, total):
 
 def audit_draft(project_dir, draft, check_frames=True):
     plan, total = to_plan(draft, project_dir)
-    issues = audit_plan(plan, check_frames=check_frames) if plan["tracks"] else []
-    return issues + pause_issues(plan, total)
+    # The voice check runs on the talk as heard (voice-over and the main track's own sound), not only voice tracks.
+    issues = audit_plan(plan, check_frames=check_frames, check_audio=False) if plan["tracks"] else []
+    return issues + pause_issues(plan, total) + voice_edge_issues(speech_pieces(plan))
 
 
 def load(path):

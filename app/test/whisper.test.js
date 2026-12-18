@@ -159,3 +159,44 @@ print("OK", out[0]["onset_s"], out[0]["onset_e"])
   assert.equal(res.status, 0, res.stderr || res.stdout);
   assert.match(res.stdout, /^OK /);
 });
+
+test('compute_aligned_segments moves onset past another voice at the line edge (camera operator "quay")', () => {
+  const code = `
+import sys, numpy as np
+sys.path.insert(0, ${JSON.stringify(path.dirname(TRANSCRIBE_MEDIA))})
+sys.path.insert(0, ${JSON.stringify(path.join(path.dirname(TRANSCRIBE_MEDIA), '..', 'skillkit'))})
+import transcribe_media as tm, voice_edge
+voice_edge._self_check()
+
+sr = 16000
+def tone(hz, a, b, audio, amp=0.3):
+    t = np.arange(int(a * sr), int(b * sr)) / sr
+    audio[int(a * sr):int(b * sr)] = amp * (np.sin(2 * np.pi * hz * t) + 0.5 * np.sin(4 * np.pi * hz * t) + 0.3 * np.sin(6 * np.pi * hz * t))
+
+def run(cue_hz):
+    audio = np.zeros(int(7.0 * sr), dtype=np.float32)
+    tone(260, 1.0, 3.0, audio)      # an earlier line by the speaker
+    tone(cue_hz, 4.0, 4.3, audio)   # "quay" from behind the camera
+    tone(260, 4.45, 6.5, audio)     # the line
+    segs = [
+        {"s": 1.0, "e": 3.0, "t": "câu trước", "w": [{"w": "câu", "s": 1.0, "e": 2.0}, {"w": "trước", "s": 2.0, "e": 3.0}]},
+        # Whisper lays the first word on the cue, as it did on the INAX take.
+        {"s": 4.05, "e": 6.5, "t": "Vừa sạch vừa tiện", "w": [{"w": "Vừa", "s": 4.05, "e": 4.6}, {"w": "sạch", "s": 4.6, "e": 5.5}, {"w": "vừa tiện", "s": 5.5, "e": 6.5}]},
+    ]
+    return tm.compute_aligned_segments(segs, audio, sr)
+
+out = run(150)
+line = out[-1]
+assert 4.35 <= line["onset_s"] <= 4.45, line
+assert line.get("foreign_voice") and line["foreign_voice"][0][1] == line["onset_s"], line
+assert any(a <= 4.1 and b >= 4.3 for a, b in line["noise"]), line
+assert out[0].get("foreign_voice") is None, out[0]
+# Same take where the short sound is the speaker's own voice: the cut stays before it.
+same = run(250)[-1]
+assert same["onset_s"] <= 4.05 and not same.get("foreign_voice"), same
+print("OK", line["onset_s"], same["onset_s"])
+`;
+  const res = spawnSync(PYTHON_BIN, ['-c', code], { encoding: 'utf8', windowsHide: true, env: { ...process.env, PYTHONUTF8: '1' } });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  assert.match(res.stdout, /OK /);
+});

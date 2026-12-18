@@ -14,6 +14,8 @@ import numpy as np
 import soundfile as sf
 
 sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skillkit"))
+import voice_edge  # noqa: E402
 
 _DLL_HANDLES = []
 
@@ -390,7 +392,29 @@ def compute_aligned_segments(segments, audio, sr, retranscribe_fn=None):
             if noise:
                 entry["noise"] = noise
             aligned.append(entry)
+    _drop_foreign_edges(aligned, audio, sr)
     return aligned
+
+
+def _drop_foreign_edges(aligned, audio, sr):
+    """Move onset_s / onset_e past another person's voice at a line's edge (the camera operator's "quay" right
+    before the line). Whisper often lays the first word on that voice, so the cut point above lands on it."""
+    usual = voice_edge.voice_range(audio, sr)
+    if not usual:
+        return
+    for entry in aligned:
+        on_s, on_e = entry["onset_s"], entry["onset_e"]
+        start, end = voice_edge.foreign_edges(audio, sr, on_s, on_e, usual=usual)
+        if start is None and end is None:
+            continue
+        # The edge points sit inside a pause of at least 0.10 s, so a 0.05 s pad stays in silence.
+        new_s = round(start - 0.05, 2) if start is not None else on_s
+        new_e = round(end + 0.05, 2) if end is not None else on_e
+        found = [[a, b] for a, b in ((on_s, new_s), (new_e, on_e)) if b > a]
+        entry["onset_s"], entry["onset_e"] = new_s, new_e
+        entry["foreign_voice"] = found
+        entry["noise"] = sorted((entry.get("noise") or []) + found)
+        entry["suspect_retake"] = True
 
 
 def transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="transcript.json"):

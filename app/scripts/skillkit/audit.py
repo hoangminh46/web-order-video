@@ -89,7 +89,7 @@ def _covered_by_hidden_video(hidden_v_tracks, t):
     return False
 
 
-def audit_plan(plan, check_frames=True, skip_cover=True):
+def audit_plan(plan, check_frames=True, skip_cover=True, check_audio=True):
     """Run all generic visual, layout, contrast, face-overlap, and pacing checks on a plan.json dict.
 
     Returns a list of dicts: {"kind", "at", "detail", "warn"}.
@@ -331,7 +331,62 @@ def audit_plan(plan, check_frames=True, skip_cover=True):
             add("sfx-stack", q, f"Hai SFX chồng sát nhau tại {q:.2f}s",
                 f"SFX STACK at {q:.2f}s — two sounds overlap; drop one.")
 
+    # 6. Another person's voice at the edge of a speech piece
+    if check_audio:
+        voice = [it for tr in a_tracks if not tr.get("music") and str(tr.get("name") or "").lower().startswith(("giọng", "voice"))
+                 for it in tr.get("items", [])]
+        issues += voice_edge_issues(voice)
+
     return issues
+
+
+def _decode(path, sr):
+    """Whole file as 16 kHz mono floats; None when ffmpeg is missing or cannot read it."""
+    import subprocess
+
+    import numpy as np
+    try:
+        res = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                             capture_output=True)
+    except FileNotFoundError:
+        return None
+    return np.frombuffer(res.stdout, np.float32) if res.returncode == 0 and res.stdout else None
+
+
+def voice_edge_issues(pieces):
+    """Speech pieces ({file, at, dur, from, speed}) that start or end on someone else's voice, such as the camera
+    operator's "quay" left before the line. The speaker's usual pitch comes from all pieces cut from the same file."""
+    import numpy as np
+    from voice_edge import foreign_edges, voice_range
+
+    sr, out, by_file = 16000, [], {}
+    for p in pieces:
+        if p.get("file") and os.path.isfile(p["file"]) and float(p.get("volume", 1.0)) > 0.01 and float(p.get("dur", 0)) > 0.3:
+            by_file.setdefault(p["file"], []).append(p)
+    for path, ps in by_file.items():
+        x = _decode(path, sr)
+        if x is None:
+            continue
+        spans = []
+        for p in ps:
+            speed = float(p.get("speed", 1.0)) or 1.0
+            a = float(p.get("from", 0.0))
+            spans.append((p, speed, a, a + float(p["dur"]) * speed))
+        usual = voice_range(np.concatenate([x[int(a * sr):int(b * sr)] for _, _, a, b in spans]), sr)
+        for p, speed, a, b in spans:
+            start, end = foreign_edges(x, sr, a, b, usual=usual)
+            at = float(p.get("at", 0.0))
+            to_tl = lambda t: at + (t - a) / speed  # noqa: E731
+            if start is not None:
+                out.append({"kind": "foreign-voice", "at": round(at, 2),
+                            "detail": f"Giọng người khác (ví dụ người quay hô \"quay\") ở đầu đoạn thoại {at:.2f}s: cắt bỏ {at:.2f}–{to_tl(start) - 0.05:.2f}s",
+                            "warn": f"FOREIGN VOICE at {at:.2f}-{to_tl(start) - 0.05:.2f}s — another person before the line; trim the piece start."})
+            if end is not None:
+                tail = at + float(p["dur"])
+                out.append({"kind": "foreign-voice", "at": round(to_tl(end), 2),
+                            "detail": f"Giọng người khác ở cuối đoạn thoại: cắt bỏ {to_tl(end) + 0.05:.2f}–{tail:.2f}s",
+                            "warn": f"FOREIGN VOICE at {to_tl(end) + 0.05:.2f}-{tail:.2f}s — another person after the line; trim the piece end."})
+    return out
 
 
 def main():

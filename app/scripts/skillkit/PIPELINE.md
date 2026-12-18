@@ -12,8 +12,8 @@ Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ
   - `probe()` dùng ffprobe, `lanes()` tách các item chồng giờ ra nhiều track, cùng helper dựng item chung (`make_broll_item()`, `make_image_item()`, `make_sfx_item()`, `make_music_item()`, `push_keyframes()`);
   - lớp `Plan`: khung dựng gọn cho skill mới hoặc skill học từ CapCut (không cần tự viết thư viện riêng);
   - kiểm tra khoảng lặng (`pause_audit()`), kiểm tra `plan.json` (`run_plan_audit()`), `write_plan()` (kiểm tra → chuẩn hoá âm thanh → ghi `capcut/plan.json`), và `report()` (in tóm tắt + `[WARN]`).
-- `audit.py`: bộ kiểm tra chuẩn chung chạy trực tiếp trên `capcut/plan.json` cho mọi skill (và được `write_plan()` cùng `qa_frames.py` gọi tự động): hở khung hình (`video-gap`), chữ tràn ngang (`too-wide`), Safe-Zone hộp chữ (`y=285..1620` áp dụng cho cả chữ trên bìa 3 frame — khớp khung feed 4:5 `1080x1350`, logo vẫn đặt trên cùng; kèm cột nút phải `x>945, y>880`), chữ quá ngắn/đọc nhanh, va chạm lớp (`collision`), tương phản nền sáng/tối (`low-contrast`), chữ đè người (`person-overlap`), và SFX chồng nhau (`sfx-stack`).
-- `onset.py`: in âm lượng của `work/audio.wav` theo bước 0.05s quanh điểm cắt (giọng nói khoảng -35 dB trở lên). Mốc từ của Whisper có thể sớm 0.3–0.5s, nên đặt điểm đầu và cuối theo `onset_s`/`onset_e` trong `transcript.json` hoặc theo `onset.py`. **Gộp toàn bộ các mốc cần kiểm tra vào 1 lệnh `onset.py` duy nhất** thay vì gọi lẻ từng mốc.
+- `audit.py`: bộ kiểm tra chuẩn chung chạy trực tiếp trên `capcut/plan.json` cho mọi skill (và được `write_plan()` cùng `qa_frames.py` gọi tự động): hở khung hình (`video-gap`), chữ tràn ngang (`too-wide`), Safe-Zone hộp chữ (`y=285..1620` áp dụng cho cả chữ trên bìa 3 frame — khớp khung feed 4:5 `1080x1350`, logo vẫn đặt trên cùng; kèm cột nút phải `x>945, y>880`), chữ quá ngắn/đọc nhanh, va chạm lớp (`collision`), tương phản nền sáng/tối (`low-contrast`), chữ đè người (`person-overlap`), SFX chồng nhau (`sfx-stack`), và giọng người khác ở đầu/cuối đoạn thoại (`foreign-voice`, ví dụ người quay hô "quay").
+- `onset.py`: in âm lượng và cao độ giọng của `work/audio.wav` theo bước 0.05s quanh điểm cắt (`giây:dB/Hz`; giọng nói khoảng -35 dB trở lên; cao độ đổi hẳn trước một khoảng lặng ngắn = người khác nói, ví dụ người quay hô "quay"). Mốc từ của Whisper có thể sớm 0.3–0.5s, nên đặt điểm đầu và cuối theo `onset_s`/`onset_e` trong `transcript.json` hoặc theo `onset.py`. **Gộp toàn bộ các mốc cần kiểm tra vào 1 lệnh `onset.py` duy nhất** thay vì gọi lẻ từng mốc.
 - `preview.py`: vẽ ảnh tĩnh `preview_*.jpg` của `capcut/plan.json` trên khung hình thật, kèm vạch Safe-Zone (`y=285..1620`, cột nút bấm bên phải `x>945`). Vì đọc `plan.json`, ảnh này cũng thấy các chỗ người dùng đã sửa trên web.
 - `scan_zones.py`: đo độ sáng, vùng trống và vị trí người nói trên khung hình thật, để chọn chỗ đặt chữ và kiểm tra độ tương phản.
 - `fetch_asset.py`: tải ảnh sản phẩm / sticker từ internet qua `https` vào `work/assets/web/` và ghi nguồn vào `sources.csv` (dùng cho skill bật `allowWebImages: true`).
@@ -22,6 +22,7 @@ Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ
 ## Bước 0: Đọc dữ liệu tiền xử lý
 Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip nối liền, là đồng hồ gốc của cả bản dựng), `transcript.json` (Whisper, kèm `onset_s → onset_e` ở ngưỡng -35 dB), `sheet_*.jpg`, `broll/catalog.json`, `broll/quality.json`, `broll/sheet_*.jpg` và `broll/strip_*.jpg`. Nếu skill có `scripts/plan_template.py` thì hệ thống cũng đã chép nó thành `work/plan.py`.
 - Đọc `work/prep_summary.md`, rồi xem các ảnh được liệt kê. Nếu đã có `broll/grids/clip_NNN.jpg` thì **không** đọc thêm `broll/sheet_*.jpg` / `broll/strip_*.jpg`; nếu đã có `work/plan.py` thì **không** đọc thêm `scripts/plan_template.py`; khi cần mốc từng từ thì đọc thẳng `work/words.txt` thay vì viết script lọc `transcript.json`.
+- Câu nào trong `prep_summary.md` có `[GIỌNG NGƯỜI KHÁC]`, `[TIẾNG KHÔNG RÕ LỜI]` hoặc `[NGHI VẤP/NÓI LẠI]`: trước khi dùng `onset_s`/`onset_e` của câu đó, chạy `onset.py` quanh điểm đầu và điểm cuối (gộp chung 1 lệnh) để chắc điểm cắt không dính tiếng hay giọng người khác.
 - **Không** chạy lại tiền xử lý, không tạo `.venv`, không `pip install`, không quét ổ đĩa tìm font, SFX hay nhạc.
 - Bỏ shot bị đánh dấu `[SHAKY]` hoặc `[SOFT]`, trừ khi nhìn sheet hay strip thấy vẫn đạt. Dùng đường dẫn đầy đủ lấy từ `catalog.json`.
 
@@ -33,7 +34,7 @@ Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip
   - **bash/zsh (macOS):** `PYTHONUTF8=1 python3 plan.py`
 - `finish()` ghi `capcut/plan.json` rồi in dòng tóm tắt, các dòng `[AUDIO]` và `[WARN]`. Sửa `plan.py` và chạy lại đến khi hết `[WARN]`, trừ những cảnh báo mà `SKILL.md` ghi là được bỏ qua. Mọi skill đều chạy chung các kiểm tra của hệ thống:
   - `PAUSE` / `OFF-BEAT`: còn khoảng lặng bên trong A-roll, hoặc nhịp cắt / chữ rơi vào khoảng lặng.
-  - `audit.py` (chạy tự động trong `write_plan()`): `PICTURE GAP` / `PICTURE OVERLAP`, `TOO WIDE`, `SAFE_ZONE`, `TOO_SHORT`, `FAST_READ`, `COLLISION`, `LOW_CONTRAST`, `PERSON_OVERLAP`, `SFX STACK`.
+  - `audit.py` (chạy tự động trong `write_plan()`): `PICTURE GAP` / `PICTURE OVERLAP`, `TOO WIDE`, `SAFE_ZONE`, `TOO_SHORT`, `FAST_READ`, `COLLISION`, `LOW_CONTRAST`, `PERSON_OVERLAP`, `SFX STACK`, `FOREIGN VOICE`.
 - **Âm thanh tự chuẩn hoá** (`scripts/preprocess/audio_master.py`):
   - Giọng nói được lọc ồn, làm đều và đưa về -14.5 LUFS.
   - Nhạc nền về -26.5 LUFS.

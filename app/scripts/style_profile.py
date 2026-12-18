@@ -229,10 +229,16 @@ def _video_events(d, offset_us, main, out, depth=0, canvas=(1080, 1920)):
             prev = (path, scale)
 
 
-def _audio_role(segs, typ, name, total):
+def _audio_role(segs, typ, name, total, track=""):
     tot = sum(s["dur"] for s in segs)
-    if typ in ("record", "text_to_audio") or name.startswith("Giọng"):
+    # A track the system or the editor named says what it holds (the system writes "Giọng A-roll", "SFX 1", "BGM").
+    track = track.lower()
+    if typ in ("record", "text_to_audio") or name.startswith("Giọng") or track.startswith(("giọng", "voice")):
         return "voice"
+    if track.startswith("sfx"):
+        return "sfx"
+    if track.startswith(("bgm", "nhạc", "music")):
+        return "music"
     if len(segs) == 1 and tot >= 0.4 * total:
         # A voice-over is usually boosted; background music sits under it.
         return "voice" if segs[0]["vol"] >= 1.5 else "music"
@@ -259,7 +265,7 @@ def draft_events(d, project_dir="", rename=None):
     _video_events(d, 0, True, events, canvas=(cw, ch))
     audio = {}
     idx_cache = {}
-    for cur_d, _t, s, _depth, abs_us in walk_segments(d):
+    for cur_d, t, s, _depth, abs_us in walk_segments(d):
         idx = idx_cache.setdefault(id(cur_d), index_materials(cur_d))
         kind, mat = idx.get(s.get("material_id"), ("", {}))
         tr = s.get("target_timerange") or {}
@@ -304,12 +310,13 @@ def draft_events(d, project_dir="", rename=None):
             })
         elif kind == "audios":
             key = mat.get("path") or mat.get("name") or s.get("material_id")
-            audio.setdefault(key, {"type": mat.get("type", ""), "name": mat.get("name") or "", "path": mat.get("path") or "", "segs": []})["segs"].append({
+            audio.setdefault(key, {"type": mat.get("type", ""), "name": mat.get("name") or "", "path": mat.get("path") or "",
+                                   "track": str(t.get("name") or ""), "segs": []})["segs"].append({
                 "at": at, "dur": dur, "vol": float(s.get("volume", 1.0)),
                 "src": (s.get("source_timerange") or {}).get("start", 0) / 1e6, "speed": float(s.get("speed") or 1.0),
             })
     for info in audio.values():
-        role = _audio_role(info["segs"], info["type"], info["name"], total or 1)
+        role = _audio_role(info["segs"], info["type"], info["name"], total or 1, info["track"])
         key = (rename or {}).get(info["path"]) or sound_key(info["path"] or info["name"])
         for seg in info["segs"]:
             events.append({"k": role, **seg, "file": info["path"], "name": info["name"], "key": key})
