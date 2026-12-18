@@ -84,6 +84,10 @@ emit({ type: 'system', subtype: 'init', session_id: sid });
 if (prompt.includes('BREAK_DRAFT')) {
   fs.writeFileSync(path.join(process.cwd(), 'draft_content.json'), '{"tracks": [');
   emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã sửa xong.' });
+} else if (prompt.includes('SLOW_OK')) {
+  // Before SLOW_EDIT: the turn after a cancelled SLOW_EDIT still carries it in the prompt's history.
+  await new Promise((r) => setTimeout(r, 400));
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Xong chậm' });
 } else if (prompt.includes('SLOW_EDIT')) {
   fs.writeFileSync(path.join(process.cwd(), 'draft_content.json'), '{"half": true}');
   emit({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Đang sửa' } } });
@@ -103,9 +107,6 @@ if (prompt.includes('BREAK_DRAFT')) {
   emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_1', name: 'Bash', input: { command: 'node capcut-draft.mjs timeline .' } }] } });
   emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_2', name: 'Read', input: { file_path: '/tmp/kichban.txt' } }] } });
   emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã xong 2 bước.' });
-} else if (prompt.includes('SLOW_OK')) {
-  await new Promise((r) => setTimeout(r, 400));
-  emit({ type: 'result', is_error: false, session_id: sid, result: 'Xong chậm' });
 } else if (prompt.includes('ECHO_PROMPT')) {
   emit({ type: 'result', is_error: false, session_id: sid, result: prompt });
 } else if (prompt.includes('STREAM_TEST')) {

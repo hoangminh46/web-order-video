@@ -297,9 +297,10 @@ function existingPath(projectDir, filePath) {
   if (!full) return null;
   if (process.platform !== 'win32' && isWinAbs(full)) return null;
   if (process.platform === 'win32' && isPosixAbs(full)) return null;
-  if (fs.existsSync(full)) return full;
+  // NFC first: APFS matches either form, so checking `full` first would hand back macOS's NFD spelling.
   const nfc = full.normalize('NFC');
-  if (nfc !== full && fs.existsSync(nfc)) return nfc;
+  if (fs.existsSync(nfc)) return nfc;
+  if (nfc !== full && fs.existsSync(full)) return full;
   const nfd = full.normalize('NFD');
   if (nfd !== full && fs.existsSync(nfd)) return nfd;
   return null;
