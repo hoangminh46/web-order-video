@@ -131,7 +131,7 @@ def auto_timestamps(data, max_frames=16):
                     out[-1] = (t, kind)
                 continue
         out.append((t, kind))
-    if len(out) > max_frames:
+    if max_frames and len(out) > max_frames:
         step = len(out) / max_frames
         out = [out[int(i * step)] for i in range(max_frames)]
     return out
@@ -407,6 +407,7 @@ def main():
     parser.add_argument("--at", help="Comma-separated timestamps in seconds (e.g. 0.5,2.3,5.0)")
     parser.add_argument("--sheet", action="store_true", help="Combine frames into contact sheet JPG(s)")
     parser.add_argument("--no-safe-zone", action="store_true", help="Hide 4:5 safe-zone guides")
+    parser.add_argument("--qa", action="store_true", help="Every cut and text entry of the whole video, as an order's demo check (no 16-frame cap)")
     args = parser.parse_args()
 
     project_dir = os.path.abspath(args.project)
@@ -437,7 +438,7 @@ def main():
                 raise ValueError(f"Mốc thời gian âm: {tok}")
             times.append((val, ""))
     else:
-        times = auto_timestamps(data)
+        times = auto_timestamps(data, max_frames=None if args.qa else 16)
 
     if not times:
         sys.stderr.write("Không có mốc thời gian hợp lệ để xem trước.\n")
@@ -461,7 +462,8 @@ def main():
             sheet = Image.new("RGB", (cols * fw, rows * fh), (12, 14, 18))
             for k, im in enumerate(chunk):
                 sheet.paste(im, ((k % cols) * fw, (k // cols) * fh))
-            name = "preview_sheet.jpg" if len(frames) <= per else f"preview_sheet_{start_i // per + 1}.jpg"
+            base = "qa_sheet" if args.qa else "preview_sheet"
+            name = f"{base}.jpg" if len(frames) <= per else f"{base}_{start_i // per + 1}.jpg"
             dest = os.path.join(out_dir, name)
             sheet.save(dest, quality=88)
             written.append(dest)

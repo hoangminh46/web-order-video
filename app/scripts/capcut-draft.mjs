@@ -35,9 +35,11 @@ Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy 
   assets <project> [--folder "<tên>"]     Tài nguyên editor có sẵn: (1) trong project, (2) bảng Media (gồm cả ảnh,
                                           video, âm thanh và thư mục con; thêm --folder để xem chi tiết một thư mục),
                                           (3) bộ hay dùng thống kê từ các project CapCut khác, (4) preset chữ đã lưu.
-  preview <project> --out <thư mục> [--at s1,s2,...] [--sheet] [--no-safe-zone]
+  preview <project> --out <thư mục> [--at s1,s2,...] [--sheet] [--qa] [--no-safe-zone]
                                           Xuất ảnh xem trước khung hình tại các mốc giây (hoặc tự chọn mốc có chữ/cắt)
                                           kèm vạch vùng an toàn 4:5 (cho khung dọc) để soi bố cục chữ và hình.
+                                          --qa: mọi nhát cắt và mọi lần chữ xuất hiện trên cả video (qa_sheet_N.jpg),
+                                          như bước duyệt demo của order.
   diff <bản trước> <project>              So hai trạng thái của project (thư mục chứa file draft): dòng "-" chỉ có ở
                                           bản trước, "+" chỉ có ở bản hiện tại (đoạn cùng mã = đoạn đó bị sửa).
   check <project>                         Kiểm tra cấu trúc project và cảnh báo file video/âm thanh bị thiếu trên máy.
@@ -119,7 +121,7 @@ Dựng mới từ nguồn trong project (quy trình của order):
 
 Mọi lệnh sửa: từ chối khi CapCut đang mở, và không lưu nếu thao tác làm hỏng project.`;
 
-const BOOL_FLAGS = new Set(['--keep-position', '--show', '--keep-dur', '--sheet', '--no-safe-zone', '--no-frames', '--fresh', '--replace']);
+const BOOL_FLAGS = new Set(['--keep-position', '--show', '--keep-dur', '--sheet', '--qa', '--no-safe-zone', '--no-frames', '--fresh', '--replace']);
 
 function flags(args) {
   const out = {};
@@ -327,7 +329,8 @@ try {
     const outDir = out.out ? path.resolve(out.out) : process.cwd();
     const pyArgs = [PREVIEW_SCRIPT, dir, '--draft', draftFile, '--out', outDir];
     if (out.at) pyArgs.push('--at', String(out.at));
-    if (out.sheet) pyArgs.push('--sheet');
+    if (out.sheet || out.qa) pyArgs.push('--sheet');
+    if (out.qa) pyArgs.push('--qa');
     if (out['no-safe-zone']) pyArgs.push('--no-safe-zone');
     const res = spawnSync(resolvePython(), pyArgs, {
       encoding: 'utf8',

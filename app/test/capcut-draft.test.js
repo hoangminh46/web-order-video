@@ -634,6 +634,22 @@ test('preview CLI renders visual frames and contact sheets from a CapCut draft',
     assert.equal(jpgBuf[0], 0xff);
     assert.equal(jpgBuf[1], 0xd8, 'output must be a valid JPEG');
 
+    // --qa looks at every cut and text entry, not the 16 picked for a quick look.
+    const many = buildDraft({
+      canvas: [1080, 1920], font: FONT,
+      tracks: [
+        { type: 'image', items: [{ file: photo, at: 0, dur: 20 }] },
+        { type: 'text', items: Array.from({ length: 20 }, (_, i) => ({ text: `CHỮ ${i}`, at: i, dur: 1, x: 540, y: 800 })) },
+      ],
+    }, probe);
+    const qaDir = path.join(root, 'qa-proj');
+    fs.mkdirSync(qaDir);
+    fs.writeFileSync(path.join(qaDir, 'draft_content.json'), JSON.stringify(many));
+    const qaRun = spawnSync(process.execPath, [CLI, 'preview', qaDir, '--out', path.join(root, 'qa-out'), '--qa'], { encoding: 'utf8' });
+    assert.equal(qaRun.status, 0, qaRun.stderr);
+    const sheets = qaRun.stdout.trim().split(/\r?\n/).filter((l) => /qa_sheet_\d+\.jpg$/.test(l));
+    assert.equal(sheets.length, 3, `20 entries make 3 sheets of 8, got ${qaRun.stdout}`);
+
     const singleRun = spawnSync(process.execPath, [CLI, 'preview', dir, '--out', outDir, '--at', '0.5,2.5'], { encoding: 'utf8' });
     assert.equal(singleRun.status, 0, singleRun.stderr);
     assert.ok(fs.existsSync(path.join(outDir, 'preview_01_0.50s.jpg')));

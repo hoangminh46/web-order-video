@@ -405,6 +405,7 @@ test('assistant relies on editor-notes and shared assets, decoupled from order s
   assert.ok(!t1.includes('SKILL.md'), 'chat prompt must not depend on order SKILL.md files');
   assert.ok(!t1.includes('Editor đã chọn style'), 'chat prompt must not inject skill override');
   assert.ok(t1.includes('chung.md'), 'chat prompt lists chung.md');
+  assert.ok(t1.includes('ghi chú của khách → `chung.md` → skill'), 'editor notes rank above the skill');
   assert.ok(t1.includes('bltk-gach.md'), 'chat prompt lists bltk-gach.md');
   assert.ok(t1.includes('namkhanh.md'), 'chat prompt lists distilled namkhanh.md');
   assert.ok(t1.includes('batch <project> <ops.json>'), 'chat prompt advertises batch command');
@@ -908,6 +909,19 @@ test('an empty project gets the order pipeline: prep, storyboard check, skill pl
     assert.ok(t1.includes(piece), `the pipeline names ${piece}`);
   }
   assert.ok(t1.includes(` audit "${projDir}"`), 'every edit ends with the audit');
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
+test('a project with the editor\'s sample follows the sample over notes and reviews every cut like a demo', async () => {
+  const projDir = path.join(capcutDrafts, 'DemoProject');
+  const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT edit video cho dự án này' } });
+  const t1 = withPipeline((await waitIdle(id)).messages.at(-1).text);
+  assert.ok(t1.includes('ĐÃ CÓ PHẦN EDITOR LÀM SẴN'), 'footage on the timeline is built from the sample');
+  const order = ['lời editor ở lượt này', 'phần mẫu editor làm sẵn trên timeline', 'ghi chú của khách', '`chung.md` → skill'].map((p) => t1.indexOf(p));
+  assert.ok(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1])), 'editor turn → sample → client notes → chung.md → skill');
+  assert.ok(t1.includes('kể cả khi ghi chú của khách nói khác'), 'the sample\'s fixed rules beat the notes');
+  assert.ok(t1.includes(`preview "${projDir}"`) && t1.includes('--qa') && t1.includes('qa_sheet_'), 'the finished edit gets the demo-style review');
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 
