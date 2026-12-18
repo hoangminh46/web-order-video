@@ -29,8 +29,9 @@ function resolvePython() {
 const HELP = `Đọc và sửa project CapCut có sẵn. <project> là thư mục project (chứa draft_content.json).
 Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy từ lệnh timeline.
 
-  timeline <project>                      Xem toàn bộ timeline: track, đoạn, mốc giây, chữ, file, font, màu,
-                                          chuyển cảnh, animation, hiệu ứng gắn trên từng đoạn.
+  timeline <project> [--from s] [--to s]  Xem timeline: track, đoạn, mốc giây, chữ, file, font, màu,
+                                          chuyển cảnh, animation, hiệu ứng gắn trên từng đoạn. --from/--to chỉ in
+                                          các đoạn chạm khoảng giây đó (kiểm lại đúng chỗ vừa sửa).
   assets <project> [--folder "<tên>"]     Tài nguyên editor có sẵn: (1) trong project, (2) bảng Media (gồm cả ảnh,
                                           video, âm thanh và thư mục con; thêm --folder để xem chi tiết một thư mục),
                                           (3) bộ hay dùng thống kê từ các project CapCut khác, (4) preset chữ đã lưu.
@@ -317,7 +318,7 @@ const [command, project, ...args] = process.argv.slice(2);
 const dir = project ? path.resolve(project) : null;
 try {
   const { out, rest } = flags(args);
-  if (command === 'timeline') console.log(timelineText(readDraft(dir).data));
+  if (command === 'timeline') console.log(timelineText(readDraft(dir).data, { from: out.from, to: out.to }));
   else if (command === 'diff') console.log(timelineDiff(readDraft(dir).data, readDraft(path.resolve(rest[0] ?? '')).data));
   else if (command === 'assets') console.log(assetsText(dir, { folder: out.folder }));
   else if (command === 'preview') {

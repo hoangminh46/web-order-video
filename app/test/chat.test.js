@@ -221,6 +221,17 @@ test('CapCut project chat rejects traversal, auto-backups edits, guards CapCut o
   assert.match(fs.readFileSync(draftFile, 'utf8'), /Tiêu đề gốc/);
   assert.equal(undone.data.messages.at(-1).can_undo, false);
   assert.ok(undone.data.messages.at(-1).restored_at);
+  assert.ok(undone.data.session_id, 'undo keeps the session: no full prompt and history resent');
+
+  // The resumed turn after undo is told to re-read; the one after that is told nothing changed.
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT sau hoàn tác' } });
+  const afterUndo = (await waitIdle(id)).messages.at(-1).text;
+  assert.match(afterUndo, /vừa bấm Hoàn tác/);
+  assert.ok(!afterUndo.includes('Bạn là Trợ lý AI'), 'resumed, not a fresh prompt');
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT lượt tiếp' } });
+  const next = (await waitIdle(id)).messages.at(-1).text;
+  assert.ok(!next.includes('vừa bấm Hoàn tác'));
+  assert.match(next, /Project không đổi từ cuối lượt trước/);
 
   // Deleting thread removes it from list.
   const del = await call(`/api/chats/${id}`, { method: 'DELETE' });
@@ -880,11 +891,18 @@ test('editor-notes API lists, saves, validates cross-platform filenames, and pro
   assert.equal((await call('/api/chats/notes/shop-test.md', { method: 'DELETE' })).status, 404);
 });
 
+// The build procedure is a file the prompt points to; read it in so the checks see what the model would.
+function withPipeline(prompt) {
+  const file = prompt.match(/`([^`]*QUY_TRINH_DUNG\.md)`/)?.[1];
+  assert.ok(file && fs.existsSync(file), 'the prompt names the build procedure file');
+  return `${prompt}\n${fs.readFileSync(file, 'utf8')}`;
+}
+
 test('an empty project gets the order pipeline: prep, storyboard check, skill plan, style check, demo QA, apply', async () => {
   const projDir = path.join(capcutDrafts, 'EmptyProject');
   const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT edit video cho dự án này' } });
-  const t1 = (await waitIdle(id)).messages.at(-1).text;
+  const t1 = withPipeline((await waitIdle(id)).messages.at(-1).text);
   assert.ok(t1.includes('QUY TRÌNH DỰNG MỚI'), 'an empty timeline is a new edit');
   for (const piece of [` prep "${projDir}"`, 'storyboard.py', 'broll_index.json', 'style_profile.py', 'render.mjs', ` apply "${projDir}"`, path.join('bltk-01', 'SKILL.md')]) {
     assert.ok(t1.includes(piece), `the pipeline names ${piece}`);
@@ -918,7 +936,7 @@ test('a project with the editor rough cut or sample is built from that sample wi
   const projDir = path.join(capcutDrafts, 'DemoProject');
   const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT dựng video từ bản ráp thô' } });
-  const t1 = (await waitIdle(id)).messages.at(-1).text;
+  const t1 = withPipeline((await waitIdle(id)).messages.at(-1).text);
   assert.ok(t1.includes('PHẦN EDITOR LÀM SẴN'));
   for (const piece of [` prep "${projDir}"`, 'storyboard.py', `learn --project "${projDir}@`, `--draft "${projDir}@0-`, '--to <giây hết bản mới>']) {
     assert.ok(t1.includes(piece), `the in-project pipeline names ${piece}`);
@@ -931,7 +949,7 @@ test('a project holding only the editor set pieces is still a new edit that keep
   const projDir = path.join(capcutDrafts, 'LogoProject');
   const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT edit video' } });
-  const t1 = (await waitIdle(id)).messages.at(-1).text;
+  const t1 = withPipeline((await waitIdle(id)).messages.at(-1).text);
   assert.ok(t1.includes('QUY TRÌNH DỰNG MỚI') && t1.includes('apply tự ẩn các lớp đó'));
   assert.ok(t1.includes(` apply "${projDir}"`));
   await call(`/api/chats/${id}`, { method: 'DELETE' });

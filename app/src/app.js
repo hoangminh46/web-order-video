@@ -1450,7 +1450,7 @@ export function createApp(config) {
 
   api.post('/chats/:id/messages', (req, res, next) => {
     // Validate thread exists before accepting multipart bytes onto disk.
-    chats.getThread(Number(req.params.id));
+    chats.assertThread(Number(req.params.id));
     next();
   }, maybeChatUpload, (req, res) => {
     const uploaded = (req.files ?? []).map((f) => ({

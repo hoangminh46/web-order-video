@@ -39,6 +39,13 @@ test('a builder draft passes the check and the timeline names every layer', () =
   assert.match(tl, /track chính/);
 });
 
+test('timeline --from/--to lists only segments touching that span', () => {
+  const tl = timelineText(sampleDraft(), { from: 2.5, to: 3 });
+  assert.match(tl, /chữ "Giá tốt"/);
+  assert.match(tl, /video a\.mp4/);
+  assert.ok(!tl.includes('Xin chào') && !tl.includes('s.mp3'), tl);
+});
+
 test('diff shows what the editor retouched by hand: zoom, position, keyframes, volume, hidden', () => {
   const before = sampleDraft();
   const now = structuredClone(before);

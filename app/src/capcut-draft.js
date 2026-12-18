@@ -195,8 +195,11 @@ export function timelineDiff(before, now) {
   return out.length ? out.join('\n') : 'Không có khác biệt trên timeline.';
 }
 
-export function timelineText(data) {
+// from/to (giây) keep only segments overlapping that span, so checking one spot does not dump the whole edit.
+export function timelineText(data, { from, to } = {}) {
   const index = materialIndex(data);
+  const lo = from == null ? -Infinity : Number(from) * 1e6;
+  const hi = to == null ? Infinity : Number(to) * 1e6;
   const cc = data.canvas_config ?? {};
   const lines = [`Khung ${cc.width}x${cc.height} · ${data.fps ?? '?'}fps · dài ${sec(data.duration ?? 0)}s · ${data.tracks?.length ?? 0} track. Track sau nằm trên track trước.`];
   let seenVideo = false;
@@ -204,7 +207,9 @@ export function timelineText(data) {
     const main = track.type === 'video' && !seenVideo;
     if (track.type === 'video') seenVideo = true;
     lines.push(`[track ${ti}] ${track.type}${track.name ? ` "${track.name}"` : ''}${main ? ' (track chính: CapCut tự kéo các clip sát nhau, không để khoảng trống)' : ''}`);
-    const segs = [...(track.segments ?? [])].sort((a, b) => a.target_timerange.start - b.target_timerange.start);
+    const segs = [...(track.segments ?? [])]
+      .filter((s) => s.target_timerange.start < hi && s.target_timerange.start + s.target_timerange.duration > lo)
+      .sort((a, b) => a.target_timerange.start - b.target_timerange.start);
     for (const s of segs) {
       const tr = s.target_timerange;
       const extras = attached(s, index).map((a) => `${a.kind} "${a.name}"`);
