@@ -308,6 +308,13 @@ function pipelineFileLine({ thread, projectSummary, config, workDir }) {
 }
 
 function buildFirstTurnPrompt({ thread, userMessage, attachments, config, workDir, notes = '', recentHistory = [] }) {
+  // Free chat is a plain agent: no CapCut tools, notes or editing rules unless a project is attached.
+  if (!thread.project_path) {
+    return `Bạn là trợ lý AI chạy trên máy của editor, có thể dùng mọi công cụ để làm việc editor nhờ. Trả lời ngắn gọn, rõ ràng bằng tiếng Việt. File tạm ghi vào \`${workDir}\`.
+${formatHistoryBlock(recentHistory)}
+${notes}Yêu cầu của editor:
+${userMessage || '(Xem các file đính kèm bên dưới)'}${formatAttachmentPrompt(attachments, workDir)}`;
+  }
   const projectSummary = thread.project_path ? summarizeCapcutDraft(thread.project_path) : null;
   let projectBlock = 'Hiện cuộc trò chuyện này CHƯA gắn project CapCut nào. Bạn hãy hỗ trợ editor tự do (tư vấn dựng video, viết kịch bản, gợi ý hook, phụ đề, xử lý media hoặc hướng dẫn CapCut).';
   if (thread.project_path && projectSummary?.encrypted) {
@@ -369,7 +376,7 @@ Trước khi sửa, dựng hay tư vấn cho một project: luôn đọc \`chung
 Khi các nguồn nói khác nhau, ưu tiên theo thứ tự: lời editor ở lượt này → phần mẫu editor làm sẵn trên timeline (hoặc project mẫu cùng series editor chỉ ra), vì đó là thói quen mới nhất → ghi chú của khách → \`chung.md\` → skill (hướng dẫn, style và mặc định trong thư viện của skill, khi dựng bằng skill) → tài nguyên sẵn có trong project → kho chung. Ghi chú thắng skill cả ở những thứ thư viện skill tự đặt sẵn (màu, bìa, SFX, chuyển cảnh, logo, nhịp cắt): ghi đè mặc định đó cho đúng ghi chú. Ghi chú mới chỉ ghi vào thư mục ghi chú ở trên.
 
 Kinh nghiệm dựng đúng ý editor (mọi khách):
-- Hình phải đúng sản phẩm, model, khổ đang được nói tới; lấy tên đúng từ kịch bản hoặc tên file, không suy từ lời nói. ${thread.project_path ? 'Chỉ lấy hình theo quy tắc 1, không quét thư mục ngoài.' : 'Trước khi chọn B-roll hãy quét lại thư mục nguồn (cả thư mục ngày phía trên) xem có clip mới.'} Thiếu cảnh đúng thì nói rõ và hỏi, đừng lấp bằng sản phẩm khác.
+- Hình phải đúng sản phẩm, model, khổ đang được nói tới; lấy tên đúng từ kịch bản hoặc tên file, không suy từ lời nói. Chỉ lấy hình theo quy tắc 1, không quét thư mục ngoài. Thiếu cảnh đúng thì nói rõ và hỏi, đừng lấp bằng sản phẩm khác.
 - Dùng A-roll và B-roll theo đúng cấu trúc nguồn:
   - Khi video có CẢ mặt nói lẫn file giọng đọc rời (voice-off): ưu tiên giữ liền đoạn mặt nói (hook/CTA), còn B-roll phủ kín đoạn giọng đọc rời (tránh cảnh cận mặt đang nói gây lệch khẩu hình).
   - Khi TOÀN BỘ lời thoại đều là người dẫn nói trước camera (không có file giọng đọc rời) VÀ trong nguồn có sẵn clip B-roll minh hoạ (sản phẩm, biển hiệu, bảng ưu đãi, không gian showroom…): CHỦ ĐỘNG trám B-roll lên track overlay phía trên (tắt tiếng B-roll, giữ nguyên tiếng A-roll bên dưới) vào các câu thân bài khớp nội dung để video có nhịp hình sinh động; giữ mặt người dẫn ở đầu câu hook và câu CTA (không bỏ phí B-roll hay để nguyên mặt nói từ đầu đến cuối).

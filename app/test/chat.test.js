@@ -448,6 +448,15 @@ test('an encrypted CapCut project cannot be attached', async () => {
   assert.match(res.data.error, /mã hoá/);
 });
 
+test('free chat without a project gets a plain agent prompt', async () => {
+  const id = (await call('/api/chats', { method: 'POST', body: {} })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT xin chào' } });
+  const prompt = (await waitIdle(id)).messages.at(-1).text;
+  assert.ok(prompt.includes('xin chào'));
+  for (const s of ['capcut-draft.mjs', 'chung.md', 'Quy tắc bắt buộc', 'transcribe_media.py', 'CapCut']) assert.ok(!prompt.includes(s), s);
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
 test('the first prompt points the AI at the CapCut and media tools', async () => {
   const id = (await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'DemoProject') } })).data.id;
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT' } });
