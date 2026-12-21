@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sơ đồ luồng edit video</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--ink:#fff;--soft:#d9cde6;--rose:#ff8fa3;--dusk:#8f7aa8;--line:#cfc3dc}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:40px 20px 64px}
+h1{font:300 clamp(32px,5vw,52px)/1.05 "Inter Tight",Inter,sans-serif;margin:0 0 16px}
+h2{font:600 26px/1.15 "Inter Tight",Inter,sans-serif;margin:64px 0 8px}
+h3{font:600 19px/1.3 "Inter Tight",Inter,sans-serif;margin:32px 0 8px}
+p{max-width:75ch;color:var(--soft);margin:0 0 12px}
+nav{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:15px;margin:8px 0 0}
+nav a,a{color:var(--rose)}
+.legend{display:flex;flex-wrap:wrap;gap:10px 24px;margin:24px 0 16px;font-size:14px}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.legend i{width:22px;height:14px;border-radius:4px;border:1.5px solid;display:inline-block}
+.lh{border-color:#fff!important;background:#ffffff14}.lc{border-color:var(--dusk)!important;background:#8f7aa840}.la{border-color:var(--rose)!important;background:#ff8fa326}.ld{border-color:var(--line)!important;border-style:dashed!important}
+figure{margin:0}
+svg{display:block;width:100%;height:auto}
+figcaption{font-size:14px;color:var(--soft);margin-top:12px;max-width:80ch}
+.box rect{stroke-width:1.5}
+.h rect{fill:#ffffff14;stroke:#fff}
+.c rect{fill:#8f7aa840;stroke:#8f7aa8}
+.a rect{fill:#ff8fa326;stroke:#ff8fa3}
+.d rect{fill:none;stroke:#cfc3dc;stroke-dasharray:5 4}
+.dc rect{fill:#8f7aa824;stroke:#8f7aa8;stroke-dasharray:5 4}
+.ci rect{fill:#8f7aa82a;stroke:#8f7aa8;stroke-width:1}
+.ai rect{fill:#ff8fa31c;stroke:#ff8fa3;stroke-width:1}
+.t{font:600 14px Inter,sans-serif;fill:#fff;text-anchor:middle}
+.s{font:12px Inter,sans-serif;fill:#e6dcef;text-anchor:middle}
+.n{font:12px Inter,sans-serif;fill:#cfc3dc}
+.k{font:600 12px Inter,sans-serif;fill:#ff8fa3}
+.num{font:600 13px Inter,sans-serif;fill:#ff8fa3}
+.ar{stroke:#cfc3dc;stroke-width:1.5;fill:none}
+.lp{stroke:#ff8fa3;stroke-width:1.5;fill:none}
+.ds{stroke:#cfc3dc;stroke-width:1.2;fill:none;stroke-dasharray:4 4}
+ol.steps{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:4px}
+ol.steps>li{display:grid;grid-template-columns:3em minmax(0,1fr);gap:0 12px;padding:12px 0;border-top:1px solid #ffffff1f}
+ol.steps>li>b:first-child{color:var(--rose);font:600 18px/1.4 "Inter Tight",Inter,sans-serif}
+ol.steps h4{margin:0 0 4px;font:600 16px/1.4 Inter,sans-serif}
+ol.steps p,ol.steps ul{margin:0 0 6px;max-width:80ch}
+ol.steps ul{color:var(--soft);padding-left:1.2em}
+.who{display:inline-block;font-size:12px;padding:0 8px;border-radius:999px;margin-left:8px;vertical-align:2px;font-weight:600}
+.wh{background:#fff;color:#1a0f1f}.wc{background:var(--dusk);color:#fff}.wa{background:var(--rose);color:#1a0f1f}
+dl.terms{display:grid;grid-template-columns:minmax(0,16em) minmax(0,1fr);gap:0;margin:16px 0 0}
+dl.terms dt,dl.terms dd{padding:10px 0;border-top:1px solid #ffffff1f;margin:0}
+dl.terms dt{font-weight:600;padding-right:16px}
+dl.terms dd{color:var(--soft)}
+@media(max-width:700px){dl.terms{grid-template-columns:minmax(0,1fr)}dl.terms dd{border-top:0;padding-top:0}}
+.src{font-size:13px;color:#b9a9c9}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>Sơ đồ luồng edit video</h1>
+<p>Luồng xử lý một yêu cầu edit video, vẽ theo code hiện tại (<code>app/src/worker.js</code>, <code>app/src/claude.js</code>, <code>app/src/app.js</code>, <code>app/scripts/preprocess/run.py</code>, <code>app/src/chat.js</code>). Có hai cửa vào: một <b>order</b> trên web, hoặc <b>chat trong một project CapCut</b>. Cả hai dùng chung phần tiền xử lý, kịch bản và bộ kiểm tra. Số trên mỗi hộp khớp với phần giải thích bên dưới sơ đồ. Tên file, tên lệnh được giải thích ở mục <a href="#thuat-ngu">Thuật ngữ</a>.</p>
+<nav><a href="#order">1. Order video trên web</a><a href="#chat">2. Chat trong project CapCut</a><a href="#thuat-ngu">3. Thuật ngữ</a></nav>
+
+<div class="legend">
+<span><i class="lh"></i>Người làm</span>
+<span><i class="lc"></i>Code, script: chạy theo quy tắc cố định, không có AI phán đoán</span>
+<span><i class="la"></i>Agent AI (Claude hoặc Gemini) tự đọc, tự quyết định</span>
+<span><i class="ld"></i>Rẽ nhánh hoặc tuỳ chọn</span>
+</div>
+
+<h2 id="order">1. Order video trên web</h2>
+<figure>
+<svg viewBox="0 0 1000 1372" role="img" aria-label="Luồng một order video: người gửi order, code tiền xử lý, agent lập chỉ mục B-roll và viết kịch bản, có thể dừng cho người duyệt, agent dựng plan.py, code kiểm tra, agent tự duyệt demo, server kiểm tra và cài project CapCut, người gửi feedback để quay lại bước dựng.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#cfc3dc"/></marker>
+<marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff8fa3"/></marker>
+</defs>
+
+<g class="box h"><rect x="170" y="10" width="500" height="60" rx="10"/></g>
+<text class="num" x="186" y="32">1</text>
+<text class="t" x="420" y="34">Gửi order</text>
+<text class="s" x="420" y="54">Chia nguồn vào A-roll · B-roll · giọng đọc, prompt, style, glossary</text>
+<g class="box d"><rect x="720" y="10" width="260" height="60" rx="10"/></g>
+<text class="s" x="850" y="34">Tuỳ chọn: duyệt kịch bản, xuất</text>
+<text class="s" x="850" y="52">CapCut, motion graphics, file nhẹ</text>
+<line class="ds" x1="670" y1="40" x2="720" y2="40"/>
+<line class="ar" x1="420" y1="70" x2="420" y2="98" marker-end="url(#ah)"/>
+
+<g class="box c"><rect x="170" y="100" width="500" height="52" rx="10"/></g>
+<text class="num" x="186" y="122">2</text>
+<text class="t" x="420" y="121">Hàng chờ → worker nhận order</text>
+<text class="s" x="420" y="140">Chạy lần lượt · trước khi chạy lại hoặc sửa: lưu bản cũ vào versions/</text>
+<line class="ar" x1="420" y1="152" x2="420" y2="180" marker-end="url(#ah)"/>
+
+<g class="box d"><rect x="230" y="182" width="380" height="44" rx="22"/></g>
+<text class="num" x="250" y="209">3</text>
+<text class="t" x="420" y="209">Style “học từ mẫu”, chưa học?</text>
+<line class="ar" x1="610" y1="204" x2="718" y2="204" marker-end="url(#ah)"/>
+<text class="k" x="664" y="197" text-anchor="middle">có</text>
+<g class="box c"><rect x="720" y="176" width="260" height="56" rx="10"/></g>
+<text class="t" x="850" y="199">Học style từ mẫu</text>
+<text class="s" x="850" y="218">project CapCut / video → skill mới</text>
+<path class="ar" d="M850 232V242H600V254" marker-end="url(#ah)"/>
+<line class="ar" x1="420" y1="226" x2="420" y2="254" marker-end="url(#ah)"/>
+<text class="k" x="430" y="245">không</text>
+
+<g class="box c"><rect x="170" y="256" width="500" height="200" rx="12"/></g>
+<text class="num" x="186" y="279">4</text>
+<text class="t" x="420" y="279">Tiền xử lý · run.py · chỉ lượt đầu</text>
+<g class="box ci"><rect x="190" y="290" width="460" height="34" rx="7"/></g>
+<text class="s" x="420" y="312">Chuẩn hoá footage khó phát · tạo draft CapCut thô · tách audio</text>
+<g class="box ci"><rect x="190" y="336" width="222" height="58" rx="7"/></g>
+<text class="s" x="301" y="360">Whisper chép lời + mốc onset</text>
+<text class="s" x="301" y="378">(lúc tiếng nói bắt đầu, dừng)</text>
+<g class="box ci"><rect x="428" y="336" width="222" height="58" rx="7"/></g>
+<text class="s" x="539" y="360">B-roll: đo rung → chống rung</text>
+<text class="s" x="539" y="378">→ catalog → ảnh lưới</text>
+<g class="box ci"><rect x="190" y="406" width="460" height="34" rx="7"/></g>
+<text class="s" x="420" y="428">prep_summary.md (đánh dấu nói vấp, take lặp) + plan.py mẫu</text>
+<line class="ar" x1="301" y1="324" x2="301" y2="334" marker-end="url(#ah)"/>
+<line class="ar" x1="539" y1="324" x2="539" y2="334" marker-end="url(#ah)"/>
+<line class="ar" x1="301" y1="394" x2="301" y2="404" marker-end="url(#ah)"/>
+<line class="ar" x1="539" y1="394" x2="539" y2="404" marker-end="url(#ah)"/>
+<line class="ds" x1="670" y1="356" x2="720" y2="356"/>
+<g class="box d"><rect x="720" y="332" width="260" height="48" rx="10"/></g>
+<text class="s" x="850" y="352">Tiền xử lý lỗi → bỏ qua,</text>
+<text class="s" x="850" y="370">agent tự xử lý nguồn</text>
+<line class="ar" x1="420" y1="456" x2="420" y2="484" marker-end="url(#ah)"/>
+
+<g class="box a"><rect x="170" y="486" width="500" height="56" rx="10"/></g>
+<text class="num" x="186" y="508">5</text>
+<text class="t" x="420" y="509">Đọc prep_summary, PIPELINE.md, SKILL.md</text>
+<text class="s" x="420" y="529">Style “tự động”: agent tự chọn skill hợp nhất</text>
+<line class="ar" x1="420" y1="542" x2="420" y2="566" marker-end="url(#ah)"/>
+
+<g class="box a"><rect x="170" y="568" width="500" height="56" rx="10"/></g>
+<text class="num" x="186" y="590">6</text>
+<text class="t" x="420" y="591">Lập chỉ mục B-roll</text>
+<text class="s" x="420" y="611">Xem từng ảnh lưới → broll_index.json: mô tả, đoạn nào dùng được</text>
+<line class="ar" x1="420" y1="624" x2="420" y2="648" marker-end="url(#ah)"/>
+
+<g class="box a"><rect x="170" y="650" width="500" height="56" rx="10"/></g>
+<text class="num" x="186" y="672">7</text>
+<text class="t" x="420" y="673">Viết kịch bản storyboard.json</text>
+<text class="s" x="420" y="693">Nhịp hook → cta: lời, chữ, cảnh · storyboard.py chấm đến khi OK</text>
+<path class="lp" d="M170 694H150V664H168" marker-end="url(#ap)"/>
+<text class="k" x="144" y="683" text-anchor="end">chưa OK</text>
+<line class="ar" x1="420" y1="706" x2="420" y2="734" marker-end="url(#ah)"/>
+
+<g class="box d"><rect x="250" y="736" width="340" height="44" rx="22"/></g>
+<text class="num" x="270" y="763">8</text>
+<text class="t" x="420" y="763">Tick “duyệt kịch bản”?</text>
+<line class="ar" x1="590" y1="758" x2="718" y2="758" marker-end="url(#ah)"/>
+<text class="k" x="654" y="751" text-anchor="middle">có · agent dừng</text>
+<g class="box h"><rect x="720" y="718" width="260" height="80" rx="10"/></g>
+<text class="t" x="850" y="742">Người duyệt trên web</text>
+<text class="s" x="850" y="762">bấm đổi sang cảnh dự phòng,</text>
+<text class="s" x="850" y="780">góp ý, hoặc bấm Duyệt</text>
+<path class="lp" d="M850 718V678H672" marker-end="url(#ap)"/>
+<text class="k" x="770" y="671" text-anchor="middle">góp ý → viết lại</text>
+<path class="ar" d="M850 798V816H436V834" marker-end="url(#ah)"/>
+<text class="k" x="700" y="811" text-anchor="middle">Duyệt → lượt dựng, cùng phiên</text>
+<line class="ar" x1="420" y1="780" x2="420" y2="834" marker-end="url(#ah)"/>
+<text class="k" x="404" y="808" text-anchor="end">không</text>
+
+<g class="box a"><rect x="170" y="836" width="500" height="60" rx="10"/></g>
+<text class="num" x="186" y="859">9</text>
+<text class="t" x="420" y="860">Dựng: viết plan.py rồi chạy</text>
+<text class="s" x="420" y="880">Thư viện skill đặt cắt, B-roll, chữ, SFX, nhạc, chuyển cảnh, keyframe</text>
+<g class="box a"><rect x="720" y="836" width="260" height="60" rx="10"/></g>
+<text class="t" x="850" y="860">HyperFrames (nếu bật)</text>
+<text class="s" x="850" y="880">3–4 clip đồ hoạ → mp4 / webm</text>
+<line class="ar" x1="720" y1="866" x2="672" y2="866" marker-end="url(#ah)"/>
+<text class="k" x="696" y="859" text-anchor="middle">chèn</text>
+<line class="ar" x1="420" y1="896" x2="420" y2="924" marker-end="url(#ah)"/>
+
+<g class="box c"><rect x="170" y="926" width="500" height="60" rx="10"/></g>
+<text class="num" x="186" y="949">10</text>
+<text class="t" x="420" y="950">write_plan() → capcut/plan.json</text>
+<text class="s" x="420" y="970">audit.py bắt lỗi hình, chữ, SFX + chuẩn hoá âm thanh</text>
+<line class="ds" x1="670" y1="956" x2="720" y2="956"/>
+<g class="box d"><rect x="720" y="926" width="260" height="60" rx="10"/></g>
+<text class="s" x="850" y="950">Style học từ mẫu: chấm thêm</text>
+<text class="s" x="850" y="968">style_profile check, sửa [LỆCH]</text>
+<path class="lp" d="M170 956H140V880H168" marker-end="url(#ap)"/>
+<text class="k" transform="rotate(-90 133 918)" x="133" y="918" text-anchor="middle">[WARN] → sửa</text>
+<line class="ar" x1="420" y1="986" x2="420" y2="1014" marker-end="url(#ah)"/>
+
+<g class="box a"><rect x="170" y="1016" width="500" height="60" rx="10"/></g>
+<text class="num" x="186" y="1039">11</text>
+<text class="t" x="420" y="1040">Tự duyệt: preview.py → render Remotion → demo.mp4</text>
+<text class="s" x="420" y="1060">Đọc ảnh QA ở mọi nhát cắt và mọi lần chữ hiện, xem demo_qa.mp4</text>
+<path class="lp" d="M170 1046H110V864H168" marker-end="url(#ap)"/>
+<text class="k" transform="rotate(-90 103 955)" x="103" y="955" text-anchor="middle">thấy lỗi → sửa</text>
+<line class="ar" x1="420" y1="1076" x2="420" y2="1104" marker-end="url(#ah)"/>
+
+<g class="box a"><rect x="170" y="1106" width="500" height="52" rx="10"/></g>
+<text class="num" x="186" y="1127">12</text>
+<text class="t" x="420" y="1127">capcut.mjs build → viết báo cáo</text>
+<text class="s" x="420" y="1146">Dựng project CapCut; order không cần CapCut thì chỉ để kiểm tra plan</text>
+<line class="ar" x1="420" y1="1158" x2="420" y2="1186" marker-end="url(#ah)"/>
+
+<g class="box c"><rect x="170" y="1188" width="500" height="76" rx="10"/></g>
+<text class="num" x="186" y="1210">13</text>
+<text class="t" x="420" y="1210">Server kiểm tra kết quả</text>
+<text class="s" x="420" y="1230">Thiếu demo → báo lỗi · thiếu CapCut → tự chạy thêm 1 lượt</text>
+<text class="s" x="420" y="1248">Chấm style (nếu học từ mẫu) · lưu bản plan của agent</text>
+<line class="ar" x1="670" y1="1218" x2="718" y2="1218" marker-end="url(#ah)"/>
+<g class="box c"><rect x="720" y="1188" width="260" height="60" rx="10"/></g>
+<text class="t" x="850" y="1212">Cài vào CapCut</text>
+<text class="s" x="850" y="1232">khi CapCut đã đóng · sửa tay → hỏi</text>
+<line class="ar" x1="420" y1="1264" x2="420" y2="1292" marker-end="url(#ah)"/>
+
+<g class="box h"><rect x="170" y="1294" width="500" height="60" rx="10"/></g>
+<text class="num" x="186" y="1317">14</text>
+<text class="t" x="420" y="1318">Xem demo, gửi feedback</text>
+<text class="s" x="420" y="1338">Nhắn trong ô feedback hoặc đánh dấu trên timeline</text>
+<line class="ds" x1="670" y1="1324" x2="720" y2="1324"/>
+<g class="box h"><rect x="720" y="1286" width="260" height="76" rx="10"/></g>
+<text class="t" x="850" y="1308">Web editor</text>
+<text class="s" x="850" y="1328">tự sửa plan.json, CapCut tự cập nhật,</text>
+<text class="s" x="850" y="1346">xuất MP4, xin thêm clip HyperFrames</text>
+<path class="lp" d="M170 1324H70V848H168" marker-end="url(#ap)"/>
+<text class="k" transform="rotate(-90 63 1086)" x="63" y="1086" text-anchor="middle">feedback → lượt sửa, tiếp phiên cũ</text>
+</svg>
+<figcaption>Lượt sửa bỏ qua bước 3–8 và quay thẳng về bước 9. “Làm lại từ đầu” đưa order về trạng thái chờ chạy, xoá phiên và cuộc trò chuyện sửa; người dùng có thể sửa order rồi bấm Chạy để đi lại từ bước 2. Mọi lượt bị dừng nếu chạy quá thời gian cho phép (mặc định 240 phút). Sơ đồ này là đường của skill chế độ “plan”: mọi skill hiện có trong <code>app/skills/</code> và mọi style học từ mẫu đều dùng chế độ này. Skill chế độ “native” (tự ghi project CapCut bằng script riêng, kể cả skill không khai báo chế độ) đi đường riêng ở bước 9–12; hiện không có skill nào như vậy.</figcaption>
+</figure>
+
+<h3>Giải thích từng bước</h3>
+<ol class="steps">
+<li><b>1</b><div><h4>Gửi order <span class="who wh">Người</span></h4>
+<p>Người đặt nhập tiêu đề và prompt (video nói gì, ai nói, thứ tự clip, đoạn nào giữ hoặc cắt), chọn style, chọn Claude hay Gemini, và điền glossary nếu có. Nguồn tải lên hoặc chọn từ kho, người đặt tự chia vào ba ô A-roll, B-roll, giọng đọc; hệ thống không tự phân loại ở bước này. Order phải có A-roll, hoặc B-roll kèm giọng đọc. Với style “học từ mẫu”, người đặt chọn project CapCut mẫu hoặc tải video mẫu lên.</p>
+<ul><li><b>Duyệt kịch bản:</b> agent dừng sau bước 7 để người xem kịch bản trước khi dựng.</li>
+<li><b>Xuất CapCut:</b> ngoài video demo, làm thêm project CapCut sửa được từng lớp.</li>
+<li><b>Motion graphics:</b> cho phép agent làm clip đồ hoạ động bằng HyperFrames.</li>
+<li><b>File nhẹ:</b> đổi mọi footage nặng (4K, 60fps, bitrate cao) về 1080p 30fps để dựng mượt. Không bật thì chỉ đổi những file trình duyệt không phát được (HDR, 10-bit, HEVC…).</li></ul>
+<p class="src">Nguồn: <code>app/src/app.js</code> (<code>POST /orders</code>, <code>/approve</code>, <code>sourceError</code>), <code>app/public/app.js</code> (form order)</p></div></li>
+
+<li><b>2</b><div><h4>Hàng chờ <span class="who wc">Code</span></h4>
+<p>Server chạy order theo thứ tự gửi, mặc định một order một lúc (đổi bằng <code>MAX_CONCURRENT_ORDERS</code>). Trước mỗi lượt có thể thay video (làm lại, dựng theo kịch bản, sửa), server chép video demo, project CapCut, <code>plan.py</code> và <code>storyboard.json</code> đang có vào <code>versions/</code>, giữ tối đa 10 bản, để quay về được.</p>
+<p class="src">Nguồn: <code>app/src/worker.js</code> (<code>tick</code>, <code>run</code>), <code>app/src/versions.js</code></p></div></li>
+
+<li><b>3</b><div><h4>Học style từ mẫu <span class="who wc">Code</span></h4>
+<p>Chỉ chạy khi chọn style “học từ mẫu” và style đó chưa học. Server đo các project CapCut hoặc video mẫu người đặt chọn (nhịp cắt, cỡ và vị trí chữ, số SFX, chuyển cảnh…) rồi tạo một skill mới kèm <code>style_profile.json</code>. Cùng bộ mẫu đã học trước đó thì dùng lại, không học lại. Nếu người đặt chọn lưu, style vào danh sách skill cho các order sau; không lưu thì chỉ dùng cho order này. Skill học được có sẵn <code>SKILL.md</code>, <code>style.md</code> và <code>plan_template.py</code> nên đi tiếp đúng quy trình như skill thường. Học style lỗi thì order báo lỗi và dừng.</p>
+<p class="src">Nguồn: <code>app/src/worker.js</code> (đoạn <code>learnedStyleOf</code>), <code>app/src/skill-learner.js</code> (<code>learnStyleForOrder</code>), <code>app/scripts/learn-capcut.py</code>, <code>app/scripts/learn-video.py</code></p></div></li>
+
+<li><b>4</b><div><h4>Tiền xử lý <span class="who wc">Code</span></h4>
+<p>Script Python chạy trước khi gọi AI, chỉ ở lượt đầu, và chỉ khi A-roll hoặc giọng đọc là file media thật. Mục đích: agent nhận dữ liệu đã đo sẵn thay vì tự xem video gốc nặng. Bước nào đã có file kết quả trong <code>work/</code> (ví dụ chạy lại sau “Làm lại từ đầu”) thì được bỏ qua và dùng lại.</p>
+<ul><li>Chuẩn hoá footage (xem tuỳ chọn file nhẹ ở bước 1), tạo một draft CapCut thô từ A-roll, tách âm thanh thành <code>audio.wav</code> và chụp ảnh A-roll. File giọng đọc được chuẩn hoá âm lượng và nối sau A-roll trên cùng một trục thời gian.</li>
+<li>Hai việc chạy song song: Whisper chép lời kèm mốc onset và đánh dấu tiếng người khác, tiếng không rõ lời (glossary được đưa vào để Whisper nghe đúng tên, mã, giá); với B-roll, đo độ nét và độ rung, tự chống rung clip rung tay, lập <code>catalog.json</code> và ảnh lưới 8 khung mỗi clip.</li>
+<li>Cuối cùng viết <code>prep_summary.md</code>: tóm tắt nguồn, lời thoại theo câu, nhãn gợi ý như nói vấp, take lặp, giọng người khác. Nếu skill có <code>plan_template.py</code> thì chép thành <code>work/plan.py</code> làm khung.</li>
+<li>Skill có <code>scripts/preprocess.py</code> riêng thì dùng script đó thay cho <code>run.py</code>. Tiền xử lý lỗi thì server ghi log rồi vẫn gọi agent; agent tự xử lý nguồn.</li></ul>
+<p class="src">Nguồn: <code>app/src/worker.js</code> (<code>prepare</code>), <code>app/scripts/preprocess/run.py</code> và các script <code>prepare_media.py</code>, <code>transcribe_media.py</code>, <code>quality_media.py</code>, <code>stabilize_media.py</code>, <code>catalog_media.py</code>, <code>speech_slips.py</code></p></div></li>
+
+<li><b>5</b><div><h4>Agent đọc dữ liệu và hướng dẫn <span class="who wa">Agent</span></h4>
+<p>Server gửi agent một prompt gồm order, đường dẫn nguồn và các quy tắc. Agent đọc <code>prep_summary.md</code>, quy trình chung <code>PIPELINE.md</code>, <code>SKILL.md</code> và <code>style.md</code> của skill. Với style “tự động”, agent tự chọn skill hợp nhất trong các skill đang bật. Prompt cũng nêu màu chữ người đặt chọn, quyền tìm ảnh trên mạng (chỉ skill được bật quyền này) và các quy tắc của bước 6–12.</p>
+<p class="src">Nguồn: <code>app/src/claude.js</code> (<code>buildPrompt</code>), <code>app/scripts/skillkit/PIPELINE.md</code></p></div></li>
+
+<li><b>6</b><div><h4>Lập chỉ mục B-roll <span class="who wa">Agent</span></h4>
+<p>Chỉ khi order có B-roll. Agent xem lần lượt từng ảnh lưới và ghi <code>broll_index.json</code>: mỗi clip quay gì, chia thành các đoạn có mô tả cụ thể, đánh dấu đoạn dùng được và đoạn bỏ (rung, mờ, bẩn, lộ thứ không nên lên hình).</p>
+<p class="src">Nguồn: <code>app/src/claude.js</code> (<code>understandRule</code>, mục 1)</p></div></li>
+
+<li><b>7</b><div><h4>Viết kịch bản <span class="who wa">Agent</span> <span class="who wc">Code chấm</span></h4>
+<p>Agent viết <code>storyboard.json</code>: thông điệp chính, người xem, rồi các nhịp theo thứ tự phát (hook, vấn đề, giải pháp, bằng chứng, chi tiết, tóm lại, ưu đãi, kêu gọi). Mỗi nhịp có lời nói đúng như transcript, lý do nhịp đó có mặt, chữ hiện trên màn hình và cảnh B-roll lấy từ đoạn dùng được. <code>storyboard.py</code> kiểm tra bằng code cả <code>broll_index.json</code> lẫn kịch bản:</p>
+<ul><li>mọi clip B-roll đều đã có chỉ mục;</li><li>có thông điệp chính, nhịp cuối là kêu gọi, câu tóm lại đứng sau các ý nó nhắc tới;</li><li>lời của mỗi nhịp khớp với điều thật sự được nói ở đoạn đó, không dùng lại cùng một đoạn tiếng;</li><li>cảnh chọn phần lớn nằm trong đoạn được đánh dấu dùng được, đoạn giọng đọc phải có hình.</li></ul>
+<p>Agent sửa đến khi in <code>STORYBOARD OK</code>; lúc đó script chụp ảnh từng nhịp cho trang duyệt. Server chỉ tự kiểm kết quả này khi order có tick duyệt kịch bản (không đạt thì order báo lỗi); order không tick thì đây là quy tắc agent phải làm theo, server không kiểm lại.</p>
+<p class="src">Nguồn: <code>app/src/claude.js</code> (<code>understandRule</code>, mục 2–4), <code>app/scripts/storyboard.py</code>, <code>app/src/worker.js</code> (<code>storyboardPassed</code>)</p></div></li>
+
+<li><b>8</b><div><h4>Duyệt kịch bản (tuỳ chọn) <span class="who wh">Người</span></h4>
+<p>Chỉ khi tick ở bước 1. Agent dừng, trang order hiện từng nhịp kèm tối đa 2 cảnh dự phòng. Người duyệt có thể:</p>
+<ul><li>bấm một cảnh dự phòng để đổi; server tự ghi vào <code>storyboard.json</code>, không tốn lượt AI;</li>
+<li>gửi góp ý: agent viết lại kịch bản (quay về bước 7) và lại dừng chờ duyệt;</li>
+<li>bấm Duyệt: order vào lại hàng chờ, agent tiếp đúng phiên cũ và dựng theo kịch bản đã duyệt (từ bước 9).</li></ul>
+<p class="src">Nguồn: <code>app/src/app.js</code> (<code>POST /orders/:id/storyboard</code>), <code>app/src/claude.js</code> (<code>buildStoryboardPrompt</code>)</p></div></li>
+
+<li><b>9</b><div><h4>Dựng <span class="who wa">Agent</span></h4>
+<p>Agent viết <code>plan.py</code> bằng các hàm có sẵn của skill: cắt giọng theo mốc onset, đặt B-roll theo kịch bản, chữ, SFX, nhạc, chuyển cảnh, keyframe. Kiểu chữ, màu, âm thanh lấy từ skill nên các video cùng style giống nhau. Ghép cảnh và thêm hiệu ứng nằm chung trong bước này.</p>
+<p>Nếu bật motion graphics, agent được làm thêm 3–4 clip đồ hoạ bằng HyperFrames cho đoạn thiếu B-roll hoặc đoạn số liệu, so sánh; clip xuất ra mp4 (kín màn hình) hoặc webm nền trong (đè lên hình) rồi chèn vào plan như một clip thường.</p>
+<p class="src">Nguồn: <code>app/scripts/skillkit/PIPELINE.md</code> (bước 1), thư viện của từng skill trong <code>app/skills/</code>, <code>app/src/claude.js</code> (<code>motionRule</code>)</p></div></li>
+
+<li><b>10</b><div><h4>Ghi plan và kiểm tra tự động <span class="who wc">Code</span></h4>
+<p>Cuối <code>plan.py</code>, hàm <code>write_plan()</code> chạy:</p>
+<ul><li><code>audit.py</code>: bắt khung đen, chữ tràn hoặc ra ngoài vùng an toàn, chữ hiện quá ngắn, các lớp va nhau, chữ chìm trên nền, chữ đè người nói, SFX chồng nhau, clip chồng nhau, khung nháy, lọt giọng người khác; thêm kiểm tra khoảng lặng còn sót và nhịp cắt hoặc chữ rơi vào chỗ lặng. Skill có thể thêm kiểm tra riêng của mình.</li>
+<li>Chuẩn hoá âm thanh: giọng nói về -14.5 LUFS (lọc ồn, làm đều), nhạc nền thấp hơn giọng 12 dB (-26.5 LUFS), SFX tự hạ khi trùng lời; cả bài về -14 LUFS, mức TikTok, Reels phát.</li>
+<li>Ghi kết quả vào <code>capcut/plan.json</code>.</li></ul>
+<p>Còn dòng <code>[WARN]</code> thì agent sửa <code>plan.py</code> và chạy lại. Với style học từ mẫu, agent chấm thêm độ giống mẫu bằng <code>style_profile.py check</code> và sửa các dòng <code>[LỆCH]</code> (tối đa 2 vòng) trước khi render.</p>
+<p class="src">Nguồn: <code>app/scripts/skillkit/plancore.py</code> (<code>finish</code>, <code>pause_audit</code>, <code>write_plan</code>), <code>app/scripts/skillkit/audit.py</code>, <code>app/scripts/preprocess/audio_master.py</code>, <code>app/src/claude.js</code> (<code>styleCheckRule</code>)</p></div></li>
+
+<li><b>11</b><div><h4>Tự duyệt demo <span class="who wa">Agent</span></h4>
+<p><code>preview.py</code> vẽ ảnh tĩnh của plan trên khung hình thật để soát bố cục. Sau đó <code>render.mjs</code> render video demo bằng Remotion, đồng thời chụp ảnh tại mọi nhát cắt và mọi lần chữ xuất hiện (<code>demo_qa_*.jpg</code>) và làm bản xem nhẹ <code>demo_qa.mp4</code>. Lệnh render cũng chạy lại <code>audit.py</code> và in mức âm thanh của bản mix. Agent xem các ảnh và bản nhẹ; thấy lỗi thì sửa <code>plan.py</code> và chạy lại từ bước 9 (với Gemini, prompt giới hạn tối đa 2 vòng sửa).</p>
+<p class="src">Nguồn: <code>app/renderer/render.mjs</code>, <code>app/scripts/preprocess/qa_frames.py</code>, <code>app/scripts/skillkit/preview.py</code>, <code>app/src/claude.js</code> (<code>multimodalAuditRule</code>)</p></div></li>
+
+<li><b>12</b><div><h4>Dựng project CapCut và báo cáo <span class="who wa">Agent</span></h4>
+<p>Agent chạy <code>capcut.mjs build</code> một lần sau khi demo đạt, để chuyển <code>plan.json</code> thành project CapCut, mỗi đoạn cắt, chữ, đồ hoạ, SFX là một lớp riêng. Order không cần CapCut thì lệnh này chỉ dùng để kiểm tra plan. Cuối cùng agent viết báo cáo: độ dài, chữ phải đoán, giá và tên đã dùng, ảnh tải từ mạng, cảnh báo còn lại, việc còn phải làm tay.</p>
+<p class="src">Nguồn: <code>app/src/claude.js</code> (<code>capcutRule</code>, <code>reportRule</code>), <code>app/scripts/capcut.mjs</code></p></div></li>
+
+<li><b>13</b><div><h4>Server kiểm tra kết quả <span class="who wc">Code</span></h4>
+<ul><li>Lượt đầu, hoặc lượt dựng theo kịch bản đã duyệt, mà không có video demo: order báo lỗi.</li>
+<li>Máy chủ có cài CapCut và order cần CapCut mà project chưa được dựng: server tự xếp thêm một lượt yêu cầu agent xuất project; lượt đó vẫn thiếu thì báo “Chưa có project CapCut”.</li>
+<li>Style học từ mẫu: server tự chấm lại độ giống mẫu và ghi điểm vào order, không dựa vào lời agent.</li>
+<li>Lưu một bản <code>plan.json</code> agent để lại, để lượt sau biết người dùng đã sửa tay những gì.</li>
+<li>Cài project vào CapCut: chỉ khi CapCut đã tắt hẳn (CapCut ghi đè danh sách project khi thoát), kiểm tra mỗi 30 giây. Nếu người dùng đã sửa project đó trong CapCut, server không ghi đè mà hỏi trước, có sao lưu.</li></ul>
+<p class="src">Nguồn: <code>app/src/worker.js</code> (<code>done</code>, <code>settleCapcut</code>, <code>installWaitingCapcut</code>, <code>noteStyleCheck</code>, <code>keepAgentPlan</code>)</p></div></li>
+
+<li><b>14</b><div><h4>Xem demo và feedback <span class="who wh">Người</span></h4>
+<p>Người dùng xem demo trên trang order, nhắn góp ý hoặc đánh dấu mốc trên timeline rồi gửi. Mỗi góp ý thành một lượt sửa: agent tiếp đúng phiên cũ nên nhớ những gì đã làm, sửa từ bước 9. Nếu người dùng đã tự sửa trên web editor, agent nhận bản tóm tắt chỗ đã sửa và sửa thẳng <code>plan.json</code>, không chạy lại <code>plan.py</code> để khỏi xoá phần người dùng đã sửa. Nếu người dùng vừa quay về một bản cũ, agent đọc lại file của bản đó trước khi sửa. Sửa xong mà demo không đổi, trang order hiện thông báo của hệ thống.</p>
+<p>Ngoài nhờ agent, người dùng còn có thể (khi order không chạy):</p>
+<ul><li><b>Tự sửa trên web editor:</b> lưu thẳng vào <code>plan.json</code>. Lần lưu đầu của mỗi phiên sửa, server lưu một bản cũ vào <code>versions/</code>. Order có xuất CapCut thì server tự dựng lại project CapCut từ plan mới và cài như bước 13, không cần agent.</li>
+<li><b>Xuất MP4:</b> render <code>plan.json</code> bằng Remotion qua hàng đợi render riêng.</li>
+<li><b>Xuất CapCut sau:</b> order làm không có CapCut vẫn bấm xuất được; server dựng project từ <code>plan.json</code>, không cần agent.</li>
+<li><b>Xin thêm clip HyperFrames:</b> nhờ AI làm từng clip đồ hoạ theo mô tả, chạy ở hàng đợi riêng.</li>
+<li><b>Quay về bản cũ:</b> đưa demo, project CapCut, <code>plan.py</code>, <code>storyboard.json</code> của bản đó trở lại, rồi cài lại project CapCut.</li>
+<li><b>Thử lại:</b> lượt bị lỗi chạy lại đúng như cũ.</li></ul>
+<p class="src">Nguồn: <code>app/src/app.js</code> (<code>/messages</code>, <code>/marks/send</code>, <code>PUT /orders/:id/editor</code>, <code>/render</code>, <code>/capcut/export</code>, <code>/motion</code>, <code>/versions/:n/restore</code>, <code>/retry</code>, <code>/reopen</code>), <code>app/src/claude.js</code> (<code>buildRevisionPrompt</code>), <code>app/src/worker.js</code> (<code>handEdits</code>)</p></div></li>
+</ol>
+
+<h2 id="chat">2. Chat trong một project CapCut</h2>
+<p>Editor mở một cuộc chat gắn với project CapCut trên máy. Chat không gắn project là trợ lý tự do, không theo luồng này.</p>
+<figure>
+<svg viewBox="0 0 1000 880" role="img" aria-label="Luồng chat trong project CapCut: editor nhắn, code sao lưu draft, agent chọn trả lời hoặc sửa lẻ hay dựng cả video; nếu dựng cả video, code đã chọn quy trình theo việc timeline có cảnh quay hay chưa; sau lượt, code kiểm tra file, khôi phục nếu hỏng và tự soát bản dựng.">
+<defs>
+<marker id="bh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#cfc3dc"/></marker>
+<marker id="bp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff8fa3"/></marker>
+</defs>
+<g class="box h"><rect x="250" y="10" width="500" height="60" rx="10"/></g>
+<text class="num" x="266" y="33">1</text>
+<text class="t" x="500" y="34">Editor nhắn trong chat đã gắn project</text>
+<text class="s" x="500" y="54">Tin nhắn, file đính kèm · agent đọc ghi chú theo khách (editor-notes)</text>
+<line class="ar" x1="500" y1="70" x2="500" y2="98" marker-end="url(#bh)"/>
+
+<g class="box c"><rect x="250" y="100" width="500" height="76" rx="10"/></g>
+<text class="num" x="266" y="123">2</text>
+<text class="t" x="500" y="123">Sao lưu draft trước lượt + ghi chú cho agent</text>
+<text class="s" x="500" y="143">CapCut đang mở → lượt này chỉ được đọc, không sửa</text>
+<text class="s" x="500" y="161">Editor vừa sửa tay → đọc lại, xem diff để học thói quen</text>
+<line class="ar" x1="500" y1="176" x2="500" y2="204" marker-end="url(#bh)"/>
+
+<g class="box d"><rect x="260" y="206" width="480" height="44" rx="22"/></g>
+<text class="num" x="282" y="233">3</text>
+<text class="t" x="500" y="233">Agent: hỏi / sửa lẻ, hay dựng cả video?</text>
+<path class="ar" d="M380 250V268H170V344" marker-end="url(#bh)"/>
+<text class="k" x="178" y="300">hỏi / sửa lẻ</text>
+<line class="ar" x1="620" y1="250" x2="620" y2="280" marker-end="url(#bh)"/>
+<text class="k" x="628" y="270">dựng cả video</text>
+
+<g class="box dc"><rect x="400" y="282" width="530" height="44" rx="22"/></g>
+<text class="num" x="420" y="309">4</text>
+<text class="t" x="665" y="309">Code đã xét: timeline có cảnh quay chưa?</text>
+<line class="ar" x1="500" y1="326" x2="500" y2="344" marker-end="url(#bh)"/>
+<text class="k" x="508" y="338">chưa</text>
+<line class="ar" x1="830" y1="326" x2="830" y2="344" marker-end="url(#bh)"/>
+<text class="k" x="838" y="338">có</text>
+
+<g class="box a"><rect x="20" y="346" width="300" height="44" rx="10"/></g>
+<text class="num" x="36" y="373">A</text>
+<text class="t" x="170" y="373">Trả lời hoặc sửa lẻ</text>
+<g class="box ai"><rect x="30" y="400" width="280" height="30" rx="6"/></g>
+<text class="s" x="170" y="420">Đọc timeline của project</text>
+<g class="box ai"><rect x="30" y="438" width="280" height="30" rx="6"/></g>
+<text class="s" x="170" y="458">Chỉ hỏi → trả lời, không sửa</text>
+<g class="box ai"><rect x="30" y="476" width="280" height="30" rx="6"/></g>
+<text class="s" x="170" y="496">Sửa bằng lệnh: text, time, clone, hide…</text>
+<g class="box ai"><rect x="30" y="514" width="280" height="30" rx="6"/></g>
+<text class="s" x="170" y="534">Chạy audit, xem ảnh preview</text>
+
+<g class="box a"><rect x="350" y="346" width="300" height="44" rx="10"/></g>
+<text class="num" x="366" y="373">B</text>
+<text class="t" x="500" y="366">Dựng mới</text>
+<text class="s" x="500" y="382">timeline chưa có cảnh quay</text>
+<g class="box ai"><rect x="360" y="400" width="280" height="30" rx="6"/></g>
+<text class="s" x="500" y="420">roles.json: A-roll / giọng đọc / B-roll</text>
+<g class="box ci"><rect x="360" y="438" width="280" height="30" rx="6"/></g>
+<text class="s" x="500" y="458">prep --skill: tiền xử lý như order</text>
+<g class="box ai"><rect x="360" y="476" width="280" height="30" rx="6"/></g>
+<text class="s" x="500" y="496">broll_index + storyboard.json</text>
+<g class="box ai"><rect x="360" y="514" width="280" height="30" rx="6"/></g>
+<text class="s" x="500" y="534">plan.py → plan.json (qua audit)</text>
+<g class="box ai"><rect x="360" y="552" width="280" height="30" rx="6"/></g>
+<text class="s" x="500" y="572">Đối chứng style · preview · demo</text>
+<g class="box ci"><rect x="360" y="590" width="280" height="30" rx="6"/></g>
+<text class="s" x="500" y="610">apply vào project, ẩn lớp có sẵn</text>
+<g class="box ai"><rect x="360" y="628" width="280" height="30" rx="6"/></g>
+<text class="s" x="500" y="648">Chạy audit project, báo cáo</text>
+
+<g class="box a"><rect x="680" y="346" width="300" height="44" rx="10"/></g>
+<text class="num" x="696" y="373">C</text>
+<text class="t" x="830" y="366">Dựng theo phần làm sẵn</text>
+<text class="s" x="830" y="382">có bản ráp thô / video mẫu</text>
+<g class="box ai"><rect x="690" y="400" width="280" height="30" rx="6"/></g>
+<text class="s" x="830" y="420">Đọc timeline: bản ráp thô, phần mẫu</text>
+<g class="box ci"><rect x="690" y="438" width="280" height="30" rx="6"/></g>
+<text class="s" x="830" y="458">roles.json → prep (không cần skill)</text>
+<g class="box ai"><rect x="690" y="476" width="280" height="30" rx="6"/></g>
+<text class="s" x="830" y="496">broll_index + storyboard.json</text>
+<g class="box ci"><rect x="690" y="514" width="280" height="30" rx="6"/></g>
+<text class="s" x="830" y="534">style_profile learn: đo phần mẫu</text>
+<g class="box ai"><rect x="690" y="552" width="280" height="30" rx="6"/></g>
+<text class="s" x="830" y="572">Dựng bằng lệnh project, clone từ mẫu</text>
+<g class="box ai"><rect x="690" y="590" width="280" height="30" rx="6"/></g>
+<text class="s" x="830" y="610">audit · chấm style · ảnh preview</text>
+<g class="box ai"><rect x="690" y="628" width="280" height="30" rx="6"/></g>
+<text class="s" x="830" y="648">Ẩn phần làm sẵn → audit, preview --qa</text>
+
+<path class="ar" d="M170 544V686H300V704" marker-end="url(#bh)"/>
+<line class="ar" x1="500" y1="658" x2="500" y2="704" marker-end="url(#bh)"/>
+<path class="ar" d="M830 658V686H700V704" marker-end="url(#bh)"/>
+
+<g class="box c"><rect x="250" y="706" width="500" height="76" rx="10"/></g>
+<text class="num" x="266" y="729">5</text>
+<text class="t" x="500" y="729">Server soát sau lượt</text>
+<text class="s" x="500" y="749">File draft hỏng hoặc lượt lỗi → tự khôi phục bản sao lưu</text>
+<text class="s" x="500" y="767">Đổi hợp lệ → giữ bản lưu để Hoàn tác, chạy audit, báo cảnh báo</text>
+<line class="ar" x1="500" y1="782" x2="500" y2="810" marker-end="url(#bh)"/>
+
+<g class="box h"><rect x="250" y="812" width="500" height="56" rx="10"/></g>
+<text class="num" x="266" y="835">6</text>
+<text class="t" x="500" y="835">Mở CapCut xem · Hoàn tác · chat tiếp</text>
+<text class="s" x="500" y="855">Lượt sau tiếp đúng phiên cũ của agent</text>
+<path class="lp" d="M750 840H992V40H752" marker-end="url(#bp)"/>
+<text class="k" x="872" y="32" text-anchor="middle">lượt tiếp theo</text>
+</svg>
+<figcaption>Ô màu tím trong nhánh B và C là lệnh script do agent gọi; phần phán đoán (chọn vai trò clip, kịch bản, cách dựng) vẫn là agent.</figcaption>
+</figure>
+
+<h3>Giải thích từng bước</h3>
+<ol class="steps">
+<li><b>1</b><div><h4>Editor nhắn <span class="who wh">Người</span></h4>
+<p>Cuộc chat gắn với một thư mục project CapCut trên máy. Editor nhắn yêu cầu, có thể đính kèm ảnh, video, âm thanh. Agent luôn đọc <code>chung.md</code> trong editor-notes, rồi nhận ra khách qua tên project, chữ trên timeline, tên file để đọc thêm ghi chú của khách đó (ví dụ <code>namkhanh.md</code>). Khi các nguồn nói khác nhau, thứ tự ưu tiên là: lời editor ở lượt này → phần mẫu editor làm sẵn → ghi chú của khách → <code>chung.md</code> → mặc định của skill. Nhắn trong lúc agent đang chạy thì tin nhắn vào hàng chờ và được gửi khi lượt hiện tại xong. Project bị CapCut bản mới mã hoá thì agent không đọc, không sửa được, chỉ hướng dẫn.</p>
+<p class="src">Nguồn: <code>app/src/chat.js</code> (<code>sendMessage</code>, <code>buildFirstTurnPrompt</code>, <code>editorNotesDir</code>)</p></div></li>
+<li><b>2</b><div><h4>Sao lưu và ghi chú <span class="who wc">Code</span></h4>
+<p>Trước lượt, server chép file draft của project ra một bản sao lưu. Server cũng kèm ghi chú vào tin nhắn gửi agent: CapCut đang mở thì agent chỉ được đọc và trả lời (sửa lúc này sẽ bị CapCut ghi đè); editor vừa sửa tay trong CapCut thì agent phải đọc lại project và xem phần khác biệt (diff); thói quen dùng lại được thì agent ghi 1–3 dòng vào ghi chú của khách, hoặc <code>chung.md</code> nếu đúng cho mọi khách.</p>
+<p class="src">Nguồn: <code>app/src/chat.js</code> (<code>snapshotDraft</code>, <code>turnNotes</code>, <code>spawnTurn</code>)</p></div></li>
+<li><b>3</b><div><h4>Agent chọn việc <span class="who wa">Agent</span></h4>
+<p>Agent tự đánh giá yêu cầu: chỉ hỏi, sửa lẻ vài chỗ (nhánh A), hay dựng cả video từ nguồn trong project. Dựng cả video thì agent mở file <code>QUY_TRINH_DUNG.md</code> và làm đúng từng bước trong đó.</p>
+<p class="src">Nguồn: <code>app/src/chat.js</code> (<code>buildFirstTurnPrompt</code>, quy tắc 4 và 9)</p></div></li>
+<li><b>4</b><div><h4>Quy trình dựng nào <span class="who wc">Code</span></h4>
+<p>Agent không chọn giữa B và C. Khi bắt đầu phiên chat, server đếm số đoạn cảnh quay đang có trên timeline và ghi <code>QUY_TRINH_DUNG.md</code> theo một trong hai quy trình: chưa có cảnh quay thì nhánh B, đã có thì nhánh C. “Bắt đầu phiên” là lượt đầu tiên của cuộc chat, hoặc lượt chạy lại khi phiên cũ của agent không còn.</p>
+<p class="src">Nguồn: <code>app/src/chat.js</code> (<code>pipelineFileLine</code>, <code>buildPipelineBlock</code>, <code>inProjectBlock</code>, <code>summarizeCapcutDraft</code>)</p></div></li>
+<li><b>A</b><div><h4>Trả lời hoặc sửa lẻ</h4>
+<p>Agent đọc timeline bằng lệnh <code>timeline</code>. Chỉ hỏi thì trả lời, không sửa. Sửa thì dùng các lệnh nhỏ trên project (đổi chữ, dời hoặc cắt thời gian, nhân bản đoạn mẫu, ẩn đoạn…), không xoá thứ editor đã đặt. Sửa xong chạy <code>audit</code> và xem ảnh preview. Video, ảnh dùng để dựng chỉ được lấy từ project, bảng Media hoặc file editor đính kèm.</p>
+<p class="src">Nguồn: <code>app/src/chat.js</code> (<code>buildFirstTurnPrompt</code>, quy tắc 1–8), <code>app/scripts/capcut-draft.mjs</code></p></div></li>
+<li><b>B</b><div><h4>Dựng mới (timeline chưa có cảnh quay)</h4>
+<p>Giống hệt order: agent phân vai clip trong bảng Media vào <code>roles.json</code> (không ghi B-roll thì mọi video còn lại là B-roll) và chọn skill; lệnh <code>prep</code> tiền xử lý như bước 4 của order; agent lập chỉ mục B-roll, viết kịch bản, viết <code>plan.py</code>, tự duyệt demo. Cuối cùng lệnh <code>apply</code> đưa bản dựng vào project của editor: các lớp editor đặt sẵn (logo, chữ, Adjust) được ẩn, không xoá, và file máy tạo ra (giọng đã xử lý, B-roll đã chống rung) được chép vào thư mục project. <code>apply</code> từ chối nếu timeline đã có cảnh quay không phải do nó dựng. Sau đó agent chạy <code>audit</code> trên project rồi báo cáo. Lượt sửa sau: editor chưa sửa tay thì agent sửa <code>plan.py</code> và <code>apply --replace</code>; đã sửa tay thì chỉ sửa lẻ để giữ phần editor đã chỉnh.</p>
+<p class="src">Nguồn: <code>app/src/chat.js</code> (<code>buildPipelineBlock</code>), <code>app/scripts/capcut-draft.mjs</code> (<code>prep</code>, <code>apply</code>)</p></div></li>
+<li><b>C</b><div><h4>Dựng theo phần editor làm sẵn</h4>
+<p>Timeline đã có bản ráp thô hoặc một video mẫu cùng series. Agent vẫn tiền xử lý và viết kịch bản như order, nhưng không dùng skill: <code>style_profile.py learn</code> đo phong cách của phần mẫu, agent dựng bằng các lệnh project và nhân bản chữ, SFX, chuyển cảnh từ phần mẫu. Kiểm tra bằng <code>audit</code> trên khoảng vừa dựng, chấm độ giống mẫu, xem ảnh preview. Sau đó ẩn toàn bộ phần editor làm sẵn (không xoá) để chỉ còn bản mới hiện, chạy lại <code>audit</code> và duyệt cả bản bằng <code>preview --qa</code> (ảnh ở mọi nhát cắt và mọi lần chữ xuất hiện).</p>
+<p class="src">Nguồn: <code>app/src/chat.js</code> (<code>inProjectBlock</code>), <code>app/scripts/style_profile.py</code></p></div></li>
+<li><b>5</b><div><h4>Server soát sau lượt <span class="who wc">Code</span></h4>
+<p>Nếu lượt làm hỏng file draft, hoặc lượt chạy lỗi giữa chừng, server tự chép bản sao lưu trở lại và báo editor. Nếu thay đổi hợp lệ, server giữ bản sao lưu để editor bấm Hoàn tác, rồi tự chạy <code>audit</code> trên phần vừa thay đổi (so với bản sao lưu) và gắn các cảnh báo vào câu trả lời. Editor bấm Dừng giữa chừng thì project cũng được đưa về bản sao lưu; server tắt khi đang chạy thì lần khởi động sau sẽ đưa về.</p>
+<p class="src">Nguồn: <code>app/src/chat.js</code> (<code>settleDraft</code>, <code>finish</code>, <code>runDraftAudit</code>)</p></div></li>
+<li><b>6</b><div><h4>Editor xem kết quả <span class="who wh">Người</span></h4>
+<p>Editor mở CapCut xem, bấm Hoàn tác nếu không ưng, hoặc nhắn tiếp. Lượt sau agent tiếp đúng phiên cũ.</p>
+<p class="src">Nguồn: <code>app/src/chat.js</code> (<code>restoreBackup</code>, <code>spawnTurn</code>)</p></div></li>
+</ol>
+
+<h2 id="thuat-ngu">3. Thuật ngữ</h2>
+<dl class="terms">
+<dt>A-roll</dt><dd>Cảnh chính: người nói trước camera. Lời nói trong A-roll là trục thời gian của video.</dd>
+<dt>B-roll</dt><dd>Cảnh chèn: sản phẩm, thao tác, không gian, phủ lên trong lúc người dẫn nói.</dd>
+<dt>Giọng đọc</dt><dd>File ghi âm lời đọc riêng (voiceover). Khi giọng đọc chạy, hình là B-roll và tiếng A-roll tắt.</dd>
+<dt>Style, skill</dt><dd>Một bộ quy tắc dựng của một kênh hoặc khách (thư mục trong <code>app/skills/</code>): <code>SKILL.md</code> hướng dẫn, <code>style.md</code> mô tả phong cách, font, SFX, nhạc, logo và thư viện hàm Python để đặt chữ, hình, âm thanh đúng kiểu đó.</dd>
+<dt>Glossary</dt><dd>Danh sách tên riêng, mã sản phẩm, giá phải viết đúng. Whisper có thể nghe sai nên agent dùng danh sách này khi viết chữ.</dd>
+<dt>Agent</dt><dd>Claude Code hoặc Gemini chạy trên máy chủ, tự đọc file, chạy lệnh Python, Node, ffmpeg. Mỗi order có một phiên (session) riêng; lượt sửa tiếp đúng phiên đó nên agent nhớ những gì đã làm.</dd>
+<dt>Worker</dt><dd>Phần của server lấy order từ hàng chờ, chạy tiền xử lý, gọi agent, rồi kiểm tra kết quả (<code>app/src/worker.js</code>).</dd>
+<dt>Draft CapCut</dt><dd>File JSON chứa timeline của một project CapCut (<code>draft_content.json</code>). Sửa file này là sửa project.</dd>
+<dt>Whisper</dt><dd>Mô hình chuyển giọng nói thành chữ, kèm thời điểm của từng từ.</dd>
+<dt>Onset</dt><dd>Thời điểm tiếng nói thật sự bắt đầu và dừng, đo theo âm lượng (to hơn -35 dB). Mốc của Whisper hay lệch 0.3–0.5 giây nên cắt giọng theo onset để không cụt chữ hoặc dính tiếng thừa.</dd>
+<dt>Take lặp, nói vấp</dt><dd>Một câu được nói lại nhiều lần, hoặc nói vấp giữa chừng. Tiền xử lý gắn nhãn gợi ý để agent chọn lần nói tốt nhất.</dd>
+<dt>Ảnh lưới (grid), catalog</dt><dd><code>catalog.json</code> liệt kê mọi clip B-roll kèm thời lượng, độ nét, độ rung. Ảnh lưới là 8 khung hình của một clip ghép vào một ảnh, có ghi giây, để agent “xem” clip mà không phải mở video.</dd>
+<dt>prep_summary.md</dt><dd>Bản tóm tắt tiền xử lý agent đọc đầu tiên: danh sách nguồn, lời thoại theo câu có mốc và nhãn, đường dẫn ảnh, lệnh cần chạy.</dd>
+<dt>broll_index.json</dt><dd>Bảng agent tự viết sau khi xem ảnh lưới: mỗi clip B-roll quay gì, chia đoạn, đoạn nào dùng được.</dd>
+<dt>storyboard.json</dt><dd>Kịch bản dựng: thông điệp, người xem và danh sách nhịp theo thứ tự phát. Mỗi nhịp có vai trò, lời nói, ý đồ, chữ trên màn hình, cảnh B-roll và cảnh dự phòng.</dd>
+<dt>storyboard.py</dt><dd>Script kiểm tra <code>broll_index.json</code> và kịch bản bằng code: mọi clip đã có chỉ mục, lời khớp transcript, cảnh nằm trong đoạn dùng được, nhịp cuối là kêu gọi. Đạt thì in <code>STORYBOARD OK</code> và chụp ảnh từng nhịp cho trang duyệt.</dd>
+<dt>Hook, CTA</dt><dd>Hook là câu mở đầu giữ chân người xem trong vài giây đầu. CTA (call to action) là lời kêu gọi ở cuối: mua, nhắn tin, theo dõi.</dd>
+<dt>plan.py</dt><dd>Script Python agent viết cho từng order, gọi hàm của skill để mô tả toàn bộ bản dựng. Chạy nó sinh ra <code>plan.json</code>.</dd>
+<dt>plan.json</dt><dd>Bản dựng duy nhất của order (<code>capcut/plan.json</code>): mọi đoạn cắt, B-roll, chữ, đồ hoạ, SFX, nhạc, mỗi thứ một mục với thời gian và vị trí. Video demo, project CapCut và web editor đều đọc từ file này.</dd>
+<dt>write_plan()</dt><dd>Hàm cuối của <code>plan.py</code> (trong <code>plancore.py</code>): chạy kiểm tra, chuẩn hoá âm thanh rồi ghi <code>plan.json</code>, in các dòng cảnh báo.</dd>
+<dt>audit.py, [WARN]</dt><dd>Bộ kiểm tra tự động trên <code>plan.json</code>. Mỗi lỗi in một dòng <code>[WARN]</code>, ví dụ khung đen, chữ tràn, chữ đè mặt, chữ chìm nền, SFX chồng, giọng người khác lọt vào.</dd>
+<dt>Vùng an toàn (safe zone)</dt><dd>Phần khung hình không bị giao diện TikTok, Reels che (tên kênh, nút bấm bên phải, chú thích phía dưới). Chữ phải nằm trong vùng này.</dd>
+<dt>LUFS</dt><dd>Đơn vị đo độ to cảm nhận của âm thanh. Đưa giọng về -14.5 LUFS và nhạc về -26.5 LUFS giúp mọi video nghe to đều nhau và nhạc không lấn giọng.</dd>
+<dt>style_profile, [LỆCH]</dt><dd><code>style_profile.json</code> là các số đo phong cách lấy từ video hoặc project mẫu (nhịp cắt, cỡ chữ, vị trí, số SFX…). Lệnh <code>check</code> so bản dựng với các số đo đó, cho điểm trên 100 và in <code>[LỆCH]</code> ở chỗ khác mẫu.</dd>
+<dt>preview.py</dt><dd>Vẽ ảnh tĩnh các lớp của <code>plan.json</code> lên khung hình thật, kèm vạch vùng an toàn, để soát bố cục trước khi render.</dd>
+<dt>render.mjs, Remotion</dt><dd>Remotion là thư viện dựng video bằng React. <code>render.mjs</code> dùng nó để render <code>plan.json</code> thành <code>demo.mp4</code> (1080x1920, 30 fps), kèm ảnh QA tại mọi nhát cắt và lần chữ xuất hiện, và bản xem nhẹ <code>demo_qa.mp4</code> (480p).</dd>
+<dt>HyperFrames</dt><dd>Công cụ viết đồ hoạ động bằng HTML rồi render thành video. Ở đây chỉ dùng làm clip đồ hoạ lẻ chèn vào plan, không dùng để dựng cả video.</dd>
+<dt>capcut.mjs build</dt><dd>Chuyển <code>plan.json</code> thành project CapCut, trong đó từng đoạn, chữ, đồ hoạ, âm thanh là một lớp sửa được. Server cài project này vào CapCut khi CapCut đóng.</dd>
+<dt>versions/</dt><dd>Thư mục lưu các bản trước của order (demo, project CapCut, <code>plan.py</code>, <code>storyboard.json</code>), tối đa 10 bản, để quay về từ trang order.</dd>
+<dt>Web editor</dt><dd>Trình chỉnh sửa trên web: xem trước <code>plan.json</code>, tự sửa chữ, vị trí, cảnh, nhạc, rồi xuất MP4.</dd>
+<dt>roles.json</dt><dd>Trong chat CapCut: file agent ghi để chia clip của project thành A-roll, giọng đọc, B-roll (thay cho việc người đặt chia ở form order).</dd>
+<dt>prep, apply</dt><dd>Hai lệnh của <code>capcut-draft.mjs</code>. <code>prep</code> chạy tiền xử lý như order trên nguồn của project. <code>apply</code> đưa <code>plan.json</code> vào project CapCut của editor, ẩn các lớp có sẵn.</dd>
+<dt>timeline, clone, hide, audit</dt><dd>Các lệnh sửa project CapCut của <code>capcut-draft.mjs</code>: in timeline, nhân bản một đoạn mẫu sang chỗ mới (giữ font, màu, animation), ẩn đoạn thay vì xoá, và chạy bộ kiểm tra như order trên project.</dd>
+<dt>editor-notes</dt><dd>Ghi chú thói quen dựng theo từng khách: <code>chung.md</code> cho mọi khách, các file khác cho từng khách. Bản mẫu nằm ở <code>app/editor-notes/</code>, được chép một lần sang <code>data/editor-notes/</code>; bản trong <code>data/</code> là bản agent đọc và tự ghi thêm khi học được thói quen mới của editor.</dd>
+<dt>Hoàn tác</dt><dd>Nút trong chat đưa project về bản sao lưu trước lượt sửa của agent.</dd>
+</dl>
+</main>
+</body>
+</html>
