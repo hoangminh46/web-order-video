@@ -1020,7 +1020,7 @@ def learn_project(project_dirs, out_dir, skill_id, label="", hint="", video_path
             "adminLabel": display_label,
             "hint": style_hint,
             "capcutMode": "plan",
-            "allowWebImages": False,
+            "allowWebImages": True,
             "promptNote": "",
             "learnedFrom": analysis["projectName"],
             **({"learnedHash": learned_hash} if learned_hash else {}),

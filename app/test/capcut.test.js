@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { buildDraft, capcutFontScale, caseOf, draftFileName, forCapcut, installedDraftFile, installStage, planWarnings, projectName, seedPlan, stageDraft, stagedDraftFile, validatePlan } from '../src/capcut.js';
-import { buildArgs, buildPrompt } from '../src/claude.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt } from '../src/claude.js';
 import { adminStylesMap } from '../src/skills.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
@@ -179,13 +179,16 @@ test('a project installs through a junction, as the CapCut folder can be one', {
   assert.ok(entry.draft_fold_path.includes('/link/Qua junction'), 'the index keeps the path CapCut uses');
 });
 
-test('only orders on web-image-enabled skills may search the web for images', () => {
+test('orders may search the web, only when the user asks, unless their skill switched it off', () => {
   const tempSkills = fs.mkdtempSync(path.join(os.tmpdir(), 'capcut-skills-'));
   try {
     fs.mkdirSync(path.join(tempSkills, 'web-on'));
     fs.writeFileSync(path.join(tempSkills, 'web-on', 'skill.json'), JSON.stringify({ id: 'web-on', enabled: true, allowWebImages: true, capcutMode: 'native' }));
     fs.mkdirSync(path.join(tempSkills, 'web-off'));
     fs.writeFileSync(path.join(tempSkills, 'web-off', 'skill.json'), JSON.stringify({ id: 'web-off', enabled: true, allowWebImages: false, capcutMode: 'native' }));
+
+    fs.mkdirSync(path.join(tempSkills, 'web-default'));
+    fs.writeFileSync(path.join(tempSkills, 'web-default', 'SKILL.md'), '---\nname: web-default\nenabled: true\n---\n');
 
     const run = (style, client_id = null) => {
       const order = { id: 9, title: 'X', style, client_id, brief: '' };
@@ -200,7 +203,13 @@ test('only orders on web-image-enabled skills may search the web for images', ()
     assert.equal(owner.blocked, '');
     assert.ok(owner.args.includes('--dangerously-skip-permissions'));
     assert.ok(owner.args.includes(tempSkills));
-    assert.ok(owner.prompt.includes('Được tìm ảnh'));
+    assert.match(owner.prompt, /CHỈ tìm khi người dùng yêu cầu rõ/);
+    for (const style of ['web-default', 'auto', 'basic']) {
+      assert.equal(run(style).blocked, '', `${style}: on by default`);
+      assert.ok(run(style).prompt.includes('fetch_asset.py'), style);
+    }
+    const revision = buildRevisionPrompt({ id: 9, title: 'X', style: 'web-default', session_id: 's' }, [], 'C:/data/orders/9/output', 'Tìm video', { skillsDir: tempSkills });
+    assert.ok(revision.includes('fetch_asset.py'), 'a resumed session hears the rule too');
     assert.equal(run('web-on', 3).blocked, '', 'an order made by another account gets the same rights');
     const other = run('web-off', null);
     assert.equal(other.blocked, 'WebSearch,WebFetch');
@@ -553,6 +562,40 @@ test('text background sets check_flag bit 16, writes style shadows, clears missi
 
     // Beauty was removed: old plans and templates that still carry it get no face effect.
     assert.equal(draft.materials.effects.filter((e) => e.type === 'figure').length, 0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('fetch_asset keeps sharp videos only, tells a video from a playlist and draws the sheet to check for text', (t) => {
+  const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? (process.platform === 'win32' ? 'python' : 'python3');
+  if (spawnSync('ffmpeg', ['-version']).error) return t.skip('ffmpeg not installed');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fetch-asset-'));
+  try {
+    const make = (name, filter) => spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', filter, '-c:v', 'libx264', '-preset', 'ultrafast', path.join(tmp, name)]);
+    make('sharp.mp4', 'testsrc2=s=1080x1920:d=1:r=10');
+    make('enlarged.mp4', 'testsrc2=s=270x480:d=1:r=10,scale=1080:1920:flags=bicubic');
+    make('small.mp4', 'testsrc2=s=720x1280:d=1:r=10');
+    const code = `import json, sys
+sys.path.insert(0, sys.argv[1])
+import fetch_asset as fa
+out = {"playlist": fa.video_ext(b"#EXTM3U\\n#EXT-X-V"), "mp4": fa.video_ext(open("sharp.mp4", "rb").read(16))}
+for n in ("sharp", "enlarged", "small"):
+    try:
+        out[n] = fa.check_video(n + ".mp4", "sheets/" + n + ".jpg")["dw"]
+    except SystemExit as e:
+        out[n] = str(e)
+print(json.dumps(out))`;
+    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'scripts', 'skillkit')], { cwd: tmp, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.playlist, null);
+    assert.equal(out.mp4, '.mp4');
+    assert.equal(out.sharp, 1080);
+    assert.ok(fs.existsSync(path.join(tmp, 'sheets', 'sharp.jpg')));
+    assert.match(out.enlarged, /Blurred or enlarged/);
+    assert.match(out.small, /Too small/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -100,9 +100,9 @@ Mọi style đều phải xuất project CapCut, trong đó mỗi đoạn cắt,
 - Hiệu ứng CapCut không dựng lại được (3D, hạt, chữ viết tay) sẽ là một clip riêng, chỉnh được vị trí và thời gian chứ không sửa được bên trong. Báo cáo của Claude liệt kê các phần này.
 - Project trỏ tới file trong thư mục order. Xoá order sẽ làm project báo thiếu media.
 
-## Ảnh từ internet
+## Ảnh và video từ internet
 
-Order thuộc các style được bật quyền `allowWebImages` được tìm và tải ảnh sản phẩm, sticker trên mạng (`WebSearch`, `WebFetch`), và báo cáo liệt kê nguồn ảnh. Các style khác không có quyền này.
+Mọi skill mặc định được tìm ảnh, video, sticker trên mạng (`WebSearch`, `WebFetch`); bỏ chọn ở trang Skill (`web_images: false`) để tắt. AI chỉ tìm ảnh và video khi người dùng yêu cầu trong order, góp ý sửa hoặc tin nhắn. `scripts/skillkit/fetch_asset.py` loại file nhỏ hoặc mờ, AI xem hình để loại file có chữ, tên kênh hay watermark đè lên, và báo cáo liệt kê nguồn. Chỉ tải được link trực tiếp tới file, không tải từ YouTube hay TikTok.
 
 ## Tốc độ
 
@@ -145,7 +145,7 @@ Cả ba runner đều chạy không giới hạn quyền, vì các skill edit c�
 - Claude: `claude -p --dangerously-skip-permissions`
 - Gemini: `--dangerously-skip-permissions`
 
-Ngoại lệ duy nhất: Claude chỉ được dùng `WebSearch`/`WebFetch` ở order có skill bật tìm ảnh web; các order khác bị chặn hai công cụ này bằng `--disallowedTools`.
+Ngoại lệ duy nhất: order có skill đã tắt tìm trên internet thì Claude bị chặn `WebSearch`/`WebFetch` bằng `--disallowedTools`.
 
 Agent có thể chạy mã tuỳ ý trên máy, nên hãy giữ mật khẩu cẩn thận và chỉ duyệt order bạn đã đọc.
 

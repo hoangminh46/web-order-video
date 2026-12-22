@@ -24,13 +24,23 @@ Tên hiệu ứng, chuyển cảnh, tiếng trong skill có thể là tên trong
 - `onset.py`: in âm lượng và cao độ giọng của `work/audio.wav` theo bước 0.05s quanh điểm cắt (`giây:dB/Hz`; giọng nói khoảng -35 dB trở lên; cao độ đổi hẳn trước một khoảng lặng ngắn = người khác nói, ví dụ người quay hô "quay"). Mốc từ của Whisper có thể sớm 0.3–0.5s, nên đặt điểm đầu và cuối theo `onset_s`/`onset_e` trong `transcript.json` hoặc theo `onset.py`. **Gộp toàn bộ các mốc cần kiểm tra vào 1 lệnh `onset.py` duy nhất** thay vì gọi lẻ từng mốc.
 - `preview.py`: vẽ ảnh tĩnh `preview_*.jpg` của `capcut/plan.json` trên khung hình thật, kèm vạch Safe-Zone (`y=285..1620`, cột nút bấm bên phải `x>945`). Vì đọc `plan.json`, ảnh này cũng thấy các chỗ người dùng đã sửa trên web.
 - `scan_zones.py`: đo độ sáng, vùng trống và vị trí người nói trên khung hình thật, để chọn chỗ đặt chữ và kiểm tra độ tương phản.
-- `fetch_asset.py`: tải ảnh sản phẩm / sticker từ internet qua `https` vào `work/assets/web/` và ghi nguồn vào `sources.csv` (dùng cho skill bật `allowWebImages: true`).
+- `fetch_asset.py`: tải ảnh, video, sticker từ internet qua `https` vào `work/assets/web/` và ghi nguồn vào `sources.csv`. Xem mục "Ảnh và video từ internet".
 - `layouts/`: thư viện bố cục dùng chung, skill nào cũng gọi được. Đọc `layouts/editorial.md` hoặc `layouts/glass.md` trước khi dùng. Bố cục chưa có trong thư viện thì tự dựng bằng `Plan` riêng cho video đó và nêu trong báo cáo.
   - `editorial.py` (ảnh mẫu: `editorial_sheet.jpg`): hộp đỏ góc vuông `bar`, hai tầng `stack`, một hàng `inline`, chữ trần tự đổi đen/trắng `clean`, con số mở đầu `hook_number`, chữ kiểu poster `poster_words` / `poster_stat` / `poster_spec`, bìa 3 frame `cover`, `montage`, `outro_shots`.
   - `glass.py`: phụ đề `sub`, từ khoá `title`, `sticker`, viên kính `pill`, thẻ kính `card`, gạch bỏ `strike`, ảnh sản phẩm `product`, bìa có người nói `cover`.
   - Dùng một bộ: `from layouts.editorial import *` và kết thúc bằng `finish()` của bộ đó.
   - Trộn: giữ `finish()` của bộ chính (hoặc của `Plan`), thêm `from layouts import glass` rồi gọi `glass.pill(...)`. Từ bộ phụ chỉ lấy các mảnh chữ, sticker, kính và SFX; bìa, B-roll, nhạc dùng của bộ chính. Bộ phụ cần template chung (`SHARED_TPL`).
 - `extract_motion.py`: bổ sung animation chữ và transition từ các project CapCut trên máy vào mẫu hiệu ứng chung (`--tpl <SHARED_ASSETS_DIR>/capcut/tpl.json`). Chỉ chạy khi người dùng yêu cầu.
+
+## Ảnh và video từ internet
+Chỉ khi người dùng yêu cầu rõ và skill không tắt (`web_images: false`). Chưa yêu cầu thì không tự tìm, không tự chèn hay thay cảnh; thiếu cảnh thì nêu trong báo cáo.
+- Tìm bằng `WebSearch`, rồi chạy trong `work/`: `python "<SKILLKIT>/fetch_asset.py" URL NAME --note "trang nguồn, giấy phép"`. URL là link `https` trỏ thẳng tới file ảnh hoặc file `.mp4`/`.mov`/`.webm`, không phải trang xem. Video ưu tiên kho miễn phí có link tải thẳng (Mixkit, Pexels, Pixabay, Wikimedia Commons). Không tải được từ YouTube, TikTok, Facebook: nhờ người dùng gửi file.
+- **Nét:** script từ chối ảnh cạnh dài dưới 1000 px, video cạnh ngắn dưới 1080 px, và file mờ hoặc bị phóng to. Bị từ chối thì tìm file khác, không hạ `--min` để lách. Lấy bản lớn nhất trang có. Mắt nhìn thấy mờ, vỡ hạt, rung thì vẫn bỏ.
+- **Không có chữ đè:** mở xem từng ảnh, và ảnh lưới 9 khung mà script in ra với video. Bỏ file có tên kênh, @tài khoản, caption, phụ đề, logo, watermark, giá hay chữ khuyến mãi chèn lên hình. Chữ in sẵn trên chính sản phẩm (tên hãng trên máy, trên vỏ hộp) thì được. Không cắt cúp hay làm mờ để giấu chữ: tìm file khác.
+- Với video, trích thêm khung ở đúng đoạn định dùng để chắc chữ không hiện giữa hai khung của ảnh lưới.
+- Trong order, video tải về được đánh số nối vào `broll/catalog.json` (script in `B-roll clip #N`): thêm mục cho số đó vào `broll_index.json` rồi dùng như B-roll khác. Video bị loại thì ghi `ok: false`.
+- Đúng sản phẩm, model, màu đang được nói tới. Ưu tiên nguồn có giấy phép mở và ảnh báo chí của hãng; không nói là được dùng tự do trừ khi trang nguồn ghi vậy.
+- Tìm không ra file đạt thì không dùng, và nói rõ trong báo cáo.
 
 ## Bước 0: Đọc dữ liệu tiền xử lý
 Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip nối liền, là đồng hồ gốc của cả bản dựng), `transcript.json` (Whisper, kèm `onset_s → onset_e` ở ngưỡng -35 dB), `sheet_*.jpg`, `broll/catalog.json`, `broll/quality.json`, `broll/sheet_*.jpg` và `broll/strip_*.jpg`. Đã biết skill thì hệ thống cũng đã tạo khung `work/plan.py` và `work/style.json` (màu và thông số ở phần đầu của skill). Tự chọn skill thì chạy trong `work/`: `node "<SKILLKIT>/../skill.mjs" use <mã skill>`.
@@ -75,7 +85,7 @@ Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip
 Báo cáo theo mẫu trong prompt. Nêu:
 - độ dài video;
 - các chữ phải đoán, và mọi giá, tên sản phẩm, điều kiện đã dùng;
-- mọi ảnh tải từ internet, kèm nguồn;
+- mọi ảnh, video tải từ internet, kèm nguồn;
 - các `[WARN]` còn lại;
 - việc người dùng còn phải tự làm trong CapCut.
 

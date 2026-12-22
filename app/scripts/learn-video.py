@@ -265,7 +265,7 @@ def learn(videos, out_dir, skill_id, label="", hint="", enabled=False, learned_h
     if not os.path.isfile(meta_file):
         with open(meta_file, "w", encoding="utf-8") as f:
             json.dump({"id": skill_id, "enabled": bool(enabled), "adminLabel": display_label, "hint": style_hint,
-                       "capcutMode": "plan", "allowWebImages": False, "promptNote": "", "learnedFrom": f"video: {names}",
+                       "capcutMode": "plan", "allowWebImages": True, "promptNote": "", "learnedFrom": f"video: {names}",
                        **({"learnedHash": learned_hash} if learned_hash else {})}, f, ensure_ascii=False, indent=2)
 
     def rel(p):

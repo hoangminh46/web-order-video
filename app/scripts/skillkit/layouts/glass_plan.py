@@ -13,7 +13,7 @@ from layouts.glass import *
 
 A, B, D = "IMG_0109.MOV", "IMG_0113.MOV", "IMG_0118.MOV"   # names from clips.json, in shooting order
 BR = "<B-roll folder>/"                                    # or full paths from broll/catalog.json
-PRODUCT_IMG = "<product photo: the user's, or fetch_asset.py>"
+PRODUCT_IMG = "<product photo: the user's, a sharp frame of the footage, or fetch_asset.py if the user asked for web photos>"
 NAME = "iPhone 15\nPro Max"
 
 # --- A-roll: (raw start, raw end, zoom [(seconds into the piece, scale)], options)

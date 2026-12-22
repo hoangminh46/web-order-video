@@ -3698,7 +3698,8 @@ function renderSkillEditor(detail, { layouts, fonts }, onSaved, onDiscard) {
     section('Nhận diện', 'AI đọc phần này để nhận ra khách và tự chọn đúng skill.',
       field('Tên skill', adminLabel),
       field('Khách nào, video nào thì dùng', hint),
-      h('label', { class: 'check-row' }, allowWebImages, h('span', {}, 'Cho phép tìm ảnh, sticker trên internet'))),
+      h('label', { class: 'check-row' }, allowWebImages, h('span', {}, 'Cho phép tìm ảnh, video, sticker trên internet')),
+      h('p', { class: 'muted small' }, 'AI chỉ tìm ảnh và video khi bạn yêu cầu trong order, góp ý sửa hoặc tin nhắn.')),
     section('Chữ và màu', 'Màu mặc định của skill. Khi gửi order vẫn đổi riêng được.',
       h('div', { class: 'skill-editor-grid' },
         detail.learnedLayout

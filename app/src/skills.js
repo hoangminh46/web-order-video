@@ -167,7 +167,8 @@ function normalizeSkill(id, dir) {
     adminLabel: String(fm.label || meta?.adminLabel || fm.name || id).trim(),
     hint: String(meta?.hint ?? fm.description ?? '').trim(),
     capcutMode,
-    allowWebImages: fm.web_images !== undefined ? fm.web_images === 'true' : Boolean(meta?.allowWebImages),
+    // On unless the editor switched it off.
+    allowWebImages: fm.web_images !== undefined ? fm.web_images !== 'false' : meta?.allowWebImages !== false,
     promptNote: String(fm.note ?? meta?.promptNote ?? '').trim(),
     learnedFrom: meta?.learnedFrom ? String(meta.learnedFrom) : null,
     colors: normalizeColors(fm, meta?.colors),
