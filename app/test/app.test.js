@@ -681,11 +681,11 @@ test('the macOS file dialog script prints every chosen path', { skip: process.pl
     const files = ['cảnh một.mp4', 'canh hai.mp4'].map((n) => path.join(dir, n));
     for (const f of files) fs.writeFileSync(f, 'x');
     // Nobody can click on a test machine: the dialog's answer is given, or its cancel error raised.
-    const run = (answer) => spawnSync('osascript', macPickArgs('T', true).map((l) => l.replace(/\(choose file .*\)$/, answer)), { encoding: 'utf8' });
-    const picked = run(`{${files.map((f) => `(POSIX file "${f}") as alias`).join(', ')}}`);
+    const run = (answer) => spawnSync('osascript', macPickArgs('T', true).map((l) => l.replace(/^set picked to \(choose file .*\)$/, answer)), { encoding: 'utf8' });
+    const picked = run(`set picked to {${files.map((f) => `(POSIX file "${f}") as alias`).join(', ')}}`);
     assert.equal(picked.status, 0, picked.stderr);
     assert.deepEqual(picked.stdout.trim().split('\n').map((f) => f.normalize('NFC')), files.map((f) => f.normalize('NFC')));
-    const cancelled = run('(error number -128)');
+    const cancelled = run('error number -128');
     assert.equal(cancelled.status, 0, cancelled.stderr);
     assert.equal(cancelled.stdout.trim(), '');
     for (const real of [true, false]) {
