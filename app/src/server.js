@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 import { SHARED_ASSETS } from './editor.js';
-import { restoreMovedAssets } from './moved-assets.js';
+import { seedSkills } from './skills.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENV_FILE = path.join(ROOT, '.env');
@@ -52,13 +52,7 @@ await new Promise((resolve) => {
   probe.listen(config.port, config.host, () => probe.close(resolve));
 });
 
-try {
-  const back = restoreMovedAssets({ ...config, sharedDir: SHARED_ASSETS });
-  if (back.length) console.log(`Đã nối lại ${back.length} file media cho các project CapCut và order cũ.`);
-} catch (err) {
-  console.error(`Không nối lại được media cho project cũ: ${err.message}`);
-}
-
+seedSkills(config.skillsDir, { dataDir: config.dataDir });
 const { app, close } = createApp(config);
 const server = app.listen(config.port, config.host, () => {
   console.log(`Web Order Video: http://${config.host}:${config.port}`);

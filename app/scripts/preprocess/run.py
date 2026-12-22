@@ -364,14 +364,10 @@ def main():
         run_cmd(["node", capcut_tool, "seed", capcut_dir, *a_roll], cwd=order_dir)
 
     progress(14, "Tách audio, giọng đọc và khung hình A-roll" if voice else "Tách audio và khung hình A-roll")
-    plan_tpl = os.path.join(skill_dir, "scripts", "plan_template.py") if skill_dir else ""
-    skill_scripts = os.path.join(skill_dir, "scripts") if skill_dir else ""
     if not os.path.exists(os.path.join(work_dir, "clips.json")):
         cmd = [PY, os.path.join(HERE, "prepare_media.py"), "--drafts-dir", capcut_dir, "--project", "order"]
         if voice:
             cmd += ["--voice", *voice] + ([] if a_roll else ["--voice-only"])
-        if plan_tpl and os.path.exists(plan_tpl):
-            cmd += ["--plan-template", plan_tpl, "--scripts-dir", skill_scripts]
         run_cmd(cmd, cwd=work_dir)
 
     audio_wav = os.path.join(work_dir, "audio.wav")
@@ -544,14 +540,15 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
     kit = os.path.normpath(os.path.join(HERE, "..", "skillkit"))
     has_plan_py = os.path.exists(os.path.join(work_dir, "plan.py"))
     lines += [
-        *(["## 5. Tài nguyên của chính style đang dùng (ƯU TIÊN TUYỆT ĐỐI theo `style.md`)",
-           f"- Tài nguyên trong `{os.path.join(skill_dir, 'assets')}`: {', '.join(skill_assets) or '(xem mô tả trong SKILL.md / draft_analysis.json)'}"]
+        *(["## 5. Tài nguyên của chính style đang dùng (ưu tiên theo `SKILL.md`)",
+           (f"- Tài nguyên riêng trong `{os.path.join(skill_dir, 'assets')}`: {', '.join(skill_assets)}" if skill_assets
+            else f"- Lấy từ kho dùng chung `{shared_assets_dir}`.")]
           if skill_dir else ["## 5. Style", "- Chưa gắn style: theo style bạn chọn hoặc phần mẫu của editor, như hướng dẫn trong yêu cầu."]),
         "",
         f"## 6. Quy trình & lệnh chuẩn của hệ thống (chi tiết: `{os.path.join(kit, 'PIPELINE.md')}`)",
         (f"- Viết `work/plan.py` rồi chạy trong `work/`: `python plan.py` (ghi `{plan_json}`), sửa hết `[WARN]`."
-         if has_plan_py else f"- Viết `{plan_json}` theo đúng font, màu sắc, vị trí trong `style.md` của skill này." if skill_dir
-         else f"- Dựng bằng plan (không áp dụng khi dựng thẳng trong project CapCut): chép `scripts/plan_template.py` của style đã chọn thành `work/plan.py`, đổi `__SCRIPTS__` thành thư mục `scripts` của style đó, rồi chạy `python plan.py` trong `work/` (ghi `{plan_json}`) và sửa hết `[WARN]`."),
+         if has_plan_py else f"- Viết `{plan_json}` theo đúng font, màu sắc, vị trí trong `SKILL.md` của skill này." if skill_dir
+         else f"- Dựng bằng plan (không áp dụng khi dựng thẳng trong project CapCut): chạy trong `work/` lệnh `node \"{os.path.normpath(os.path.join(HERE, '..', 'skill.mjs'))}\" use <mã style đã chọn>` để có khung `plan.py` và thông số của style, viết lại các dòng rồi chạy `python plan.py` (ghi `{plan_json}`) và sửa hết `[WARN]`."),
         f"- Đo âm lượng quanh điểm cắt: `python \"{os.path.join(kit, 'onset.py')}\" <giây_đầu> <giây_cuối> ...`",
         f"- Kiểm tra `plan.json` (Safe-Zone, va chạm, tương phản, đè người, khoảng đen; `plan.py` tự chạy sẵn): `python \"{os.path.join(kit, 'audit.py')}\" \"{plan_json}\"`",
         f"- Ảnh xem trước plan trên khung hình thật (chạy trong `work/`, ghi `preview_*.jpg`): `python \"{os.path.join(kit, 'preview.py')}\" \"{plan_json}\"`",

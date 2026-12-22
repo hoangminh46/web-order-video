@@ -312,9 +312,9 @@ Skill học từ video mẫu `{names}` (`capcutMode: plan`), không có project 
 
 Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md` (đường dẫn in trong `work/prep_summary.md`): sửa `work/plan.py` (chép từ `scripts/plan_template.py`), chạy `python plan.py`, `preview.py`, `capcut.mjs build`, `render.mjs --draft`, tự duyệt và bàn giao. File này chỉ ghi phần riêng của `{skill_id}`.
 
-Đọc `references/style.md` (luật cố định phải giữ, `references/style_profile.json` là bản số) và xem các ảnh trong `references/` để bám nhịp cắt, bố cục và kiểu chữ của mẫu.
+Đọc phần luật ở dưới (luật cố định phải giữ, `references/style_profile.json` là bản số) và xem các ảnh trong `references/` để bám nhịp cắt, bố cục và kiểu chữ của mẫu.
 
-Mẫu là video đã xuất nên không có tên font, hiệu ứng hay file âm thanh gốc. Nếu mục chữ, font, chuyển cảnh trong `style.md` còn ghi "cần điền": trước khi viết `plan.py`, xem `references/reference_sheet*.jpg` và `references/frames/*.jpg` (2 giây đầu, đoạn kết, 3 frame trước và sau mỗi điểm cắt) rồi tự chọn font gần nhất trong kho dùng chung, cỡ chữ và vị trí `y` theo px trên canvas, màu hex, kiểu chuyển cảnh, có SFX và nhạc nền hay không. Đặt các lựa chọn đó vào `FONT`, `STYLE`, `SFX`, `BGM` của `work/plan.py`, và ghi trong báo cáo rằng font và hiệu ứng là bản gần đúng.
+Mẫu là video đã xuất nên không có tên font, hiệu ứng hay file âm thanh gốc. Nếu mục chữ, font, chuyển cảnh ở dưới còn ghi "cần điền": trước khi viết `plan.py`, xem `references/reference_sheet*.jpg` và `references/frames/*.jpg` (2 giây đầu, đoạn kết, 3 frame trước và sau mỗi điểm cắt) rồi tự chọn font gần nhất trong kho dùng chung, cỡ chữ và vị trí `y` theo px trên canvas, màu hex, kiểu chuyển cảnh, có SFX và nhạc nền hay không. Đặt các lựa chọn đó vào `FONT`, `STYLE`, `SFX`, `BGM` của `work/plan.py`, và ghi trong báo cáo rằng font và hiệu ứng là bản gần đúng.
 """
     with open(os.path.join(out_dir, "SKILL.md"), "w", encoding="utf-8") as f:
         f.write(skill_md)
@@ -333,15 +333,16 @@ import os
 import sys
 
 SKILL_DIR = {json.dumps(skill_dir_norm, ensure_ascii=False)}
-sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or os.path.abspath(os.path.join(SKILL_DIR, "..", "..", "scripts", "skillkit")))
+SKILLKIT = {json.dumps(os.path.join(os.path.dirname(os.path.abspath(__file__)), "skillkit").replace(chr(92), "/"), ensure_ascii=False)}
+sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or SKILLKIT)
 from plancore import *  # noqa: E402,F401,F403
 
 ROOTS = asset_roots(f"{{SKILL_DIR}}/assets")
-FONT = find_font(["SVN-Product Sans Bold.otf", "arial.ttf"], ROOTS)  # nearest font to the sample's, from references/style.md
+FONT = find_font(["SVN-Product Sans Bold.otf", "arial.ttf"], ROOTS)  # nearest font to the sample's, from SKILL.md
 BGM = {{}}  # name: find_asset(ROOTS, "music/<file>")
 SFX = {{}}  # name: find_asset(ROOTS, "sfx/<file>")
 
-# Text presets per role, read from the sample frames (references/style.md).
+# Text presets per role, read from the sample frames (SKILL.md).
 STYLE = {{
     # "keyword": dict(size=90, y=1250, color="#FFFFFF", font=FONT),
 }}

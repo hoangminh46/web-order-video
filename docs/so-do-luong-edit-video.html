@@ -274,7 +274,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <path class="lp" d="M170 1324H70V848H168" marker-end="url(#ap)"/>
 <text class="k" transform="rotate(-90 63 1086)" x="63" y="1086" text-anchor="middle">feedback → lượt sửa, tiếp phiên cũ</text>
 </svg>
-<figcaption>Lượt sửa bỏ qua bước 3–8 và quay thẳng về bước 9. “Làm lại từ đầu” đưa order về trạng thái chờ chạy, xoá phiên và cuộc trò chuyện sửa; người dùng có thể sửa order rồi bấm Chạy để đi lại từ bước 2. Mọi lượt bị dừng nếu chạy quá thời gian cho phép (mặc định 240 phút). Sơ đồ này là đường của skill chế độ “plan”: mọi skill hiện có trong <code>app/skills/</code> và mọi style học từ mẫu đều dùng chế độ này. Skill chế độ “native” (tự ghi project CapCut bằng script riêng, kể cả skill không khai báo chế độ) đi đường riêng ở bước 9–12; hiện không có skill nào như vậy.</figcaption>
+<figcaption>Lượt sửa bỏ qua bước 3–8 và quay thẳng về bước 9. “Làm lại từ đầu” đưa order về trạng thái chờ chạy, xoá phiên và cuộc trò chuyện sửa; người dùng có thể sửa order rồi bấm Chạy để đi lại từ bước 2. Mọi lượt bị dừng nếu chạy quá thời gian cho phép (mặc định 240 phút). Sơ đồ này là đường của skill chế độ “plan”: mọi skill đi kèm hệ thống và mọi style học từ mẫu đều dùng chế độ này. Skill chế độ “native” (tự ghi project CapCut bằng script riêng, kể cả skill không khai báo chế độ) đi đường riêng ở bước 9–12; hiện không có skill nào như vậy.</figcaption>
 </figure>
 
 <h3>Giải thích từng bước</h3>
@@ -292,7 +292,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <p class="src">Nguồn: <code>app/src/worker.js</code> (<code>tick</code>, <code>run</code>), <code>app/src/versions.js</code></p></div></li>
 
 <li><b>3</b><div><h4>Học style từ mẫu <span class="who wc">Code</span></h4>
-<p>Chỉ chạy khi chọn style “học từ mẫu” và style đó chưa học. Server đo các project CapCut hoặc video mẫu người đặt chọn (nhịp cắt, cỡ và vị trí chữ, số SFX, chuyển cảnh…) rồi tạo một skill mới kèm <code>style_profile.json</code>. Cùng bộ mẫu đã học trước đó thì dùng lại, không học lại. Nếu người đặt chọn lưu, style vào danh sách skill cho các order sau; không lưu thì chỉ dùng cho order này. Skill học được có sẵn <code>SKILL.md</code>, <code>style.md</code> và <code>plan_template.py</code> nên đi tiếp đúng quy trình như skill thường. Học style lỗi thì order báo lỗi và dừng.</p>
+<p>Chỉ chạy khi chọn style “học từ mẫu” và style đó chưa học. Server đo các project CapCut hoặc video mẫu người đặt chọn (nhịp cắt, cỡ và vị trí chữ, số SFX, chuyển cảnh…) rồi tạo một skill mới kèm <code>style_profile.json</code>. Cùng bộ mẫu đã học trước đó thì dùng lại, không học lại. Nếu người đặt chọn lưu, style vào danh sách skill cho các order sau; không lưu thì chỉ dùng cho order này. Skill học được có sẵn <code>SKILL.md</code> và <code>plan_template.py</code> nên đi tiếp đúng quy trình như skill thường. Học style lỗi thì order báo lỗi và dừng.</p>
 <p class="src">Nguồn: <code>app/src/worker.js</code> (đoạn <code>learnedStyleOf</code>), <code>app/src/skill-learner.js</code> (<code>learnStyleForOrder</code>), <code>app/scripts/learn-capcut.py</code>, <code>app/scripts/learn-video.py</code></p></div></li>
 
 <li><b>4</b><div><h4>Tiền xử lý <span class="who wc">Code</span></h4>
@@ -304,7 +304,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <p class="src">Nguồn: <code>app/src/worker.js</code> (<code>prepare</code>), <code>app/scripts/preprocess/run.py</code> và các script <code>prepare_media.py</code>, <code>transcribe_media.py</code>, <code>quality_media.py</code>, <code>stabilize_media.py</code>, <code>catalog_media.py</code>, <code>speech_slips.py</code></p></div></li>
 
 <li><b>5</b><div><h4>Agent đọc dữ liệu và hướng dẫn <span class="who wa">Agent</span></h4>
-<p>Server gửi agent một prompt gồm order, đường dẫn nguồn và các quy tắc. Agent đọc <code>prep_summary.md</code>, quy trình chung <code>PIPELINE.md</code>, <code>SKILL.md</code> và <code>style.md</code> của skill. Với style “tự động”, agent chọn skill đang bật nếu đúng ngành hoặc đúng khách, không thì dùng phong cách cơ bản, rồi tự chép <code>plan_template.py</code> của style đó thành <code>plan.py</code>. Prompt cũng nêu màu chữ người đặt chọn, quyền tìm ảnh trên mạng (chỉ skill được bật quyền này) và các quy tắc của bước 6–12.</p>
+<p>Server gửi agent một prompt gồm order, đường dẫn nguồn và các quy tắc. Agent đọc <code>prep_summary.md</code>, quy trình chung <code>PIPELINE.md</code>, <code>SKILL.md</code> của skill, hướng dẫn bố cục skill đó dùng và quy tắc chung <code>chung.md</code>. Với style “tự động”, agent chọn skill đang bật nếu đúng ngành hoặc đúng khách, không thì dùng phong cách cơ bản, rồi tự chép <code>plan_template.py</code> của style đó thành <code>plan.py</code>. Prompt cũng nêu màu chữ người đặt chọn, quyền tìm ảnh trên mạng (chỉ skill được bật quyền này) và các quy tắc của bước 6–12.</p>
 <p class="src">Nguồn: <code>app/src/claude.js</code> (<code>buildPrompt</code>), <code>app/scripts/skillkit/PIPELINE.md</code></p></div></li>
 
 <li><b>6</b><div><h4>Lập chỉ mục B-roll <span class="who wa">Agent</span></h4>
@@ -376,7 +376,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <g class="box h"><rect x="250" y="10" width="500" height="60" rx="10"/></g>
 <text class="num" x="266" y="33">1</text>
 <text class="t" x="500" y="34">Editor nhắn trong chat đã gắn project</text>
-<text class="s" x="500" y="54">Tin nhắn, file đính kèm · agent đọc ghi chú theo khách (editor-notes)</text>
+<text class="s" x="500" y="54">Tin nhắn, file đính kèm · agent đọc skill của khách và chung.md</text>
 <line class="ar" x1="500" y1="70" x2="500" y2="98" marker-end="url(#bh)"/>
 
 <g class="box c"><rect x="250" y="100" width="500" height="76" rx="10"/></g>
@@ -476,7 +476,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <h3>Giải thích từng bước</h3>
 <ol class="steps">
 <li><b>1</b><div><h4>Editor nhắn <span class="who wh">Người</span></h4>
-<p>Cuộc chat gắn với một thư mục project CapCut trên máy. Editor nhắn yêu cầu, có thể đính kèm ảnh, video, âm thanh. Agent luôn đọc <code>chung.md</code> trong editor-notes, rồi nhận ra khách qua tên project, chữ trên timeline, tên file để đọc thêm ghi chú của khách đó (ví dụ <code>namkhanh.md</code>). Khi các nguồn nói khác nhau, thứ tự ưu tiên là: lời editor ở lượt này → phần mẫu editor làm sẵn → ghi chú của khách → <code>chung.md</code> → mặc định của skill. Nhắn trong lúc agent đang chạy thì tin nhắn vào hàng chờ và được gửi khi lượt hiện tại xong. Project bị CapCut bản mới mã hoá thì không gắn được vào chat; project bị mã hoá sau khi đã gắn thì agent không đọc, không sửa được, chỉ hướng dẫn.</p>
+<p>Cuộc chat gắn với một thư mục project CapCut trên máy. Editor nhắn yêu cầu, có thể đính kèm ảnh, video, âm thanh. Agent luôn đọc quy tắc chung <code>chung.md</code>, rồi nhận ra khách qua tên project, chữ trên timeline, tên file để đọc skill của khách đó (ví dụ <code>namkhanh-01</code>), cùng file mà order dùng. Khi các nguồn nói khác nhau, thứ tự ưu tiên là: lời editor ở lượt này → phần mẫu editor làm sẵn → skill của khách → <code>chung.md</code> → mặc định của bố cục. Thấy thói quen mới thì agent chỉ đề xuất; editor đồng ý mới ghi vào skill. Nhắn trong lúc agent đang chạy thì tin nhắn vào hàng chờ và được gửi khi lượt hiện tại xong. Project bị CapCut bản mới mã hoá thì không gắn được vào chat; project bị mã hoá sau khi đã gắn thì agent không đọc, không sửa được, chỉ hướng dẫn.</p>
 <p class="src">Nguồn: <code>app/src/chat.js</code> (<code>sendMessage</code>, <code>buildFirstTurnPrompt</code>, <code>editorNotesDir</code>)</p></div></li>
 <li><b>2</b><div><h4>Sao lưu và ghi chú <span class="who wc">Code</span></h4>
 <p>Trước lượt, server chép file draft của project ra một bản sao lưu. Server cũng kèm ghi chú vào tin nhắn gửi agent: CapCut đang mở thì agent chỉ được đọc và trả lời (sửa lúc này sẽ bị CapCut ghi đè); editor vừa sửa tay trong CapCut thì agent phải đọc lại project và xem phần khác biệt (diff); thói quen dùng lại được thì agent ghi 1–3 dòng vào ghi chú của khách, hoặc <code>chung.md</code> nếu đúng cho mọi khách.</p>
@@ -510,7 +510,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <dt>B-roll</dt><dd>Cảnh chèn: sản phẩm, thao tác, không gian, phủ lên trong lúc người dẫn nói.</dd>
 <dt>Giọng đọc</dt><dd>File ghi âm lời đọc riêng (voiceover). Khi giọng đọc chạy, hình là B-roll và tiếng A-roll tắt.</dd>
 <dt>Phong cách cơ bản</dt><dd>Phong cách trung tính nằm trong lõi (<code>app/scripts/skillkit/basic/</code>): font Montserrat Bold, chữ trắng, phụ đề nền tối, cắt thẳng, nhạc và SFX tiết chế, không logo. Dùng khi không chọn skill hoặc không skill nào hợp.</dd>
-<dt>Style, skill</dt><dd>Skill là một bộ quy tắc phong cách của một editor, kênh hoặc khách (thư mục trong <code>app/skills/</code>): <code>SKILL.md</code> hướng dẫn, <code>style.md</code> mô tả phong cách. Font, SFX, nhạc, logo nằm trong kho chung <code>app/assets/shared/</code>; các hàm đặt chữ, hình nằm trong thư viện bố cục chung <code>app/scripts/skillkit/layouts/</code>, skill nào cũng dùng được.</dd>
+<dt>Style, skill</dt><dd>Skill là một bộ quy tắc phong cách của một editor, kênh hoặc khách gói trong một file <code>data/skills/&lt;tên&gt;/SKILL.md</code>. Editor sửa file này trên giao diện; order và trợ lý AI cùng đọc nó. Bản mẫu trong <code>app/skills/</code> chỉ được chép sang một lần, bản cũ sau mỗi lần sửa được giữ lại. Font, SFX, nhạc, logo nằm trong kho chung <code>app/assets/shared/</code>; các hàm đặt chữ, hình nằm trong thư viện bố cục chung <code>app/scripts/skillkit/layouts/</code>, skill nào cũng dùng được.</dd>
 <dt>Glossary</dt><dd>Danh sách tên riêng, mã sản phẩm, giá phải viết đúng. Whisper có thể nghe sai nên agent dùng danh sách này khi viết chữ.</dd>
 <dt>Agent</dt><dd>Claude Code hoặc Gemini chạy trên máy chủ, tự đọc file, chạy lệnh Python, Node, ffmpeg. Mỗi order có một phiên (session) riêng; lượt sửa tiếp đúng phiên đó nên agent nhớ những gì đã làm.</dd>
 <dt>Worker</dt><dd>Phần của server lấy order từ hàng chờ, chạy tiền xử lý, gọi agent, rồi kiểm tra kết quả (<code>app/src/worker.js</code>).</dd>
@@ -540,7 +540,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <dt>roles.json</dt><dd>Trong chat CapCut: file agent ghi để chia clip của project thành A-roll, giọng đọc, B-roll (thay cho việc người đặt chia ở form order).</dd>
 <dt>prep, apply</dt><dd>Hai lệnh của <code>capcut-draft.mjs</code>. <code>prep</code> chạy tiền xử lý như order trên nguồn của project. <code>apply</code> đưa <code>plan.json</code> vào project CapCut của editor, ẩn các lớp có sẵn.</dd>
 <dt>timeline, clone, hide, audit</dt><dd>Các lệnh sửa project CapCut của <code>capcut-draft.mjs</code>: in timeline, nhân bản một đoạn mẫu sang chỗ mới (giữ font, màu, animation), ẩn đoạn thay vì xoá, và chạy bộ kiểm tra như order trên project.</dd>
-<dt>editor-notes</dt><dd>Ghi chú thói quen dựng theo từng khách: <code>chung.md</code> cho mọi khách, các file khác cho từng khách. Bản mẫu nằm ở <code>app/editor-notes/</code>, được chép một lần sang <code>data/editor-notes/</code>; bản trong <code>data/</code> là bản agent đọc và tự ghi thêm khi học được thói quen mới của editor.</dd>
+<dt>chung.md</dt><dd>Quy tắc dựng dùng cho mọi khách, nằm ở <code>data/skills/chung.md</code>. Thói quen riêng của từng khách nằm ở mục “Thói quen đã học” cuối file skill của khách đó.</dd>
 <dt>Hoàn tác</dt><dd>Nút trong chat đưa project về bản sao lưu trước lượt sửa của agent.</dd>
 </dl>
 </main>

@@ -2,9 +2,13 @@
 
 Hệ thống có hai tầng:
 - **Lõi** (thư mục này và `scripts/preprocess/`): hiểu footage, kịch bản, tiền xử lý, cắt giọng, âm thanh, kiểm tra, render. Tự dựng được video mà không cần skill nào.
-- **Phong cách**: một skill trong `skills/` (cách dựng của một editor hoặc một khách). Không có skill hợp thì dùng phong cách cơ bản của lõi, `basic/`, cùng cấu trúc với một skill.
+- **Phong cách**: một skill, tức một file `SKILL.md` do editor viết và sửa. Không có skill hợp thì dùng phong cách cơ bản của lõi, `basic/`.
 
-Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ ghi phần riêng: phong cách, tài nguyên và các hàm đặt hình, chữ, âm thanh. Khi `SKILL.md` nói khác file này ở một bước, làm theo `SKILL.md`.
+Mọi skill đều đi theo quy trình này. Skill chỉ ghi phong cách: nhịp, chữ, màu, tiếng, bố cục hay dùng, điều cần tránh. Skill nói khác file này về **phong cách** thì theo skill. Các chuẩn kỹ thuật ở đây (hình không hở, chữ trong vùng an toàn, dấu tiếng Việt, cắt theo sóng âm, độ lớn âm thanh) áp dụng cho mọi skill.
+
+`chung.md` (đường dẫn trong prompt) là quy tắc chung của cả team; skill nói khác thì theo skill.
+
+Tên hiệu ứng, chuyển cảnh, tiếng trong skill có thể là tên trong thư viện CapCut (ví dụ `Fuwa`, `键盘按键音1`). Có trong kho dùng chung hoặc trong project thì dùng. Không có thì bỏ qua và nêu tên đó trong báo cáo, **không tự chọn tiếng khác thay thế**.
 
 `<SKILLKIT>` là thư mục chứa file này. `work/prep_summary.md` in sẵn đường dẫn tuyệt đối của mọi lệnh dưới đây.
 
@@ -21,7 +25,7 @@ Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ
 - `preview.py`: vẽ ảnh tĩnh `preview_*.jpg` của `capcut/plan.json` trên khung hình thật, kèm vạch Safe-Zone (`y=285..1620`, cột nút bấm bên phải `x>945`). Vì đọc `plan.json`, ảnh này cũng thấy các chỗ người dùng đã sửa trên web.
 - `scan_zones.py`: đo độ sáng, vùng trống và vị trí người nói trên khung hình thật, để chọn chỗ đặt chữ và kiểm tra độ tương phản.
 - `fetch_asset.py`: tải ảnh sản phẩm / sticker từ internet qua `https` vào `work/assets/web/` và ghi nguồn vào `sources.csv` (dùng cho skill bật `allowWebImages: true`).
-- `layouts/`: thư viện bố cục dùng chung, style nào cũng gọi được. Đọc chữ ký hàm trong file trước khi dùng.
+- `layouts/`: thư viện bố cục dùng chung, skill nào cũng gọi được. Đọc `layouts/editorial.md` hoặc `layouts/glass.md` trước khi dùng. Bố cục chưa có trong thư viện thì tự dựng bằng `Plan` riêng cho video đó và nêu trong báo cáo.
   - `editorial.py` (ảnh mẫu: `editorial_sheet.jpg`): hộp đỏ góc vuông `bar`, hai tầng `stack`, một hàng `inline`, chữ trần tự đổi đen/trắng `clean`, con số mở đầu `hook_number`, chữ kiểu poster `poster_words` / `poster_stat` / `poster_spec`, bìa 3 frame `cover`, `montage`, `outro_shots`.
   - `glass.py`: phụ đề `sub`, từ khoá `title`, `sticker`, viên kính `pill`, thẻ kính `card`, gạch bỏ `strike`, ảnh sản phẩm `product`, bìa có người nói `cover`.
   - Dùng một bộ: `from layouts.editorial import *` và kết thúc bằng `finish()` của bộ đó.
@@ -29,8 +33,8 @@ Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ
 - `extract_motion.py`: bổ sung animation chữ và transition từ các project CapCut trên máy vào mẫu hiệu ứng chung (`--tpl <SHARED_ASSETS_DIR>/capcut/tpl.json`). Chỉ chạy khi người dùng yêu cầu.
 
 ## Bước 0: Đọc dữ liệu tiền xử lý
-Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip nối liền, là đồng hồ gốc của cả bản dựng), `transcript.json` (Whisper, kèm `onset_s → onset_e` ở ngưỡng -35 dB), `sheet_*.jpg`, `broll/catalog.json`, `broll/quality.json`, `broll/sheet_*.jpg` và `broll/strip_*.jpg`. Nếu skill có `scripts/plan_template.py` thì hệ thống cũng đã chép nó thành `work/plan.py`.
-- Đọc `work/prep_summary.md`, rồi xem các ảnh được liệt kê. Nếu đã có `broll/grids/clip_NNN.jpg` thì **không** đọc thêm `broll/sheet_*.jpg` / `broll/strip_*.jpg`; nếu đã có `work/plan.py` thì **không** đọc thêm `scripts/plan_template.py`; khi cần mốc từng từ thì đọc thẳng `work/words.txt` thay vì viết script lọc `transcript.json`.
+Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip nối liền, là đồng hồ gốc của cả bản dựng), `transcript.json` (Whisper, kèm `onset_s → onset_e` ở ngưỡng -35 dB), `sheet_*.jpg`, `broll/catalog.json`, `broll/quality.json`, `broll/sheet_*.jpg` và `broll/strip_*.jpg`. Đã biết skill thì hệ thống cũng đã tạo khung `work/plan.py` và `work/style.json` (màu và thông số ở phần đầu của skill). Tự chọn skill thì chạy trong `work/`: `node "<SKILLKIT>/../skill.mjs" use <mã skill>`.
+- Đọc `work/prep_summary.md`, rồi xem các ảnh được liệt kê. Nếu đã có `broll/grids/clip_NNN.jpg` thì **không** đọc thêm `broll/sheet_*.jpg` / `broll/strip_*.jpg`; khi cần mốc từng từ thì đọc thẳng `work/words.txt` thay vì viết script lọc `transcript.json`.
 - Câu nào trong `prep_summary.md` có `[GIỌNG NGƯỜI KHÁC]`, `[TIẾNG KHÔNG RÕ LỜI]` hoặc `[NGHI VẤP/NÓI LẠI]`: trước khi dùng `onset_s`/`onset_e` của câu đó, chạy `onset.py` quanh điểm đầu và điểm cuối (gộp chung 1 lệnh) để chắc điểm cắt không dính tiếng hay giọng người khác.
 - **Không** chạy lại tiền xử lý, không tạo `.venv`, không `pip install`, không quét ổ đĩa tìm font, SFX hay nhạc.
 - Bỏ shot bị đánh dấu `[SHAKY]` hoặc `[SOFT]`, trừ khi nhìn sheet hay strip thấy vẫn đạt. Dùng đường dẫn đầy đủ lấy từ `catalog.json`.
@@ -74,11 +78,20 @@ Báo cáo theo mẫu trong prompt. Nêu:
 - các `[WARN]` còn lại;
 - việc người dùng còn phải tự làm trong CapCut.
 
-## Khi viết một skill mới
-- Một skill gồm:
-  - `skill.json`;
-  - `SKILL.md`: chỉ phần riêng, và trỏ về file này cho quy trình;
-  - `references/style.md`: phần Cố định và phần Linh hoạt của phong cách;
-  - `scripts/plan_template.py`: khung `plan.py`, gọi `plancore.Plan` hoặc một bộ trong `layouts/`.
-- Tài nguyên (logo, sticker, font, nhạc, SFX, mẫu hiệu ứng) để trong `SHARED_ASSETS_DIR`, không để trong skill. Bố cục mới thì thêm vào `layouts/`, không viết thư viện riêng trong skill.
-- Không chép lại vào skill những gì đã có ở đây: đồng hồ thời gian, tìm font, đo cỡ chữ, ffprobe, helper SFX/BGM, `audit.py`, `onset.py`, `preview.py`, `fetch_asset.py`, `extract_motion.py`, chuẩn hoá âm thanh hay các bước tiền xử lý.
+## Skill và tài nguyên
+- Một skill là một file `SKILL.md`: phần đầu (tên, nhận diện, màu, font, bố cục `layout`: `editorial` / `glass` / `basic`), phần thân viết bằng lời thường, và mục cuối "Thói quen đã học". Chỉ editor thêm hoặc sửa skill.
+- Style học từ project hoặc video mẫu có thêm số đo và media của mẫu nằm cạnh `SKILL.md` (`references/`, `assets/`, `scripts/plan_template.py`). Đó là dữ liệu của hệ thống.
+- Logo, sticker, font, nhạc, SFX, mẫu hiệu ứng để trong `SHARED_ASSETS_DIR`. Bố cục mới hay dùng lại thì thêm vào `layouts/`.
+
+## Kiến thức về draft CapCut
+Chỉ cần khi vá tay một project CapCut người dùng đã mở; bản dựng thường đi qua `capcut/plan.json`.
+- x và y chạy từ -1 đến +1 trên khung, y dương là hướng lên. Timecode người dùng đưa là HH:MM:SS:frame theo fps của draft (60 ở video mẫu), nên `10:30` là 10.5s.
+- 1 đơn vị cỡ chữ CapCut = 5.05 px ở scale 1. Lớp chữ neo ở tâm.
+- Ảnh vừa khung ở scale 1, nên PNG hiện đúng kích thước pixel cần scale `1 / min(1080/w, 1920/h)`.
+- `time_offset` của keyframe trên video là thời gian nguồn; trên chữ và ảnh bắt đầu từ 0. `KFTypeAlpha` và keyframe vị trí trên ảnh và compound clip vẫn giữ được sau khi CapCut lưu.
+- Một lớp có thể bị ẩn bằng `visible: false`. Kiểm tra điều này trước tiên khi người dùng nói chữ không hiện: video mẫu có năm lớp chữ bị ẩn.
+- Thứ tự lớp theo `render_index`: overlay thấp, chữ từ 14000. Video nằm trên chữ cần index cao hơn, như bản sao ẩn để tách nền.
+- Transition được gắn vào shot đứng trước nó.
+- Khi có keyframe scale, `uniform_scale.value` phải giữ 1.0, nếu không hình bị bóp méo.
+- Material `vocal_separations` của clip quyết định CapCut phát gì. `removed_sounds: ["human"]` khiến CapCut tách âm ngầm vài phút sau khi mở rồi người nói bị câm, nên clip nhân bản từ project khác phải đặt về trung tính. CapCut tự ghi cùng giá trị khi người dùng áp "Giọng hát" và chuyển giọng sang làn `Giọng hát_...`, nên chỉ sai khi clip không có làn đó. `Timelines/<id>/attachment/patch/mini_draft.json` là bản chụp cũ hơn mà CapCut cũng giữ.
+- CapCut có thể lưu project ở dạng mã hoá (`draft_content.json` bắt đầu bằng chữ base64, không phải `{`). Script không đọc được draft đó, nên không vá: ghi đè bản sao lưu cũ lên sẽ mất công của người dùng. `mini_draft.json` có thể vẫn đọc được để xem trạng thái, chỉ đọc.

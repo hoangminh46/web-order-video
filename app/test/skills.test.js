@@ -167,11 +167,11 @@ test('admin can manage, edit, toggle and delete skills from one place', async ()
 
   const patched = await call('/api/skills/hidden-one', {
     method: 'PATCH',
-    body: { enabled: true, adminLabel: 'Now Visible', skillMd: '# updated skill', styleMd: '# updated style' },
+    body: { enabled: true, adminLabel: 'Now Visible', skillMd: '# updated skill' },
   });
   assert.equal(patched.status, 200);
   assert.equal(patched.data.enabled, true);
-  assert.equal(patched.data.skillMd, '# updated skill');
+  assert.match(patched.data.skillMd, /\nlabel: Now Visible\n[\s\S]*# updated skill$/);
   assert.ok((await call('/api/styles')).data['hidden-one']);
 
   assert.equal((await call('/api/skills/hidden-one', { method: 'DELETE' })).status, 200);
@@ -220,7 +220,7 @@ test('system lists CapCut projects, rejects encrypted drafts, and learns a new s
   assert.ok(learned.data.analysis.copiedSfx.includes('assets/sfx/pop.mp3'));
   assert.ok(learned.data.analysis.textSamples[0].sizePx > 90);
   assert.ok(learned.data.analysis.textStyleGroups.length >= 1);
-  assert.ok(learned.data.skill.styleMd.includes('Luôn giữ logo góc trên'));
+  assert.ok(learned.data.skill.skillMd.includes('Luôn giữ logo góc trên'));
   assert.ok(learned.data.skill.assetFiles.includes('tpl.json'));
   assert.ok(learned.data.skill.assetFiles.includes('el/logo.png'));
   assert.ok(learned.data.skill.assetFiles.includes('fonts/DemoFont.ttf'));
@@ -782,7 +782,6 @@ test('an order learns its style from several CapCut projects, saves it, reuses i
   assert.equal(profile.samples.length, 2);
   assert.ok(profile.rules['brand.size'].fixed, 'both samples share the text size, so it is a fixed rule');
   const meta = JSON.parse(fs.readFileSync(path.join(skillDir, 'skill.json'), 'utf8'));
-  assert.equal(meta.enabled, true);
   assert.ok(meta.learnedHash);
   assert.ok((await call('/api/styles')).data['style-test-hoc'], 'the saved style is offered on the form');
   assert.match(fs.readFileSync(path.join(skillDir, 'scripts', 'plan_template.py'), 'utf8'), /STYLE = \{\r?\n {4}"brand": dict\(size=100/);

@@ -52,7 +52,7 @@ WHITE = order_color("text", "#FFFFFF")
 BLACK = order_color("dark", "#000000")
 
 FONTS = {
-    "B": find_font(["UTM-Bebas.ttf", "SVN-Bebas Neue.otf", "Montserrat-Bold.otf"], ROOTS),
+    "B": find_font([*filter(None, [SKILL_STYLE.get("font")]), "UTM-Bebas.ttf", "SVN-Bebas Neue.otf", "Montserrat-Bold.otf"], ROOTS),
     "S": find_font(["SVN-Product Sans Bold.otf", "Montserrat-Bold.otf", "arial.ttf"], ROOTS),
 }
 
@@ -68,7 +68,6 @@ def _sanitize_utm(text, upper=True):
     return s.upper() if upper else s
 
 
-# Clean, modern SFX subset; no boxing/cartoon/glitch.
 _SFX_DIR = _resolve_dir("sfx/bltk")
 _SFX = {
     "TAP": ("tap.mp3", 1.10),
@@ -80,14 +79,24 @@ _SFX = {
     "TWINKLE": ("twinkle.mp3", 0.34),
     "SWIPE": ("swipe.mp3", 0.58),
     "FIRE_WHOOSH": ("fire_whoosh.mp3", 0.80),
+    "KASHA": ("kasha.mp3", 0.62),
+    "CORRECT": ("correct.mp3", 0.62),
+    "GLITTER": ("glitter.mp3", 0.42),
+    "BOXING_BELL": ("boxing_bell.mp3", 0.62),
 }
-_BANNED_SFX = ("boxing", "bonk", "cartoon", "glitch", "wow")
-S = {k: f"{_SFX_DIR}/{f}" for k, (f, _) in _SFX.items() if os.path.exists(f"{_SFX_DIR}/{f}")}
+_BANNED_SFX = tuple(w.strip().lower() for w in (SKILL_STYLE.get("banned_sfx") or "boxing, bonk, cartoon, glitch, wow").split(",") if w.strip())
+S = {k: f"{_SFX_DIR}/{f}" for k, (f, _) in _SFX.items()
+     if os.path.exists(f"{_SFX_DIR}/{f}") and not any(bad in f for bad in _BANNED_SFX)}
 SFX_VOL = {k: v for k, (_, v) in _SFX.items()}
 
 TRANSITION_DUR = {"light-leak": 0.45, "Blissful Flare": 0.55, "Glare II": 0.45}
-TRANSITION_SFX = {"light-leak": ("SWIPE", 0.22), "Blissful Flare": ("SWIPE", 0.22), "Glare II": ("KIRARIN", 0.20)}
-ALLOWED_ANIMS = {"fade", "Fade In", "typewriter", "pop", "letter-drop", "rise", "Showing Up", "Showing Right", None}
+_LEAK_SFX = str(SKILL_STYLE.get("transition_sfx") or "SWIPE").upper()
+TRANSITION_SFX = {"light-leak": (_LEAK_SFX, 0.22), "Blissful Flare": (_LEAK_SFX, 0.22), "Glare II": ("KIRARIN", 0.20)}
+# anim="fade" means "this style's usual entrance"; the skill's header may name another one and its length.
+TEXT_ANIM = SKILL_STYLE.get("text_anim") or "fade"
+TEXT_ANIM_DUR = style_number("text_anim_dur", None)
+MAX_SHOT = style_number("max_shot", 2.6)
+ALLOWED_ANIMS = {TEXT_ANIM, "fade", "Fade In", "typewriter", "pop", "letter-drop", "rise", "Showing Up", "Showing Right", None}
 
 SHOTS, IMAGES, TEXTS, SFXS = [], [], [], []
 MUSIC = {}
@@ -140,15 +149,15 @@ def _scaled_push(push, zoom, amount):
     return push
 
 
-def broll(file, src, a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None, speed=None, volume=0.0, kind="broll"):
+def broll(file, src, a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None, speed=None, volume=0.0, kind="broll", push_dur=None):
     """One B-roll shot over timeline [a, b]. Target 0.85-1.25 s/shot in body.
     Use zoom/ox/oy sparingly to crop cleanly into tile texture or away from edge labels/plates.
-    Use push='in'/'out' (amount=1.05-1.06) only for static-camera shots."""
+    Use push='in'/'out' (amount=1.05-1.06) only for static-camera shots; push=(1.8, 1.0), push_dur=0.33 is a hook punch."""
     x = (W / 2 + float(ox) * W / 2) if abs(float(ox)) > 1e-4 else None
     y = (H / 2 - float(oy) * H / 2) if abs(float(oy)) > 1e-4 else None
     item = make_broll_item(
         file, src, a, b, scale=zoom, x=x, y=y,
-        push=_scaled_push(push, zoom, amount), amount=amount, speed=speed, volume=volume,
+        push=_scaled_push(push, zoom, amount), amount=amount, speed=speed, volume=volume, push_dur=push_dur,
     )
     item["_kind"] = kind
     if transition:
@@ -170,7 +179,7 @@ def montage(clips, a, b, transition=None):
     return made
 
 
-def face(a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None):
+def face(a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None, push_dur=None):
     """Show the speaker on the picture layer (muted; voice track carries audio).
     Subtle punch-in zoom (e.g. zoom=1.08-1.12) works cleanly on emphasis beats."""
     made = []
@@ -185,7 +194,7 @@ def face(a, b, push=None, amount=1.06, zoom=1.0, ox=0.0, oy=0.0, transition=None
             WARN.append(f"FACE ON VOICE-OVER {s0:.2f}-{s1:.2f}s: voice-over has no picture — cover with broll().")
             continue
         path, src = source_of(p["a"] + (s0 - p["t"]))
-        it = make_broll_item(path, src, s0, s1, scale=zoom, x=x, y=y, push=eff_push, amount=amount, volume=0.0)
+        it = make_broll_item(path, src, s0, s1, scale=zoom, x=x, y=y, push=eff_push, amount=amount, volume=0.0, push_dur=push_dur)
         it["_kind"] = "face"
         made.append(it)
     if not made:
@@ -247,6 +256,9 @@ def title(text, a, b, x=540, y=380, font="B", size=88, color=WHITE, anim="fade",
         text = _sanitize_utm(text, upper=True)
     if b <= a:
         WARN.append(f"NO TIME ({a:.2f}-{b:.2f}): {text}")
+    usual = anim == "fade"
+    if usual:
+        anim = TEXT_ANIM
     if anim not in ALLOWED_ANIMS:
         WARN.append(f"OFF-STYLE ANIM '{anim}' at {a:.2f}s — the editorial style uses fade / typewriter / pop / letter-drop / None.")
     if shadow is None:
@@ -263,6 +275,8 @@ def title(text, a, b, x=540, y=380, font="B", size=88, color=WHITE, anim="fade",
         item["stroke"] = stroke
     if anim:
         item["in"] = anim
+        if usual and TEXT_ANIM_DUR:
+            item["inDur"] = TEXT_ANIM_DUR
     if out:
         item["out"] = out
     TEXTS.append(item)
@@ -420,7 +434,7 @@ def add_sfx(t, name, vol=None, dur=None, _auto=False):
     base_low = os.path.basename(key_low)
     if any(bad in key_low or bad in base_low for bad in _BANNED_SFX):
         raise SystemExit(
-            f"Banned off-style SFX '{name}' (no boxing/cartoon/glitch). "
+            f"Banned off-style SFX '{name}' (this skill bans: {', '.join(_BANNED_SFX)}). "
             f"Use clean SFX keys only: {sorted(S)}"
         )
     path = S.get(name, name).replace("\\", "/")
@@ -553,16 +567,16 @@ def _style_audit():
     """Style-discipline checks of this library (generic Safe-Zone, collisions, contrast, face, gaps run in write_plan)."""
     shots = sorted(SHOTS, key=lambda s: s["at"])
     for s in shots:
-        if s.get("_kind") == "broll" and s["dur"] > 2.6:
-            WARN.append(f"LONG SHOT {s['dur']:.2f}s at {s['at']:.2f}s — the editorial style cuts fast (~0.85-1.25 s/shot); split it.")
-    if not _COVER["used"]:
+        if s.get("_kind") == "broll" and s["dur"] > MAX_SHOT:
+            WARN.append(f"LONG SHOT {s['dur']:.2f}s at {s['at']:.2f}s — this skill allows up to {MAX_SHOT:g} s/shot; split it.")
+    if not _COVER["used"] and str(SKILL_STYLE.get("cover")).lower() != "false":
         WARN.append("NO COVER: the editorial style opens with a 3-frame static cover() card at 0.00-0.10 s.")
     outro_list = [s for s in shots if s.get("_kind") == "outro"]
     if outro_list:
         outro_start = min(s["at"] for s in outro_list)
         for t in TEXTS:
             if t["at"] + t["dur"] > outro_start + 0.05 and t["_kind"] != "cover_text":
-                WARN.append(f"TEXT ON OUTRO at {t['at']:.2f}s ('{t['_label']}') — keep storefront Outro clean with no text.")
+                WARN.append(f"TEXT ON OUTRO at {t['at']:.2f}s ('{t['_label']}') — keep storefront Outro clean with no text, unless the script asks for it.")
 
     covers = [(s["at"], s["at"] + s["dur"]) for s in shots if s.get("_kind") != "face"]
     marks = [(s["at"], "shot cut") for s in shots[1:]] + [

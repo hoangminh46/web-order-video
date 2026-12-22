@@ -40,12 +40,13 @@ function capcutDrafts(env) {
 export function loadConfig(env = process.env) {
   if (!env.APP_PASSWORD) throw new Error('APP_PASSWORD is required');
   const runner = normalizeRunner(env.RUNNER, 'claude');
+  const dataDir = path.resolve(env.DATA_DIR || path.join(APP_ROOT, 'data'));
   return {
     host: env.HOST || '127.0.0.1',
     port: Number(env.PORT ?? 3210),
     password: env.APP_PASSWORD,
-    dataDir: path.resolve(env.DATA_DIR || path.join(APP_ROOT, 'data')),
-    skillsDir: path.resolve(env.SKILLS_DIR || path.join(APP_ROOT, 'skills')),
+    dataDir,
+    skillsDir: path.resolve(env.SKILLS_DIR || path.join(dataDir, 'skills')),
     pythonBin: env.PYTHON_BIN || defaultPythonBin(),
     preprocess: env.PREPROCESS !== '0',
     whisperModel: env.WHISPER_MODEL || 'large-v3',

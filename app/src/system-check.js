@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveRunnerBin } from './claude.js';
 import { SHARED_ASSETS } from './editor.js';
+import { loadSkills } from './skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TRANSCRIBE_DIR = path.join(APP_ROOT, 'scripts', 'preprocess');
@@ -105,25 +106,15 @@ async function runnerRow(config) {
       config.runner === 'gemini' ? 'Cài lại Gemini (agy) hoặc đặt AGY_BIN trong app/.env.' : `${REINSTALL} Lần đầu cần đăng nhập Claude một lần.`);
 }
 
-/** {skill id: first-choice fonts} read from its scripts' find_font([...]) calls and skill.json previewFont. */
+/** {skill id: first-choice fonts} read from its plan skeleton's find_font([...]) calls and its header font. */
 export function skillFonts(skillsDir) {
   const out = {};
-  for (const id of fs.existsSync(skillsDir) ? fs.readdirSync(skillsDir) : []) {
-    const dir = path.join(skillsDir, id);
-    let meta;
-    try {
-      meta = JSON.parse(fs.readFileSync(path.join(dir, 'skill.json'), 'utf8'));
-    } catch {
-      continue;
-    }
-    if (meta.enabled === false) continue;
-    const fonts = new Set(meta.previewFont ? [meta.previewFont] : []);
-    const scripts = path.join(dir, 'scripts');
-    for (const f of fs.existsSync(scripts) ? fs.readdirSync(scripts).filter((n) => n.endsWith('.py')) : []) {
-      // shortcut: reads the first name of each find_font([...]) literal; a font chosen another way is not checked.
-      for (const m of fs.readFileSync(path.join(scripts, f), 'utf8').matchAll(/find_font\(\s*\[\s*["']([^"']+)["']/g)) fonts.add(m[1]);
-    }
-    out[id] = [...fonts];
+  for (const skill of loadSkills(skillsDir).filter((s) => s.enabled)) {
+    const fonts = new Set(skill.previewFont ? [skill.previewFont] : []);
+    const text = skill.planTemplate ? fs.readFileSync(skill.planTemplate, 'utf8') : '';
+    // shortcut: reads the first name of each find_font([...]) literal; a font chosen another way is not checked.
+    for (const m of text.matchAll(/find_font\(\s*\[\s*["']([^"']+)["']/g)) fonts.add(m[1]);
+    out[skill.id] = [...fonts];
   }
   return out;
 }

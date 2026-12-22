@@ -3,9 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, projectName, STAGE_NAME } from './capcut.js';
-import { AUTO_STYLE, BASIC_STYLE, basicStyle, getSkill, loadSkills } from './skills.js';
+import { AUTO_STYLE, BASIC_STYLE, basicStyle, COMMON_RULES, getSkill, loadSkills, skillFile } from './skills.js';
 
-const DEFAULT_SKILLS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills');
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DEFAULT_SKILLS_DIR = path.join(APP_ROOT, 'data', 'skills');
 
 export const RUNNERS = {
   claude: 'Claude (Claude Code)',
@@ -212,10 +213,10 @@ function autoStyleInstruction(enabledSkills) {
   return `${AUTO_STYLE.hint} Các style đang có:\n${lines.join('\n')}\nChỉ chọn skill khi nội dung video đúng ngành hoặc đúng khách của skill đó; không thì dùng \`${BASIC_STYLE}\`, đừng ép vào skill không hợp. Nêu style đã chọn và lý do trong báo cáo.`;
 }
 
-const STORYBOARD_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'storyboard.py');
-const HYPERFRAMES_RENDER = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'hyperframes-render.mjs');
+const STORYBOARD_TOOL = path.join(APP_ROOT, 'scripts', 'storyboard.py');
+const HYPERFRAMES_RENDER = path.join(APP_ROOT, 'scripts', 'hyperframes-render.mjs');
 // The tools and pipeline every plan skill shares (plancore.py, onset.py, preview.py, PIPELINE.md).
-export const SKILLKIT_DIR = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'skillkit');
+export const SKILLKIT_DIR = path.join(APP_ROOT, 'scripts', 'skillkit');
 export const MOTION_GUIDE = path.join(SKILLKIT_DIR, 'MOTION.md');
 const PREVIEW_CMD = `${DEFAULT_PYTHON} "${path.join(SKILLKIT_DIR, 'preview.py')}" ../capcut/plan.json`;
 
@@ -238,7 +239,7 @@ function understandRule(order, outputDir, options = {}) {
   4. Khi dựng, bám đúng \`storyboard.json\`: thứ tự nhịp, đoạn cắt, B-roll và chữ. Chỗ nào phải lệch thì nêu lý do trong báo cáo.${stop ? `\n${STORYBOARD_STOP}` : ''}`;
 }
 
-export const STYLE_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'style_profile.py');
+export const STYLE_TOOL = path.join(APP_ROOT, 'scripts', 'style_profile.py');
 export const styleProfileOf = (skill) => (skill ? path.join(skill.dir, 'references', 'style_profile.json') : null);
 
 // A style learned from CapCut projects carries measured rules; the agent scores its plan against them before rendering.
@@ -339,13 +340,19 @@ export function buildPrompt(order, files, outputDir, options = {}) {
   const pythonNote = options.pythonBin
     ? `\n- Dùng sẵn Python tại \`${options.pythonBin}\` (đã cài đủ thư viện); KHÔNG tạo \`.venv\` mới hay chạy \`pip install\`.`
     : '';
-  const hasPlanTemplate = skill && fs.existsSync(path.join(skill.dir, 'scripts', 'plan_template.py'));
-  const skillFiles = hasPlanTemplate
-    ? '`SKILL.md`, `references/style.md`, `scripts/plan_template.py` và chữ ký hàm của thư viện bố cục mà khung đó import (`layouts/` trong thư mục của quy trình chung)'
-    : skill ? '`SKILL.md`, `references/style.md` và `references/draft_analysis.json`'
-      : '`SKILL.md`, `references/style.md` và `scripts/plan_template.py` của style bạn chọn (chép khung này thành `work/plan.py`, đổi `__SCRIPTS__` thành đường dẫn thư mục `scripts` của style đó)';
+  const useSkill = `node "${path.join(APP_ROOT, 'scripts', 'skill.mjs')}" use <mã style>`;
+  const skillFiles = skill
+    ? [
+      '`SKILL.md`',
+      skill.layoutGuide && `hướng dẫn thư viện bố cục \`${skill.layoutGuide}\``,
+      skill.planTemplate ? (hasPreprocessed ? '`work/plan.py` (khung có sẵn)' : `khung \`plan.py\` (chạy \`${useSkill.replace('<mã style>', skill.id)}\` trong \`work/\` nếu chưa có)`) : null,
+      skill.hasAnalysis && '`references/draft_analysis.json`',
+    ].filter(Boolean).join(', ')
+    : `\`SKILL.md\` của style bạn chọn, và hướng dẫn thư viện bố cục mà lệnh \`${useSkill}\` (chạy trong \`work/\`, tạo khung \`plan.py\` và thông số của style) in ra`;
+  const common = skillFile(skillsDir, COMMON_RULES);
+  const commonDoc = fs.existsSync(common) ? `, quy tắc chung của team \`${common}\` (yêu cầu của order và skill nói khác thì theo chúng)` : '';
   const motionDoc = order?.motion_graphics ? `, chuẩn hoạt họa \`${MOTION_GUIDE}\`` : '';
-  const readList = `quy trình chung \`${path.join(SKILLKIT_DIR, 'PIPELINE.md')}\`${motionDoc}, ${skillFiles}`;
+  const readList = `quy trình chung \`${path.join(SKILLKIT_DIR, 'PIPELINE.md')}\`${motionDoc}${commonDoc}, ${skillFiles}`;
   const tokenRule = `\n- Đọc gọn để tiết kiệm token: chỉ đọc ${readList}; KHÔNG đọc mã nguồn backend (\`worker.js\`, \`capcut.js\`, \`claude.js\`, \`build.py\`, \`tpl.json\`).${pythonNote}${prepNote}`;
 
   return `Bạn nhận một order edit video từ web quản lý dùng chung trên máy này. Người dùng đã xem và duyệt order này.

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, freeProjectName, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
 import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, learnedStyleOf, normalizeRunner, PROGRESS_MARK, quoteShellArgs, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, STYLE_TOOL, styleProfileOf, wantsCapcut } from './claude.js';
 import { learnStyleForOrder } from './skill-learner.js';
+import { applySkill } from './skills.js';
 import { editSummary } from './editor.js';
 import { outputFingerprint, saveVersion } from './versions.js';
 
@@ -437,6 +438,7 @@ export function createWorker(db, config, { renders } = {}) {
           CAPCUT_DRAFTS: path.join(dir, 'capcut'),
           ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
           SKILLKIT_DIR,
+          SKILLS_DIR: config.skillsDir,
           // Read by plancore.order_color() so plan.py uses the colours picked on the order form.
           ORDER_COLORS: order.text_colors || '{}',
           ...(config.pythonBin ? { PYTHON_BIN: config.pythonBin } : {}),
@@ -610,6 +612,7 @@ export function createWorker(db, config, { renders } = {}) {
       if (prepScript && hasRealMedia([...aRoll, ...voice])) {
         const workDir = path.join(dir, 'work');
         fs.mkdirSync(workDir, { recursive: true });
+        if (resolvedSkill) applySkill(resolvedSkill, workDir);
         fs.writeFileSync(path.join(workDir, 'prep_input.json'), JSON.stringify({
           order_id: order.id,
           order_dir: dir,

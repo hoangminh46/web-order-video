@@ -3,6 +3,3 @@ data/
 .test-data/
 .env
 .venv/
-# Links to assets/shared for CapCut projects made before the media moved there (src/moved-assets.js)
-skills/bltk-01/assets/
-skills/namkhanh-01/assets/

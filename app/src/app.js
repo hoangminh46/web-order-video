@@ -12,7 +12,7 @@ import { attachmentKind, ChatError, createChatService } from './chat.js';
 import { normalizeRunner, resolveRunnerBin, resolveSkillForOrder, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError, styleSamplesDir } from './skill-learner.js';
-import { HEX_COLOR_RE, LEARN_STYLE, adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, styleColorsMap, styleHintsMap, syncSkillsToHomes } from './skills.js';
+import { HEX_COLOR_RE, LEARN_STYLE, adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, seedSkills, styleColorsMap, styleHintsMap, syncSkillsToHomes } from './skills.js';
 import { checkSystem } from './system-check.js';
 import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
@@ -247,9 +247,10 @@ function pickFolderNative(title = 'Chon thu muc kho source') {
 export function createApp(config) {
   const effectiveConfig = {
     ...config,
-    skillsDir: path.resolve(config.skillsDir || path.join(APP_ROOT, 'skills')),
+    skillsDir: path.resolve(config.skillsDir || path.join(config.dataDir, 'skills')),
     pythonBin: config.pythonBin || (process.platform === 'win32' ? 'python' : 'python3'),
   };
+  if (!config.skillsDir) seedSkills(effectiveConfig.skillsDir, { dataDir: config.dataDir });
   const defaultRunner = normalizeRunner(effectiveConfig.runner, 'claude');
   const db = openDb(effectiveConfig.dataDir);
   const auth = createAuth(db, effectiveConfig.password);
@@ -403,6 +404,12 @@ export function createApp(config) {
 
   // Skills & CapCut Learning
 
+  // Only the real install's skills go to the AI tools' own folders, never a test's.
+  const syncHomes = () => {
+    if (effectiveConfig.skillsDir === path.join(APP_ROOT, 'data', 'skills')) syncSkillsToHomes(effectiveConfig.skillsDir);
+  };
+  syncHomes();
+
   api.get('/skills', (req, res) => {
     res.json({
       skills: loadSkills(effectiveConfig.skillsDir),
@@ -423,14 +430,12 @@ export function createApp(config) {
     if ('enabled' in body) patch.enabled = Boolean(body.enabled);
     if ('adminLabel' in body) patch.adminLabel = text(body.adminLabel, 'tên hiển thị', { required: true, max: 120 });
     if ('hint' in body) patch.hint = text(body.hint, 'mô tả ngắn', { max: 500 });
-    if ('capcutMode' in body) patch.capcutMode = oneOf(body.capcutMode, ['native', 'plan'], 'Chế độ CapCut');
     if ('allowWebImages' in body) patch.allowWebImages = Boolean(body.allowWebImages);
     if ('promptNote' in body) patch.promptNote = text(body.promptNote, 'ghi chú prompt', { max: 2000 });
     if (typeof body.skillMd === 'string') patch.skillMd = body.skillMd;
-    if (typeof body.styleMd === 'string') patch.styleMd = body.styleMd;
     const updated = saveSkill(effectiveConfig.skillsDir, req.params.id, patch);
     if (!updated) throw new HttpError(404, 'Không tìm thấy skill.');
-    if (effectiveConfig.skillsDir === path.join(APP_ROOT, 'skills')) syncSkillsToHomes(effectiveConfig.skillsDir);
+    syncHomes();
     res.json(updated);
   });
 
@@ -438,7 +443,7 @@ export function createApp(config) {
     if (!deleteSkill(effectiveConfig.skillsDir, req.params.id)) {
       throw new HttpError(404, 'Không tìm thấy skill.');
     }
-    if (effectiveConfig.skillsDir === path.join(APP_ROOT, 'skills')) syncSkillsToHomes(effectiveConfig.skillsDir);
+    syncHomes();
     res.json({ ok: true });
   });
 
@@ -508,7 +513,7 @@ export function createApp(config) {
       } else {
         cleanupUploaded();
       }
-      if (effectiveConfig.skillsDir === path.join(APP_ROOT, 'skills')) syncSkillsToHomes(effectiveConfig.skillsDir);
+      syncHomes();
 
       res.status(201).json({ skill, analysis, job });
     } catch (err) {
@@ -1383,11 +1388,14 @@ export function createApp(config) {
   });
 
   api.put('/chats/notes/:file', (req, res) => {
-    res.json(chats.saveEditorNote(req.params.file, req.body?.content));
+    const saved = chats.saveEditorNote(req.params.file, req.body?.content);
+    syncHomes();
+    res.json(saved);
   });
 
   api.delete('/chats/notes/:file', (req, res) => {
     chats.deleteEditorNote(req.params.file);
+    syncHomes();
     res.status(204).end();
   });
 

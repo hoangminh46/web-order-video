@@ -6,7 +6,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { findDraftFile } from './capcut-draft.js';
 import { formatRunnerInput, normalizeRunner, resolveRunnerBin, SKILLKIT_DIR } from './claude.js';
-import { getSkillDetail, isValidSkillId, loadSkills, RESERVED_STYLE_IDS, slugifySkillId } from './skills.js';
+import { foldSkill, getSkillDetail, isValidSkillId, loadSkills, RESERVED_STYLE_IDS, slugifySkillId } from './skills.js';
 
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const LEARN_SCRIPT = path.join(SCRIPTS_DIR, 'learn-capcut.py');
@@ -127,6 +127,7 @@ export function learnStyleForOrder({ skillsDir, pythonBin = DEFAULT_PYTHON, whis
     };
     child.on('error', (err) => fail(`Không chạy được Python (${pythonBin}): ${err.message}`));
     child.on('close', (code) => {
+      if (code === 0) foldSkill(outDir);
       if (code === 0) resolve({ id, dir: outDir, saved: Boolean(learn.save), reused: false });
       else fail(stderr.trim().split('\n').pop() || `Script học style kết thúc với mã ${code}.`);
     });
@@ -191,6 +192,7 @@ export function learnSkillFromProject({
       ],
       pythonBin,
     );
+    foldSkill(outDir);
     return {
       skill: getSkillDetail(skillsDir, id),
       analysis: result.analysis,
@@ -211,18 +213,18 @@ Dữ liệu đã trích tự động:
 - \`${skill.analysisPath}\`: số đo từ video (điểm cắt \`cuts\`, độ dài shot, màu sáng/tương phản/bão hoà), danh sách font \`sharedFonts\`, SFX \`sharedSfx\`, nhạc \`sharedMusic\` có trong kho dùng chung \`${shared}\`.
 - \`${refs}/style_profile.json\`: luật nhịp cắt đo được (dùng để chấm "Đối chứng style"; KHÔNG sửa file này).
 - Ảnh trong \`${refs}/\`: \`reference_sheet*.jpg\` (tổng quan), \`frames/v*_hook_0-2s.jpg\` (2 giây đầu), \`frames/v*_end_last3s.jpg\` (đoạn kết), \`frames/v*_cut*.jpg\` (3 frame trước + 3 frame sau mỗi điểm cắt, để thấy chuyển cảnh và chữ xuất hiện). HÃY XEM HẾT CÁC ẢNH NÀY.
-- \`${skill.styleMdPath}\`, \`${skill.skillMdPath}\`, \`${path.join(skill.dir, 'scripts', 'plan_template.py')}\`: bản nháp.
+- \`${skill.skillMdPath}\`, \`${path.join(skill.dir, 'scripts', 'plan_template.py')}\`: bản nháp.
 
 Yêu cầu bổ sung từ người dùng:
 - Quy chuẩn cố định (Fixed): ${fixedRules || '(suy luận từ video mẫu)'}
 - Ghi chú phong cách (Free): ${notes || '(mô tả linh hoạt theo từng nội dung video)'}
 
-Giới hạn cần nói rõ trong style.md: video không chứa tên font, hiệu ứng hay file âm thanh gốc, nên các mục này là **chọn gần nhất** từ kho dùng chung, không phải bản gốc.
+Giới hạn cần nói rõ trong SKILL.md: video không chứa tên font, hiệu ứng hay file âm thanh gốc, nên các mục này là **chọn gần nhất** từ kho dùng chung, không phải bản gốc.
 
 Nhiệm vụ:
-1. Xem ảnh, rồi viết lại \`${skill.styleMdPath}\`: giữ nguyên phần "Luật phong cách đo được"; điền bảng vai trò chữ (phụ đề / từ khoá / tiêu đề / thương hiệu) với cỡ chữ \`px\`, vị trí \`y\` \`px\` trên canvas, màu hex, nền, viền, cách hiện ra; font gần nhất trong \`${shared}/fonts/\` (ghi đường dẫn tuyệt đối); kiểu chuyển cảnh gần nhất trong \`${path.resolve(SCRIPTS_DIR, '..', 'renderer', 'src', 'registry.ts').replaceAll('\\', '/')}\`; có/không SFX và nhạc nền, gợi ý file trong kho dùng chung; bố cục khung hình và cách mở/kết video.
+1. Xem ảnh, rồi viết lại phần thân \`${skill.skillMdPath}\` (giữ nguyên phần đầu giữa hai dòng \`---\`; đây là file duy nhất editor sẽ đọc và sửa, viết bằng lời thường): giữ nguyên phần "Luật phong cách đo được"; điền bảng vai trò chữ (phụ đề / từ khoá / tiêu đề / thương hiệu) với cỡ chữ \`px\`, vị trí \`y\` \`px\` trên canvas, màu hex, nền, viền, cách hiện ra; font gần nhất trong \`${shared}/fonts/\` (ghi đường dẫn tuyệt đối); kiểu chuyển cảnh gần nhất trong \`${path.resolve(SCRIPTS_DIR, '..', 'renderer', 'src', 'registry.ts').replaceAll('\\', '/')}\`; có/không SFX và nhạc nền, gợi ý file trong kho dùng chung; bố cục khung hình và cách mở/kết video.
 2. Sửa \`scripts/plan_template.py\`: đặt \`FONT\` bằng \`find_font([...], ROOTS)\` với font đã chọn, điền \`STYLE\` (preset chữ theo vai trò) và \`SFX\`/\`BGM\` nếu có. Đọc \`${SKILLKIT_DIR.replaceAll('\\', '/')}/plancore.py\` để dùng đúng tham số; không viết lại hạ tầng.
-3. Viết lại \`${skill.skillMdPath}\`: trỏ về \`${SKILLKIT_DIR.replaceAll('\\', '/')}/PIPELINE.md\` cho các bước chung, chỉ ghi phần riêng của style này.
+3. Trong \`SKILL.md\` chỉ ghi phần riêng của style này; các bước chung đã có ở \`${SKILLKIT_DIR.replaceAll('\\', '/')}/PIPELINE.md\`. Kết thúc bằng mục \`## Thói quen đã học\` để trống.
 4. Không sửa \`skill.json\`, \`references/style_profile.json\`, \`references/draft_analysis.json\`, không xoá ảnh.
 5. Trả lời ngắn gọn bằng tiếng Việt về những quy luật chính đã tổng hợp được.`;
 }
@@ -240,7 +242,7 @@ Thư mục skill mới: ${skill.dir}
 Hãy đọc toàn bộ các dữ liệu đã được trích xuất tự động từ project CapCut mẫu:
 - \`${skill.analysisPath}\`: Số liệu đo được từ \`draft_content.json\` (nhịp cắt xuyên compound clip, nhóm style chữ \`textStyleGroups\` đã quy đổi sang \`px\`, font chữ đã copy vào \`assets/fonts/\`, ảnh/logo \`assets/el/\`, nhạc \`assets/music/\`, SFX \`assets/sfx/\`, animations, transitions, grade, keyframes).
 - \`${skill.tplPath}\`: Template CapCut đã trích xuất (\`anim\`, \`trans\`, \`grade\`, \`sfx\`).
-- \`${skill.styleMdPath}\` và \`${skill.skillMdPath}\`: Bản nháp ban đầu.
+- \`${skill.skillMdPath}\`: Bản nháp ban đầu.
 ${hasSheet ? `- \`${sheetPath}\`: Ảnh contact-sheet của video/project mẫu — HÃY ĐỌC ẢNH NÀY để quan sát trực quan bố cục khung hình, vị trí chủ thể, kích thước & màu sắc chữ.\n` : ''}${videoPath ? `- Video mẫu tham chiếu: \`${videoPath}\`\n` : ''}
 Yêu cầu bổ sung từ người dùng:
 - Quy chuẩn cố định (Fixed): ${fixedRules || '(suy luận hợp lý từ phân tích project mẫu)'}
@@ -250,16 +252,16 @@ Lưu ý kỹ thuật quan trọng (bắt buộc tuân thủ):
 - Skill này chạy theo chế độ \`capcutMode: "plan"\` (dùng \`work/plan.py\` trên nền \`plancore.Plan\` → \`capcut/plan.json\` → \`capcut.mjs build\` + \`render.mjs --draft\`). Quy trình chung của mọi skill và công cụ dùng chung đã có ở \`${SKILLKIT_DIR.replaceAll('\\', '/')}/PIPELINE.md\`: đọc file đó, và trong \`SKILL.md\` chỉ trỏ về nó rồi ghi phần riêng của skill này, không chép lại các bước chung. Hệ thống đã tạo sẵn \`scripts/plan_template.py\` dùng \`plancore.Plan\`; bạn có thể tinh chỉnh nó cho khớp style nhưng không viết lại code hạ tầng đã có trong \`plancore.py\`; cần hộp đỏ, viên kính, sticker... thì gọi thư viện bố cục chung trong \`layouts/\` như PIPELINE.md hướng dẫn.
 - Trong \`plan.json\`, luôn khai báo \`"template": "${tplPath}"\` để sử dụng được toàn bộ \`anim\` (\`in\`/\`out\`/\`loop\`), \`transition\`, \`grade\` trích từ project mẫu.
 - Mọi toạ độ \`x\`, \`y\` và kích thước chữ \`size\` trong \`plan.json\` đều tính bằng **px** trên canvas (tuyệt đối dùng \`sizePx\`, \`xPx\`, \`yPx\` trong \`draft_analysis.json\`, KHÔNG dùng đơn vị gốc của CapCut).
-- Font chữ, đồ hoạ, nhạc nền và SFX đã được copy vào \`${skillDirSlash}/assets/fonts/\`, \`assets/el/\`, \`assets/music/\`, \`assets/sfx/\` — hãy ghi rõ tên file và đường dẫn tuyệt đối tương ứng vào \`style.md\` và \`SKILL.md\` để Agent dựng order dùng trực tiếp.
+- Font chữ, đồ hoạ, nhạc nền và SFX đã được copy vào \`${skillDirSlash}/assets/fonts/\`, \`assets/el/\`, \`assets/music/\`, \`assets/sfx/\` — hãy ghi rõ tên file và đường dẫn tuyệt đối tương ứng vào \`SKILL.md\` để Agent dựng order dùng trực tiếp.
 - NGOẠI LỆ: file trùng nội dung với kho dùng chung thì KHÔNG được copy vào skill. Trong \`draft_analysis.json\` chúng có \`copiedPath\` bắt đầu bằng \`shared/\`, trong \`tpl.json\` có \`path\` dạng \`SHARED:...\`; file thật nằm tại \`${SHARED_ASSETS.replaceAll('\\', '/')}/<phần sau shared/ hoặc SHARED:>\` (ví dụ \`shared/sfx/bltk/bonk.mp3\` → \`${SHARED_ASSETS.replaceAll('\\', '/')}/sfx/bltk/bonk.mp3\`). Ghi đúng đường dẫn tuyệt đối này, không ghi \`assets/...\` của skill.
 
 Nhiệm vụ của bạn:
-1. Viết lại \`${skill.styleMdPath}\` thật chi tiết, mạch lạc theo cấu trúc:
+1. Viết lại phần thân \`${skill.skillMdPath}\` (giữ nguyên phần đầu giữa hai dòng \`---\`; đây là file duy nhất editor sẽ đọc và sửa) thật chi tiết, mạch lạc theo cấu trúc:
    - Thông số kỹ thuật đo được từ project mẫu (khung hình, fps, nhịp cắt A-roll/B-roll, grade, keyframe zoom/chuyển động)
    - Quy chuẩn nhận diện thương hiệu / style (Fixed): font cụ thể trong \`assets/fonts/\`, bảng role chữ (phụ đề / tiêu đề / nhấn mạnh kèm \`sizePx\`, \`xPx\`, \`yPx\`, màu hex, nền \`bg\`, shadow, animation), logo/overlay trong \`assets/el/\`
    - Phần linh hoạt theo từng video (Free)
    - Quy tắc cắt A-roll, chèn B-roll, đặt chữ/phụ đề, transition, SFX và nhạc nền
-2. Viết lại \`${skill.skillMdPath}\` rõ ràng, thực tế, không để placeholder mơ hồ, hướng dẫn AI agent từng bước dựng \`capcut/plan.json\` và xuất project CapCut + demo theo đúng style này. Nhớ giữ lại bước kiểm tra \`work/prep_summary.md\` (để bỏ qua bước tách audio/Whisper/quét B-roll khi hệ thống đã tiền xử lý sẵn) và dùng lệnh \`node <capcut.mjs> build\` + \`render.mjs --draft\` (trong \`prep_summary.md\`); các lệnh chung này đã có trong \`PIPELINE.md\` và \`prep_summary.md\`, nên chỉ cần trỏ tới.
+2. Trong cùng file đó, rõ ràng, thực tế, không để placeholder mơ hồ, hướng dẫn AI agent từng bước dựng \`capcut/plan.json\` và xuất project CapCut + demo theo đúng style này. Nhớ giữ lại bước kiểm tra \`work/prep_summary.md\` (để bỏ qua bước tách audio/Whisper/quét B-roll khi hệ thống đã tiền xử lý sẵn) và dùng lệnh \`node <capcut.mjs> build\` + \`render.mjs --draft\` (trong \`prep_summary.md\`); các lệnh chung này đã có trong \`PIPELINE.md\` và \`prep_summary.md\`, nên chỉ cần trỏ tới. Kết thúc file bằng mục \`## Thói quen đã học\` để trống.
 3. Không sửa \`skill.json\` (người dùng sẽ kiểm tra và bật trên web) và không xoá \`assets/tpl.json\`, \`assets/fonts/\`, \`assets/el/\`, \`assets/music/\`, \`assets/sfx/\`, hay \`references/draft_analysis.json\`.
 4. Trả lời ngắn gọn bằng tiếng Việt về những quy luật chính đã tổng hợp được.`;
 }
@@ -323,7 +325,7 @@ export function createSkillLearner(config) {
         job.error = lastError || stderrTail.trim() || `AI kết thúc với mã lỗi ${code}.`;
       } else {
         job.status = 'done';
-        job.summary = lastText || 'Đã hoàn thiện SKILL.md và references/style.md.';
+        job.summary = lastText || 'Đã hoàn thiện SKILL.md.';
       }
     };
 

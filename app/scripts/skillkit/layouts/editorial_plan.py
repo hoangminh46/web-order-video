@@ -1,4 +1,4 @@
-"""BLTK-01 plan skeleton (Editorial Showcase Red-White-Black look, capcutMode: "plan").
+"""Plan skeleton of the "editorial" layouts (sharp bars, stacked headlines). Pace, sounds and colours come from the skill.
 
 Replace every time, text and file with the real rows of this order (transcript.json, onset.py, sheets), then run
 inside work/ and fix every [WARN]:
@@ -15,7 +15,7 @@ Shape:
 import os
 import sys
 
-sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or os.path.join("__SCRIPTS__", "..", "..", "..", "scripts", "skillkit"))
+sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or os.path.join("__SCRIPTS__", ".."))
 from layouts.editorial import *  # noqa: E402,F401,F403
 
 A = CLIPS[0]["name"]  # voice-over or main audio clip

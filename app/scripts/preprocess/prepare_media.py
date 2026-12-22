@@ -64,7 +64,7 @@ def draft_clips(drafts_dir, project):
     return clips
 
 
-def run_prepare(drafts_dir, project="order", plan_template=None, scripts_dir=None, voice=(), voice_only=False):
+def run_prepare(drafts_dir, project="order", voice=(), voice_only=False):
     clips = [] if voice_only else draft_clips(drafts_dir, project)
     t = sum(c["dur"] for c in clips)
     for i, v in enumerate(voice):
@@ -134,12 +134,6 @@ def run_prepare(drafts_dir, project="order", plan_template=None, scripts_dir=Non
                 sheet.paste(im, ((i % cols) * w, (i // cols) * h))
             sheet.save(f"sheet_{n // per}.jpg", quality=80)
 
-    if plan_template and os.path.exists(plan_template) and not os.path.exists("plan.py"):
-        src_txt = open(plan_template, encoding="utf-8").read()
-        if scripts_dir:
-            src_txt = src_txt.replace("__SCRIPTS__", scripts_dir.replace("\\", "/"))
-        open("plan.py", "w", encoding="utf-8").write(src_txt)
-
     print(f"{len(clips)} clips, {t:.1f}s")
 
 
@@ -147,9 +141,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--drafts-dir", required=True)
     ap.add_argument("--project", default="order")
-    ap.add_argument("--plan-template", default="")
-    ap.add_argument("--scripts-dir", default="")
     ap.add_argument("--voice", nargs="*", default=[], help="voice-over files appended to the raw clock after the A-roll")
     ap.add_argument("--voice-only", action="store_true", help="no A-roll: the voice files are the whole raw clock")
     args = ap.parse_args()
-    run_prepare(args.drafts_dir, args.project, args.plan_template or None, args.scripts_dir or None, args.voice, args.voice_only)
+    run_prepare(args.drafts_dir, args.project, args.voice, args.voice_only)

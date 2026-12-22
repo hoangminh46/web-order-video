@@ -377,7 +377,7 @@ test('each turn tells the AI when the draft was edited by hand or CapCut is open
   assert.ok(t2.includes('sửa tay'), 'a hand edit is reported on the resumed turn');
   const base = path.join(tmpDir, 'data', 'chat-backups', `thread-${id}`, 'after-turn');
   assert.ok(t2.includes(`diff "${base}" "${projDir}"`), 'a hand edit asks the AI to diff and learn the habit');
-  assert.ok(t2.includes(path.join(tmpDir, 'data', 'editor-notes')));
+  assert.ok(t2.includes('Đề xuất ghi vào skill') && t2.includes('KHÔNG tự ghi'), 'habits are proposed, never written on their own');
   assert.ok(!t1.includes(' diff "'), 'nothing to learn before the editor touched the project');
   // The snapshot is the draft as this turn left it, i.e. with the editor's edit, so the next diff starts from here.
   assert.equal(JSON.parse(fs.readFileSync(path.join(base, 'draft_content.json'), 'utf8')).duration, 16_000_000);
@@ -392,9 +392,9 @@ test('each turn tells the AI when the draft was edited by hand or CapCut is open
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 
-test('assistant relies on editor-notes and shared assets, decoupled from order skills', async () => {
+test('assistant reads the same skills as orders, listed for every client, without a skill tied to the chat', async () => {
   const projDir = path.join(capcutDrafts, 'DemoProject');
-  // Legacy/extra skill field is ignored cleanly rather than coupling chat threads to skills.
+  // The AI picks the skill from the project, so a skill field on the chat is ignored.
   const created = await call('/api/chats', { method: 'POST', body: { projectPath: projDir, skill: 'bltk-01' } });
   assert.equal(created.status, 201);
   assert.equal(created.data.skill, null);
@@ -402,12 +402,11 @@ test('assistant relies on editor-notes and shared assets, decoupled from order s
 
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT kiểm tra quy tắc' } });
   const t1 = (await waitIdle(id)).messages.at(-1).text;
-  assert.ok(!t1.includes('SKILL.md'), 'chat prompt must not depend on order SKILL.md files');
   assert.ok(!t1.includes('Editor đã chọn style'), 'chat prompt must not inject skill override');
   assert.ok(t1.includes('chung.md'), 'chat prompt lists chung.md');
-  assert.ok(t1.includes('ghi chú của khách → `chung.md` → skill'), 'editor notes rank above the skill');
-  assert.ok(t1.includes('bltk-gach.md'), 'chat prompt lists bltk-gach.md');
-  assert.ok(t1.includes('namkhanh.md'), 'chat prompt lists distilled namkhanh.md');
+  assert.ok(t1.includes('skill của khách → `chung.md`'), 'the skill ranks above the common rules');
+  for (const s of ['bltk-01', 'namkhanh-01']) assert.ok(t1.includes(path.join(tmpDir, 'data', 'skills', s, 'SKILL.md')), s);
+  assert.ok(t1.includes('skill.mjs" learn '), 'approved habits go in through the tool');
   assert.ok(t1.includes('batch <project> <ops.json>'), 'chat prompt advertises batch command');
   assert.ok(t1.includes('preview '), 'chat prompt advertises visual preview command');
   assert.ok(t1.includes('`logos`, `stickers`'), 'chat prompt points to shared logos and stickers');
@@ -462,19 +461,14 @@ test('the first prompt points the AI at the CapCut and media tools', async () =>
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT' } });
   const prompt = (await waitIdle(id)).messages.at(-1).text;
   for (const tool of ['capcut-draft.mjs', 'timeline', 'assets', 'clone', 'bộ hay dùng', 'preset', 'transcribe_media.py', 'catalog_media.py', 'hyperframes-render.mjs', 'MOTION.md']) assert.ok(prompt.includes(tool), tool);
-  // Client notes are seeded into the data folder, listed with how to recognise the client, and never overwritten.
-  const notesDir = path.join(tmpDir, 'data', 'editor-notes');
-  for (const f of ['chung.md', 'bltk-tbvs-inax.md', 'melia.md', 'bltk-gach.md', 'ke-chuyen.md']) assert.ok(prompt.includes(path.join(notesDir, f)), f);
-  assert.match(prompt, /Khóa thông minh MELIA.*nhận diện: /);
+  // Skills are seeded into the data folder and listed with how to recognise the client.
+  const skillsDir = path.join(tmpDir, 'data', 'skills');
+  for (const f of ['chung.md', 'bltk-inax', 'melia', 'bltk-01', 'ke-chuyen']) assert.ok(prompt.includes(path.join(skillsDir, f)), f);
+  assert.match(prompt, /Melia – Khóa thông minh\..*vân tay/);
   assert.match(prompt, /Không xoá thứ editor đã đặt trên timeline/);
   assert.match(prompt, /onset_s.*onset_e/);
   assert.match(prompt, /chừa đệm an toàn/);
   assert.doesNotMatch(prompt, /không chừa đuôi/i);
-  assert.match(fs.readFileSync(path.join(notesDir, 'bltk-gach.md'), 'utf8'), /chừa đệm đuôi an toàn/);
-  fs.appendFileSync(path.join(notesDir, 'melia.md'), '\n- 17.12.26: điều trợ lý đã học\n');
-  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT' } });
-  await waitIdle(id);
-  assert.match(fs.readFileSync(path.join(notesDir, 'melia.md'), 'utf8'), /điều trợ lý đã học/);
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 
@@ -863,14 +857,14 @@ test('work-file serves preview images inside thread workDir safely and blocks tr
   assert.equal((await fetchRaw('missing.jpg')).status, 404);
 });
 
-test('editor-notes API lists, saves, validates cross-platform filenames, and protects chung.md', async () => {
+test('the skill panel API lists, saves, validates names, and protects chung.md', async () => {
   const initial = await call('/api/chats/notes');
   assert.equal(initial.status, 200);
   assert.ok(Array.isArray(initial.data.notes));
   assert.equal(initial.data.notes[0].file, 'chung.md');
   assert.equal(initial.data.notes[0].isCore, true);
 
-  // Create & update a client note
+  // Create a skill from plain text: the header is made for it, and orders can pick it
   const created = await call('/api/chats/notes/shop-test', {
     method: 'PUT',
     body: { content: '# Shop Test\n> Nhận diện: shop test\n\n- Giữ nhịp nhanh.\n' },
@@ -880,6 +874,7 @@ test('editor-notes API lists, saves, validates cross-platform filenames, and pro
   assert.equal(created.data.title, 'Shop Test');
   assert.equal(created.data.hint, 'shop test');
   assert.equal(created.data.isCore, false);
+  assert.equal((await call('/api/styles')).data['shop-test'], 'Shop Test');
 
   const listed = await call('/api/chats/notes');
   assert.ok(listed.data.notes.some((n) => n.file === 'shop-test.md'));
@@ -896,7 +891,7 @@ test('editor-notes API lists, saves, validates cross-platform filenames, and pro
   const updChung = await call('/api/chats/notes/chung.md', { method: 'PUT', body: { content: `${origChung}\n- Test line\n` } });
   assert.equal(updChung.status, 200);
 
-  // Delete client note
+  // Delete the skill
   assert.equal((await call('/api/chats/notes/shop-test.md', { method: 'DELETE' })).status, 204);
   assert.equal((await call('/api/chats/notes/shop-test.md', { method: 'DELETE' })).status, 404);
 });
@@ -927,9 +922,9 @@ test('a project with the editor\'s sample follows the sample over notes and revi
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT edit video cho dự án này' } });
   const t1 = withPipeline((await waitIdle(id)).messages.at(-1).text);
   assert.ok(t1.includes('ĐÃ CÓ PHẦN EDITOR LÀM SẴN'), 'footage on the timeline is built from the sample');
-  const order = ['lời editor ở lượt này', 'phần mẫu editor làm sẵn trên timeline', 'ghi chú của khách', '`chung.md` → skill'].map((p) => t1.indexOf(p));
-  assert.ok(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1])), 'editor turn → sample → client notes → chung.md → skill');
-  assert.ok(t1.includes('kể cả khi ghi chú của khách nói khác'), 'the sample\'s fixed rules beat the notes');
+  const order = ['lời editor ở lượt này', 'phần mẫu editor làm sẵn trên timeline', 'skill của khách', '`chung.md` → mặc định'].map((p) => t1.indexOf(p));
+  assert.ok(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1])), 'editor turn → sample → skill → chung.md → layout defaults');
+  assert.ok(t1.includes('kể cả khi skill của khách nói khác'), 'the sample\'s fixed rules beat the skill');
   assert.ok(t1.includes(`preview "${projDir}"`) && t1.includes('--qa') && t1.includes('qa_sheet_'), 'the finished edit gets the demo-style review');
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
@@ -964,7 +959,7 @@ test('a project with the editor rough cut or sample is built from that sample wi
   for (const piece of [` prep "${projDir}"`, 'storyboard.py', `learn --project "${projDir}@`, `--draft "${projDir}@0-`, '--to <giây hết bản mới>']) {
     assert.ok(t1.includes(piece), `the in-project pipeline names ${piece}`);
   }
-  assert.ok(!t1.includes('SKILL.md') && !t1.includes(' apply "'), 'the look comes from the sample, not a skill plan');
+  assert.ok(!t1.includes(' --skill <id>') && !t1.includes(' apply "'), 'the look comes from the sample, not a skill plan');
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 

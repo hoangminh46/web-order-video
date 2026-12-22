@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { capcutRunning, sha256File } from './capcut.js';
 import { checkDraft, findDraftFile, footageSegments, isEncryptedDraft, syncCopies } from './capcut-draft.js';
 import { formatRunnerInput, normalizeRunner, quoteShellArgs, resolveRunnerBin } from './claude.js';
-import { BASIC_STYLE, basicStyle, loadSkills } from './skills.js';
+import { BASIC_STYLE, basicStyle, COMMON_RULES, deleteSkill, getSkill, isValidSkillId, loadSkills, RESERVED_STYLE_IDS, saveSkillMd, skillFile } from './skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
@@ -27,7 +27,7 @@ const AUDIT_TIMEOUT_MS = 180_000;
 const AUDIT_NOTE_MAX = 12;
 const TRANSCRIBE_TOOL = path.join(SCRIPTS, 'preprocess', 'transcribe_media.py');
 const CATALOG_TOOL = path.join(SCRIPTS, 'preprocess', 'catalog_media.py');
-const NOTES_SEED = path.join(APP_ROOT, 'editor-notes');
+const SKILL_TOOL = path.join(SCRIPTS, 'skill.mjs');
 const NODE = `"${process.execPath}"`;
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv']);
@@ -154,11 +154,12 @@ function draftErrors(file) {
   }
 }
 
-function childEnv(mediaDirs = [], keepDirs = []) {
+function childEnv(mediaDirs = [], keepDirs = [], skillsDir = '') {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE')));
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
   if (fs.existsSync(VENV_BIN)) env[pathKey] = [VENV_BIN, env[pathKey]].filter(Boolean).join(path.delimiter);
   env.PYTHONUTF8 = '1';
+  if (skillsDir) env.SKILLS_DIR = skillsDir;
   // capcut-draft.mjs refuses footage outside the project; uploads and the assistant's renders are allowed too.
   if (mediaDirs.length) env.CAPCUT_DRAFT_MEDIA_DIRS = mediaDirs.join(path.delimiter);
   // Folders deleted with the chat: whatever an edit takes from them is copied into the project.
@@ -207,30 +208,14 @@ function formatAttachmentPrompt(attachments, workDir) {
   return `\nFile editor đính kèm ở lượt này (hãy đọc/xem trực tiếp các file này để hiểu yêu cầu):\n${lines}${folderNote}${media}`;
 }
 
-// Editor habits per client. The assistant adds to them as it learns, so they live in the data folder; the
-// app's own copies only seed files a machine does not have yet (never overwriting what it learned).
-const seededNotes = new Set();
-export function editorNotesDir(config) {
-  const dir = path.join(config.dataDir, 'editor-notes');
-  // Seeding once per process is enough: it never overwrites, and the folder is only deleted by hand.
-  if (seededNotes.has(dir) && fs.existsSync(dir)) return dir;
-  fs.mkdirSync(dir, { recursive: true });
-  if (fs.existsSync(NOTES_SEED)) fs.cpSync(NOTES_SEED, dir, { recursive: true, force: false, errorOnExist: false });
-  seededNotes.add(dir);
-  return dir;
-}
-
-function notesList(dir) {
-  return fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')).sort().map((f) => {
-    const text = fs.readFileSync(path.join(dir, f), 'utf8');
-    const title = text.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? f;
-    const hint = text.match(/^>\s*Nhận diện:\s*(.+)$/m)?.[1]?.trim();
-    return `- \`${path.join(dir, f)}\`: ${title}${hint ? ` (nhận diện: ${hint})` : ''}`;
-  }).join('\n');
+// The same skills an order uses: one md per client or kind of video, written by the editors.
+function skillsList(config) {
+  const skills = config.skillsDir ? loadSkills(config.skillsDir).filter((s) => s.enabled) : [];
+  return [...skills, basicStyle()].map((s) => `- \`${s.id}\`: ${s.adminLabel}. ${s.hint} (đọc \`${s.skillMdPath}\`)`).join('\n');
 }
 
 // Facts that can change between turns, so they are restated on every turn, resumed or not.
-function turnNotes({ capcutOpen, editedByHand, restored = false, unchanged = false, learnFrom, projectPath, notesDir, resumed = false, built = false }) {
+function turnNotes({ capcutOpen, editedByHand, restored = false, unchanged = false, learnFrom, projectPath, resumed = false, built = false }) {
   const notes = [];
   // The full rules go out with the first turn only; a long resumed session needs the quality bar restated.
   if (resumed && projectPath) {
@@ -240,21 +225,16 @@ function turnNotes({ capcutOpen, editedByHand, restored = false, unchanged = fal
   if (restored) notes.push('Editor vừa bấm Hoàn tác: project đã quay về trước một lượt sửa của bạn. Chạy lại `timeline` trước khi trả lời hoặc sửa, đừng dựa vào nội dung bạn đã đọc trước đó.');
   else if (unchanged) notes.push('Project không đổi từ cuối lượt trước của bạn: dùng lại timeline bạn đã đọc (cộng các sửa của chính bạn), không chạy lại `timeline` toàn bộ trước khi trả lời.');
   if (editedByHand) notes.push('File draft CapCut đã thay đổi từ lượt trước (editor vừa sửa tay trong CapCut). Hãy đọc lại file draft trước khi trả lời hoặc sửa, đừng dựa vào nội dung bạn đã đọc trước đó.');
-  if (learnFrom) notes.push(`Editor đã tự sửa project sau lượt trả lời trước của bạn: đây là dịp học thói quen của họ. Trước khi làm yêu cầu dưới đây, xem họ đã đổi gì: \`${NODE} "${DRAFT_TOOL}" diff "${learnFrom}" "${projectPath}"\` (dòng "-" là bản bạn để lại, "+" là bản editor đã sửa; cùng mã đoạn = đoạn bị sửa). Nếu thay đổi cho thấy một thói quen dùng lại được ở video khác (âm lượng, font, cỡ/vị trí chữ, độ phóng, nhịp cắt, SFX, chuyển cảnh, thứ editor ẩn hay bỏ, cảnh họ thay), ghi 1–3 dòng ngắn có ngày (dd.mm.yy) vào file ghi chú của khách đó trong \`${notesDir}\`: chưa có file thì tạo file mới cùng dạng (dòng \`# Tên khách\`, dòng \`> Nhận diện: ...\`); thói quen chung mọi khách thì ghi vào \`chung.md\`. Không ghi việc chỉ đúng cho video này (đổi nội dung chữ, sửa một lỗi riêng), không ghi trùng điều đã có; điều mới trái điều cũ thì sửa điều cũ và ghi ngày. Cuối câu trả lời, thêm 1 dòng "Đã ghi nhớ: ..." nếu bạn đã ghi.`);
+  if (learnFrom) notes.push(`Editor đã tự sửa project sau lượt trả lời trước của bạn: đây là dịp học thói quen của họ. Trước khi làm yêu cầu dưới đây, xem họ đã đổi gì: \`${NODE} "${DRAFT_TOOL}" diff "${learnFrom}" "${projectPath}"\` (dòng "-" là bản bạn để lại, "+" là bản editor đã sửa; cùng mã đoạn = đoạn bị sửa). Nếu thay đổi cho thấy một thói quen dùng lại được ở video khác (âm lượng, font, cỡ/vị trí chữ, độ phóng, nhịp cắt, SFX, chuyển cảnh, thứ editor ẩn hay bỏ, cảnh họ thay) mà skill của khách và quy tắc chung chưa có, KHÔNG tự ghi vào skill: cuối câu trả lời thêm mục "Đề xuất ghi vào skill <tên skill>" (thói quen chung mọi khách thì "Quy tắc chung") gồm 1–3 dòng ngắn, và hỏi editor có đồng ý không. Trái điều skill đang ghi thì nói rõ điều cũ. Không đề xuất việc chỉ đúng cho video này (đổi nội dung chữ, sửa một lỗi riêng).`);
   if (capcutOpen) notes.push('CapCut ĐANG MỞ trên máy editor: lượt này KHÔNG được sửa file draft hay file nào trong thư mục project (CapCut sẽ ghi đè và mất hết thay đổi). Chỉ đọc, phân tích và trả lời. Nếu editor yêu cầu sửa, hãy nói rõ bạn sẽ sửa gì và nhắc editor đóng CapCut rồi gửi lại.');
   return notes.length ? `[Ghi chú hệ thống]\n${notes.map((n) => `- ${n}`).join('\n')}\n\n` : '';
-}
-
-function skillsLine(config) {
-  const skills = config.skillsDir ? loadSkills(config.skillsDir).filter((s) => s.enabled) : [];
-  return [...skills, basicStyle()].map((s) => `  - \`${s.id}\`: ${s.hint || s.adminLabel} (đọc \`${s.skillMdPath}\`)`).join('\n');
 }
 
 // An empty timeline with sources in the Media panel is a new edit: it goes through the order's pipeline so the
 // result is checked the same way (understanding, storyboard check, plan audit, style check, demo QA).
 // A timeline without footage or sound is a new edit built from a skill, as an order is; the editor's set pieces
 // there (logo, Adjust, text) stay. One that already holds the editor's work (rough cut, sample of the series) is
-// built from that sample instead, so spot edits of an existing edit stay off the skills, by design.
+// built from that sample instead; the skill only fills in what the sample does not show.
 function buildPipelineBlock({ thread, projectSummary, config, workDir }) {
   if (projectSummary.footageCount > 0) return inProjectBlock({ thread, config, workDir });
   const empty = !projectSummary.trackCount || !Object.values(projectSummary.segmentCounts ?? {}).some((n) => n > 0);
@@ -265,11 +245,12 @@ function buildPipelineBlock({ thread, projectSummary, config, workDir }) {
   return `
 QUY TRÌNH DỰNG MỚI TỪ NGUỒN TRONG PROJECT (giống hệt order video) — TIMELINE CHƯA CÓ CẢNH QUAY/ÂM THANH${empty ? '' : ' (chỉ có lớp editor đặt sẵn như logo, Adjust, chữ: apply tự ẩn các lớp đó, không xoá, bản dựng đặt bên dưới)'} nên yêu cầu dựng/edit video của editor là việc này:
 Không tự ghép timeline bằng clone/add/split hay tự viết script ghép: làm đúng các bước sau, vì mỗi bước có code kiểm tra như order.
-1. Chọn vai trò clip: \`assets\` liệt kê bảng Media; xem nội dung bằng ảnh lưới (Công cụ media). Ghi \`${path.join(workDir, 'roles.json')}\`: \`{"a": [clip người nói trước camera], "v": [file giọng đọc rời], "b": [B-roll]}\` (tên file như trong \`assets\`; bỏ \`"b"\` = mọi video còn lại). Chọn skill theo khách (ghi chú của khách, tên project, nội dung); không skill nào đúng khách hoặc đúng ngành thì dùng \`${BASIC_STYLE}\` (phong cách cơ bản của hệ thống), đừng ép vào skill không hợp:
-${skillsLine(config)}
+1. Chọn vai trò clip: \`assets\` liệt kê bảng Media; xem nội dung bằng ảnh lưới (Công cụ media). Ghi \`${path.join(workDir, 'roles.json')}\`: \`{"a": [clip người nói trước camera], "v": [file giọng đọc rời], "b": [B-roll]}\` (tên file như trong \`assets\`; bỏ \`"b"\` = mọi video còn lại). Chọn skill theo khách (tên project, nội dung) trong danh sách:
+${skillsList(config)}
+Không skill nào đúng khách hoặc đúng ngành thì dùng \`${BASIC_STYLE}\`, đừng ép vào skill không hợp.
 2. Tiền xử lý như order (Whisper kèm onset, dò vấp/lặp take, quét độ nét/rung B-roll, ảnh lưới, plan.py mẫu của skill): \`${NODE} "${DRAFT_TOOL}" prep "${thread.project_path}" --work "${workDir}" --roles "${path.join(workDir, 'roles.json')}" --skill <id>\` (thêm \`--glossary "tên, mã, giá đúng"\` nếu biết). Chạy vài phút: đặt thời gian chờ lệnh tối đa (10 phút); nếu bị ngắt thì chạy lại cùng lệnh, các bước đã xong được giữ. Đổi vai trò clip thì thêm \`--fresh\`.
-3. Từ đây làm trong \`${work}\` y như order: đọc \`prep_summary.md\`, \`${PIPELINE_GUIDE}\`, \`SKILL.md\` + \`references/style.md\` của skill. Đối chiếu skill với ghi chú của khách và \`chung.md\`: điểm nào ghi chú nói khác thì làm theo ghi chú và ghi đè mặc định của skill trong plan.py; báo cáo cuối liệt kê các điểm đã theo ghi chú thay cho skill. Trước khi viết plan.py BẮT BUỘC: xem LẦN LƯỢT từng ảnh \`broll/grids/clip_NNN.jpg\` và ghi \`broll_index.json\` (mỗi clip: summary + các đoạn \`{s, e, desc, ok}\`, \`ok: false\` cho đoạn rung, mờ, bẩn/xước, lộ thứ không nên lên hình); viết \`storyboard.json\` (message, audience, các nhịp hook → … → cta với \`line\` đúng transcript, \`intent\`, \`on_screen\`, \`shots\` lấy từ đoạn \`ok\`); chạy \`${py} "${STORYBOARD_TOOL}"\` trong \`${work}\` tới khi in \`STORYBOARD OK\`. Khi dựng bám đúng storyboard.
-4. Viết/sửa \`plan.py\` và chạy tới khi hết \`[WARN]\` (PAUSE, OFF-BEAT, PICTURE GAP, SAFE_ZONE, COLLISION, LOW_CONTRAST, PERSON_OVERLAP, FOREIGN VOICE, …) trừ cảnh báo SKILL.md cho bỏ qua. Cắt giọng theo \`onset_s\`/\`onset_e\` và \`onset.py\`, không tính tay.
+3. Từ đây làm trong \`${work}\` y như order: đọc \`prep_summary.md\`, \`${PIPELINE_GUIDE}\`, \`SKILL.md\` của skill, \`chung.md\` và file hướng dẫn thư viện bố cục mà \`plan.py\` import (\`${path.join(SKILLKIT_DIR, 'layouts')}\`, file \`.md\` cùng tên). \`style.json\` giữ màu và thông số ở phần đầu của skill. Trước khi viết plan.py BẮT BUỘC: xem LẦN LƯỢT từng ảnh \`broll/grids/clip_NNN.jpg\` và ghi \`broll_index.json\` (mỗi clip: summary + các đoạn \`{s, e, desc, ok}\`, \`ok: false\` cho đoạn rung, mờ, bẩn/xước, lộ thứ không nên lên hình); viết \`storyboard.json\` (message, audience, các nhịp hook → … → cta với \`line\` đúng transcript, \`intent\`, \`on_screen\`, \`shots\` lấy từ đoạn \`ok\`); chạy \`${py} "${STORYBOARD_TOOL}"\` trong \`${work}\` tới khi in \`STORYBOARD OK\`. Khi dựng bám đúng storyboard.
+4. Viết/sửa \`plan.py\` và chạy tới khi hết \`[WARN]\` (PAUSE, OFF-BEAT, PICTURE GAP, SAFE_ZONE, COLLISION, LOW_CONTRAST, PERSON_OVERLAP, FOREIGN VOICE, …) trừ cảnh báo mà skill hoặc hướng dẫn bố cục cho bỏ qua. Cắt giọng theo \`onset_s\`/\`onset_e\` và \`onset.py\`, không tính tay.
 5. Đối chứng style (nếu có): skill có \`references/style_profile.json\` thì dùng nó; nếu editor có project mẫu cùng series (project khác, hoặc phần mẫu phía sau timeline) thì đo mẫu: \`${py} "${STYLE_TOOL}" learn --project "<thư mục project mẫu>[@giây_đầu-giây_cuối]" --out "${path.join(work, 'mau_profile.json')}"\`. Chấm: \`${py} "${STYLE_TOOL}" check --profile <profile> --plan "${plan}" --work "${work}"\`, sửa các \`[LỆCH]\` hợp lý (tối đa ${MAX_FIX_ROUNDS} vòng), ghi \`Đối chứng style: NN/100\` vào báo cáo.
 6. Tự duyệt như order: trong \`${work}\` chạy \`${py} "${path.join(SKILLKIT_DIR, 'preview.py')}" ../capcut/plan.json\` rồi đọc \`preview_*.jpg\`; render demo \`${NODE} "${RENDER_TOOL}" "${plan}" "${path.join(build, 'output', 'demo.mp4')}" --draft\`, đọc hết \`demo_qa_*.jpg\`, dòng \`Âm thanh:\` và \`[WARN]\`; có lỗi thì sửa plan.py rồi làm lại bước 4–6 (tối đa ${MAX_FIX_ROUNDS} vòng).
 7. Dựng vào project của editor (1 lần sau khi QA đạt; KHÔNG dùng \`capcut.mjs build\`): \`${NODE} "${DRAFT_TOOL}" apply "${thread.project_path}" "${plan}"\`. Lệnh tự đổi khung theo plan, giữ màu/hiệu ứng của skill và chép file máy tạo vào project. Lượt sau editor xin sửa mà chưa tự chỉnh project trong CapCut (hệ thống không báo "đã thay đổi từ lượt trước") thì sửa plan.py rồi \`apply ... --replace\`; editor đã tự chỉnh thì KHÔNG replace mà sửa bằng các lệnh sửa lẻ để giữ phần editor đã chỉnh.
@@ -288,7 +269,7 @@ Không xoá thứ editor đã đặt (quy tắc 6); dựng xong thì ẨN toàn 
 1. Đọc \`timeline\` và xác định: bản ráp thô (nếu có, thường ở 0 s: đoạn có hình = người dẫn nói, đoạn chỉ có tiếng = lời đọc cần phủ B-roll), phần mẫu (video cùng series đã hoàn thiện, thường phía sau; có thể ở project khác), và khoảng sẽ dựng (từ 0 s tới hết bản mới).
 2. Tiền xử lý như order: ghi \`${roles}\` (\`{"a": [clip người nói, gồm cả clip trong bản ráp thô], "v": [file giọng đọc rời], "b": [B-roll]}\`, tên file như trong \`assets\`) rồi \`${NODE} "${DRAFT_TOOL}" prep "${thread.project_path}" --work "${workDir}" --roles "${roles}"\` (không cần --skill; đặt thời gian chờ lệnh tối đa, bị ngắt thì chạy lại cùng lệnh). Đọc \`${path.join(work, 'prep_summary.md')}\`.
 3. Hiểu nội dung trước khi dựng (bắt buộc như order): xem LẦN LƯỢT từng ảnh \`broll/grids/clip_NNN.jpg\`, ghi \`broll_index.json\` (mỗi clip: summary + các đoạn \`{s, e, desc, ok}\`, \`ok: false\` cho đoạn rung, mờ, bẩn/xước, lộ thứ không nên lên hình); viết \`storyboard.json\` (message, audience, các nhịp hook → … → cta với \`line\` đúng transcript, \`intent\`, \`on_screen\`, \`shots\` lấy từ đoạn \`ok\`) rồi chạy \`${py} "${STORYBOARD_TOOL}"\` trong \`${work}\` tới khi in \`STORYBOARD OK\`. Có bản ráp thô thì kịch bản bám đúng take và thứ tự editor đã chọn, chỉ bỏ khoảng lặng và chỗ vấp.
-4. Đo phong cách của phần mẫu (lượt sau đã có \`mau_profile.json\` thì dùng lại, vì phần mẫu đã bị ẩn): \`${py} "${STYLE_TOOL}" learn --project "${thread.project_path}@<giây đầu mẫu>-<giây cuối mẫu>" --out "${path.join(work, 'mau_profile.json')}"\` (mẫu ở project khác thì trỏ tới project đó). Các luật "Cố định" in ra là chuẩn bản mới phải theo (nhịp cắt, số SFX, cỡ/vị trí/màu chữ, transition, nhạc), kể cả khi ghi chú của khách nói khác; ghi chú chỉ dùng cho điểm phần mẫu không thể hiện. Báo cáo cuối nêu các điểm mẫu khác ghi chú.
+4. Đo phong cách của phần mẫu (lượt sau đã có \`mau_profile.json\` thì dùng lại, vì phần mẫu đã bị ẩn): \`${py} "${STYLE_TOOL}" learn --project "${thread.project_path}@<giây đầu mẫu>-<giây cuối mẫu>" --out "${path.join(work, 'mau_profile.json')}"\` (mẫu ở project khác thì trỏ tới project đó). Các luật "Cố định" in ra là chuẩn bản mới phải theo (nhịp cắt, số SFX, cỡ/vị trí/màu chữ, transition, nhạc), kể cả khi skill của khách nói khác; skill chỉ dùng cho điểm phần mẫu không thể hiện. Báo cáo cuối nêu các điểm mẫu khác skill.
 5. Dựng vào khoảng trống từ 0 s bằng các lệnh của project, gom nhiều thao tác vào \`batch\`: cắt giọng theo \`onset_s\`/\`onset_e\` và \`onset.py\` trong \`${work}\` (không ước lượng); B-roll lấy đúng đoạn \`ok\` theo kịch bản, dùng đường dẫn trong \`broll/catalog.json\` (bản đã chuẩn hoá/chống rung) qua \`add\`; chữ, SFX, nhạc, chuyển cảnh, Adjust, làm đẹp da clone từ phần mẫu. File lấy từ thư mục làm việc được tự chép vào thư mục ai_media của project.
 6. Tự kiểm như order: \`audit\` với \`--to <giây hết bản mới>\` và sửa tối đa ${MAX_FIX_ROUNDS} vòng; chấm style \`${py} "${STYLE_TOOL}" check --profile "${path.join(work, 'mau_profile.json')}" --draft "${thread.project_path}@0-<giây hết bản mới>"\`, sửa các \`[LỆCH]\` hợp lý; \`preview --sheet\` và đọc ảnh.
 7. Ẩn phần editor làm sẵn: sau khi đã clone xong, \`hide\` (gom trong \`batch\`) MỌI đoạn đã có trên timeline trước lượt dựng đầu tiên (bản ráp thô, phần mẫu, logo, chữ, Adjust, SFX, nhạc của editor). Không xoá; đoạn clone ra vẫn hiện. Xem lại \`timeline\`: chỉ bản mới còn hiện; chạy lại \`audit\` (không cần --to); rồi duyệt cả bản như demo của order: \`${NODE} "${DRAFT_TOOL}" preview "${thread.project_path}" --out "${work}" --qa\` (mọi nhát cắt và mọi lần chữ xuất hiện) và đọc HẾT \`qa_sheet_*.jpg\`: hình sai sản phẩm, khung đen, chữ đè mặt/tràn/chìm nền, hình lệch lời; có lỗi thì sửa rồi duyệt lại (tối đa ${MAX_FIX_ROUNDS} vòng).
@@ -350,7 +331,6 @@ Quy tắc bắt buộc:
 ${pipelineFileLine({ thread, projectSummary, config, workDir })}`;
   }
 
-  const notesDir = editorNotesDir(config);
   const historyBlock = formatHistoryBlock(recentHistory);
   // macOS has no bare `python` unless the venv exists, so name the interpreter the server resolved.
   const py = `"${config.pythonBin || 'python'}"`;
@@ -368,10 +348,12 @@ Công cụ media (python: ${py}; mọi file tạm ghi vào \`${workDir}\`):
 Tài nguyên dùng chung của team:
 - Kho tài nguyên chung (\`fonts\`, \`sfx\`, \`music\`, \`logos\`, \`stickers\`): \`${SHARED_ASSETS}\`. Khi đang sửa project CapCut có sẵn, chỉ dùng kho này khi lệnh \`assets\` không có thứ cần (hoặc editor yêu cầu); khi chưa gắn project thì chọn từ đây (liệt kê thư mục để xem có gì) thay vì đoán tên file.
 
-Ghi chú thói quen của editor theo từng khách (rút từ những lần editor tự sửa lại bản dựng và quy chuẩn dựng của team):
-${notesList(notesDir)}
-Trước khi sửa, dựng hay tư vấn cho một project: luôn đọc \`chung.md\`, rồi nhận ra khách qua tên project, chữ trên timeline, tên file và thư mục nguồn để đọc file ghi chú khớp với khách đó (không khớp file nào thì bỏ qua; khớp nhiều file thì chỉ dùng file khớp đúng loại sản phẩm của video). Điều trong ghi chú là thói quen đã thấy, editor dặn khác ở lượt này thì làm theo lời editor.
-Khi các nguồn nói khác nhau, ưu tiên theo thứ tự: lời editor ở lượt này → phần mẫu editor làm sẵn trên timeline (hoặc project mẫu cùng series editor chỉ ra), vì đó là thói quen mới nhất → ghi chú của khách → \`chung.md\` → skill (hướng dẫn, style và mặc định trong thư viện của skill, khi dựng bằng skill) → tài nguyên sẵn có trong project → kho chung. Ghi chú thắng skill cả ở những thứ thư viện skill tự đặt sẵn (màu, bìa, SFX, chuyển cảnh, logo, nhịp cắt): ghi đè mặc định đó cho đúng ghi chú. Ghi chú mới chỉ ghi vào thư mục ghi chú ở trên.
+Skill (phong cách dựng theo từng khách hoặc loại video, do editor viết; order video cũng dùng đúng các file này):
+${skillsList(config)}
+Quy tắc chung của team: \`${skillFile(config.skillsDir ?? '', COMMON_RULES)}\`
+Trước khi sửa, dựng hay tư vấn cho một project: luôn đọc quy tắc chung (\`chung.md\`), rồi nhận ra khách qua tên project, chữ trên timeline, tên file và thư mục nguồn để đọc skill khớp với khách và đúng loại sản phẩm của video. Không khớp skill nào thì bỏ qua (dựng mới thì dùng \`${BASIC_STYLE}\`).
+Khi các nguồn nói khác nhau, ưu tiên theo thứ tự: lời editor ở lượt này → phần mẫu editor làm sẵn trên timeline (hoặc project mẫu cùng series editor chỉ ra), vì đó là thói quen mới nhất → skill của khách → \`chung.md\` → mặc định của thư viện bố cục → tài nguyên sẵn có trong project → kho chung.
+Skill là của editor: KHÔNG tự sửa file skill hay \`chung.md\`. Chỉ khi editor đồng ý với đề xuất, hoặc bảo ghi nhớ điều gì, thì thêm bằng \`${NODE} "${SKILL_TOOL}" learn <mã skill|${COMMON_RULES}> "<một dòng ngắn>"\` (tự ghi ngày, giữ bản cũ) rồi báo "Đã ghi vào skill ...". Editor muốn sửa điều đang có trong skill thì chỉ họ bấm nút Skill ở khung chat.
 
 Kinh nghiệm dựng đúng ý editor (mọi khách):
 - Hình phải đúng sản phẩm, model, khổ đang được nói tới; lấy tên đúng từ kịch bản hoặc tên file, không suy từ lời nói. Chỉ lấy hình theo quy tắc 1, không quét thư mục ngoài. Thiếu cảnh đúng thì nói rõ và hỏi, đừng lấp bằng sản phẩm khác.
@@ -386,7 +368,7 @@ Kinh nghiệm dựng đúng ý editor (mọi khách):
 - Việc chạy lâu (nhiều video, render): báo tiến độ theo checklist từng bước.
 
 Phong cách trả lời:
-- Khi editor yêu cầu dựng hoặc sửa: tự quyết các lựa chọn hợp lý theo footage, ghi chú của khách và \`chung.md\` rồi làm luôn trong lượt này (project đã có sao lưu 1 click, dễ sửa lại sau), KHÔNG dừng lại hỏi ngược các điểm mặc định/hiển nhiên (đổi khung 9:16 cho clip quay dọc, bìa tĩnh 3 frame, nhạc nền, chọn take sạch nhất, thứ tự câu cơ bản…). Chỉ dừng lại hỏi trước khi làm khi thật sự thiếu dữ liệu cốt lõi (thiếu cảnh đúng sản phẩm, không rõ dựng video nào, hoặc yêu cầu mâu thuẫn). Làm xong nêu ngắn gọn các lựa chọn đã tự quyết để editor đổi nếu cần.
+- Khi editor yêu cầu dựng hoặc sửa: tự quyết các lựa chọn hợp lý theo footage, skill của khách và \`chung.md\` rồi làm luôn trong lượt này (project đã có sao lưu 1 click, dễ sửa lại sau), KHÔNG dừng lại hỏi ngược các điểm mặc định/hiển nhiên (đổi khung 9:16 cho clip quay dọc, bìa tĩnh 3 frame, nhạc nền, chọn take sạch nhất, thứ tự câu cơ bản…). Chỉ dừng lại hỏi trước khi làm khi thật sự thiếu dữ liệu cốt lõi (thiếu cảnh đúng sản phẩm, không rõ dựng video nào, hoặc yêu cầu mâu thuẫn). Làm xong nêu ngắn gọn các lựa chọn đã tự quyết để editor đổi nếu cần.
 - Trả lời ngắn gọn, rõ ràng bằng tiếng Việt, đúng trọng tâm như đồng nghiệp editor.
 - Nếu đã sửa project CapCut, tóm tắt rõ các thay đổi cụ thể (số lượng mục đã sửa/thêm/xoá, mốc thời gian nếu có) để editor mở CapCut lên kiểm tra ngay.
 ${historyBlock}
@@ -435,7 +417,6 @@ function buildChatArgs(runner, config, { projectPath, sessionId, workDir, upload
   if (fs.existsSync(SKILLKIT_DIR)) extraDirs.push(SKILLKIT_DIR);
   // Building from sources follows the skills, as an order does.
   if (config.skillsDir && fs.existsSync(config.skillsDir)) extraDirs.push(config.skillsDir);
-  if (config.dataDir) extraDirs.push(editorNotesDir(config));
   const uniqueDirs = [...new Set(extraDirs.map((d) => path.resolve(d)))];
 
   if (runner === 'gemini') {
@@ -698,73 +679,47 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
 
   const WIN_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
-  function normalizeNoteFile(rawName) {
-    let base = String(rawName ?? '').normalize('NFC').trim();
-    if (!base) throw new ChatError(400, 'Tên file ghi nhớ không được để trống.');
-    if (base.includes('/') || base.includes('\\') || base.includes('..') || /[<>:"|?*\x00-\x1f]/.test(base)) {
-      throw new ChatError(400, 'Tên file ghi nhớ chứa ký tự không hợp lệ.');
+  // The panel in the chat edits the skills and the common rules, each as one md named after it.
+  function noteId(rawName) {
+    const id = String(rawName ?? '').trim().replace(/\.md$/i, '');
+    if (id !== COMMON_RULES && (!isValidSkillId(id) || RESERVED_STYLE_IDS.has(id) || WIN_RESERVED.test(id))) {
+      throw new ChatError(400, 'Mã skill không hợp lệ (chỉ dùng chữ thường, số, gạch ngang hoặc gạch dưới).');
     }
-    if (!base.toLowerCase().endsWith('.md')) base += '.md';
-    const stem = base.slice(0, -3).trim();
-    if (!stem || stem.startsWith('.') || stem.endsWith('.') || WIN_RESERVED.test(stem) || base.length > 80) {
-      throw new ChatError(400, 'Tên file ghi nhớ không hợp lệ.');
-    }
-    return `${stem}.md`;
+    return id;
   }
 
-  function readNoteEntry(dir, file) {
-    const full = path.join(dir, file);
-    const content = fs.readFileSync(full, 'utf8');
-    const stat = fs.statSync(full);
-    const title = content.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? file.replace(/\.md$/i, '');
-    const hint = content.match(/^>\s*Nhận diện:\s*(.+)$/m)?.[1]?.trim() ?? '';
+  function readNoteEntry(id) {
+    const full = skillFile(config.skillsDir, id);
+    const isCore = id === COMMON_RULES;
+    const skill = isCore ? null : getSkill(config.skillsDir, id);
     return {
-      file,
-      title,
-      hint,
-      content,
-      updatedMs: Math.round(stat.mtimeMs),
-      isCore: file.toLowerCase() === 'chung.md',
+      file: `${id}.md`,
+      title: isCore ? 'Quy tắc chung' : skill.adminLabel,
+      hint: skill?.hint ?? '',
+      content: fs.readFileSync(full, 'utf8'),
+      updatedMs: Math.round(fs.statSync(full).mtimeMs),
+      isCore,
     };
   }
 
   function listEditorNotes() {
-    const dir = editorNotesDir(config);
-    const files = fs.readdirSync(dir)
-      .filter((f) => f.toLowerCase().endsWith('.md') && fs.statSync(path.join(dir, f)).isFile())
-      .sort((a, b) => {
-        const ac = a.toLowerCase() === 'chung.md';
-        const bc = b.toLowerCase() === 'chung.md';
-        if (ac && !bc) return -1;
-        if (!ac && bc) return 1;
-        return a.localeCompare(b, 'vi');
-      });
-    return files.map((f) => readNoteEntry(dir, f));
+    const ids = loadSkills(config.skillsDir).filter((s) => s.hasSkillMd).map((s) => s.id);
+    return [COMMON_RULES, ...ids].filter((id) => fs.existsSync(skillFile(config.skillsDir, id))).map(readNoteEntry);
   }
 
   function saveEditorNote(rawName, rawContent) {
-    const file = normalizeNoteFile(rawName);
+    const id = noteId(rawName);
     const content = String(rawContent ?? '');
-    if (content.length > 100_000) throw new ChatError(400, 'Nội dung ghi nhớ quá dài.');
-    const dir = editorNotesDir(config);
-    const full = path.join(dir, file);
-    const tmp = `${full}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmp, content, 'utf8');
-    fs.renameSync(tmp, full);
-    return readNoteEntry(dir, file);
+    if (content.length > 100_000) throw new ChatError(400, 'Nội dung skill quá dài.');
+    if (!content.trim()) throw new ChatError(400, 'Nội dung skill không được để trống.');
+    saveSkillMd(config.skillsDir, id, content);
+    return readNoteEntry(id);
   }
 
   function deleteEditorNote(rawName) {
-    const file = normalizeNoteFile(rawName);
-    if (file.toLowerCase() === 'chung.md') {
-      throw new ChatError(400, 'Không thể xoá file ghi nhớ chung (chung.md). Bạn có thể sửa nội dung của nó.');
-    }
-    const dir = editorNotesDir(config);
-    const full = path.join(dir, file);
-    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
-      throw new ChatError(404, 'Không tìm thấy file ghi nhớ.');
-    }
-    fs.rmSync(full, { force: true });
+    const id = noteId(rawName);
+    if (id === COMMON_RULES) throw new ChatError(400, 'Không thể xoá quy tắc chung (chung.md). Bạn có thể sửa nội dung của nó.');
+    if (!deleteSkill(config.skillsDir, id)) throw new ChatError(404, 'Không tìm thấy skill.');
   }
 
   function createThread({ title, projectPath, runner } = {}) {
@@ -982,7 +937,6 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       unchanged: Boolean(useSession && snap && thread.draft_hash && !handEdited),
       learnFrom: handEdited && fs.existsSync(path.join(base, 'draft_content.json')) ? base : null,
       projectPath: thread.project_path,
-      notesDir: editorNotesDir(config),
       resumed: Boolean(useSession),
       built: fs.existsSync(path.join(workDir, 'build', 'capcut', 'plan.json')),
     });
@@ -1004,7 +958,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     try {
       child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : isBatch ? quoteShellArgs(args) : args, {
         cwd: thread.project_path && fs.existsSync(thread.project_path) ? thread.project_path : workDir,
-        env: childEnv([workDir, uploadsDir, SHARED_ASSETS], [workDir, uploadsDir]),
+        env: childEnv([workDir, uploadsDir, SHARED_ASSETS], [workDir, uploadsDir], config.skillsDir),
         windowsHide: true,
         detached: process.platform !== 'win32',
         ...(isBatch ? { shell: true } : {}),

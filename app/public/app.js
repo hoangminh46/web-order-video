@@ -1635,7 +1635,7 @@ const toHex = (value) => {
   return HEX_RE.test(v) ? `#${v.replace('#', '').toUpperCase()}` : null;
 };
 
-// Text colour slots of the chosen style (declared in its skill.json) plus the shared saved colours.
+// Text colour slots of the chosen style (declared in its SKILL.md) plus the shared saved colours.
 function colorPicker(initial) {
   const picked = { ...initial };
   let slots = [];
@@ -3554,12 +3554,8 @@ function renderSkillEditor(detail, onSaved, onCancel) {
   const adminLabel = h('input', { value: detail.adminLabel ?? '', required: true, maxLength: 120 });
   const hint = h('input', { value: detail.hint ?? '', maxLength: 500 });
   const promptNote = h('textarea', { rows: 2, maxLength: 2000 }, detail.promptNote ?? '');
-  const capcutMode = h('select', {},
-    h('option', { value: 'native', selected: detail.capcutMode === 'native' }, 'CapCut Native (tự ghi draft_content.json / tpl.json)'),
-    h('option', { value: 'plan', selected: detail.capcutMode === 'plan' }, 'Plan JSON (dùng capcut.mjs build)'));
   const allowWebImages = h('input', { type: 'checkbox', checked: detail.allowWebImages });
-  const styleMd = h('textarea', { rows: 10, class: 'code-editor' }, detail.styleMd ?? '');
-  const skillMd = h('textarea', { rows: 12, class: 'code-editor' }, detail.skillMd ?? '');
+  const skillMd = h('textarea', { rows: 22, class: 'code-editor' }, detail.skillMd ?? '');
   const saveBtn = h('button', { type: 'submit', class: 'primary small' }, 'Lưu thay đổi');
 
   return h('form', {
@@ -3576,9 +3572,7 @@ function renderSkillEditor(detail, onSaved, onCancel) {
             adminLabel: adminLabel.value,
             hint: hint.value,
             promptNote: promptNote.value,
-            capcutMode: capcutMode.value,
             allowWebImages: allowWebImages.checked,
-            styleMd: styleMd.value,
             skillMd: skillMd.value,
           },
         });
@@ -3592,8 +3586,7 @@ function renderSkillEditor(detail, onSaved, onCancel) {
   errBox,
   h('div', { class: 'skill-editor-grid' },
     h('label', { class: 'field' }, h('span', {}, 'Tên hiển thị (Admin)'), adminLabel),
-    h('label', { class: 'field' }, h('span', {}, 'Mô tả ngắn (Hint)'), hint),
-    h('label', { class: 'field' }, h('span', {}, 'Chế độ xuất CapCut'), capcutMode)),
+    h('label', { class: 'field' }, h('span', {}, 'Mô tả ngắn (Hint)'), hint)),
   h('div', { class: 'row skill-checks' },
     h('label', { class: 'check-row' }, enabled, h('span', {}, 'Hiển thị trên form order')),
     h('label', { class: 'check-row' }, allowWebImages, h('span', {}, 'Cho phép tìm ảnh/sticker từ internet (chỉ Admin)'))),
@@ -3601,7 +3594,6 @@ function renderSkillEditor(detail, onSaved, onCancel) {
   detail.assetFiles?.length
     ? h('p', { class: 'muted small' }, `Tài nguyên đã có (${detail.assetFiles.length}): ${detail.assetFiles.slice(0, 12).join(', ')}${detail.assetFiles.length > 12 ? '…' : ''}`)
     : null,
-  h('label', { class: 'field' }, h('span', {}, 'references/style.md'), styleMd),
   h('label', { class: 'field' }, h('span', {}, 'SKILL.md'), skillMd),
   h('div', { class: 'row end' },
     h('button', { type: 'button', class: 'small', onclick: onCancel }, 'Đóng'),
@@ -3730,7 +3722,7 @@ function renderLearnCard(projectsData, onLearned) {
   const fixedRules = h('textarea', { rows: 2, placeholder: 'Ví dụ: Giữ nguyên font SVN-Product Sans, logo góc trên, màu nhấn vàng.' });
   const notes = h('textarea', { rows: 2, placeholder: 'Ví dụ: Mở đầu bằng câu hỏi sốc, B-roll phủ kín đoạn giữa, nhịp cắt nhanh.' });
   const mode = h('select', {},
-    h('option', { value: 'ai' }, 'Trích xuất + nhờ Agent viết chuẩn SKILL.md & style.md'),
+    h('option', { value: 'ai' }, 'Trích xuất + nhờ Agent viết chuẩn SKILL.md'),
     h('option', { value: 'extract' }, 'Trích xuất nhanh thông số & template CapCut (không gọi Agent)'));
 
   projectSelect.addEventListener('change', () => {
@@ -3773,7 +3765,7 @@ function renderLearnCard(projectsData, onLearned) {
             mode: mode.value,
           }, pickedFile, (ratio) => { uploadProgress.value = ratio; });
           okBox.textContent = res.job
-            ? `Đã trích xuất skill "${res.skill.id}" và đang cho ${runnerName(res.job.runner)} hoàn thiện SKILL.md & style.md ở nền.`
+            ? `Đã trích xuất skill "${res.skill.id}" và đang cho ${runnerName(res.job.runner)} hoàn thiện SKILL.md ở nền.`
             : `Đã trích xuất xong skill "${res.skill.id}" (đang ở trạng thái Tắt để anh kiểm tra trước khi bật).`;
           okBox.hidden = false;
           projectDir.value = '';
@@ -4309,7 +4301,7 @@ async function openEditorNotes() {
     const res = await api('/chats/notes');
     notes = res.notes ?? [];
   } catch (err) {
-    showToast({ title: 'Không tải được ghi nhớ', body: err.message, tone: 'failed' });
+    showToast({ title: 'Không tải được skill', body: err.message, tone: 'failed' });
     return;
   }
 
@@ -4325,8 +4317,8 @@ async function openEditorNotes() {
   const searchInput = h('input', {
     type: 'search',
     class: 'chat-notes-search',
-    placeholder: 'Tìm ghi nhớ…',
-    'aria-label': 'Tìm ghi nhớ',
+    placeholder: 'Tìm skill…',
+    'aria-label': 'Tìm skill',
     oninput: () => {
       query = searchInput.value.trim().toLowerCase();
       renderListItems();
@@ -4351,7 +4343,7 @@ async function openEditorNotes() {
       const nameInput = h('input', {
         type: 'text',
         class: 'chat-notes-new-input',
-        placeholder: 'Tên khách (vd: shop-abc)',
+        placeholder: 'Tên khách hoặc phong cách',
         maxLength: 60,
       });
       const submitNew = async () => {
@@ -4363,9 +4355,9 @@ async function openEditorNotes() {
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-+|-+$/g, '');
-        const file = `${slug || 'khach-moi'}.md`;
+        const file = `${slug || 'skill-moi'}.md`;
         if (notes.some((n) => n.file.toLowerCase() === file.toLowerCase())) {
-          showToast({ title: 'File đã tồn tại', body: `Đã có ${file}.`, tone: 'failed' });
+          showToast({ title: 'Skill đã tồn tại', body: `Đã có ${file}.`, tone: 'failed' });
           return;
         }
         try {
@@ -4400,7 +4392,7 @@ async function openEditorNotes() {
           creating = true;
           renderSideTop();
         },
-      }, icon('plus'), 'Thêm khách mới'));
+      }, icon('plus'), 'Thêm skill'));
     }
   };
 
@@ -4410,7 +4402,7 @@ async function openEditorNotes() {
       : notes;
 
     if (!visible.length) {
-      listSlot.replaceChildren(h('div', { class: 'chat-notes-empty' }, 'Không tìm thấy ghi nhớ phù hợp.'));
+      listSlot.replaceChildren(h('div', { class: 'chat-notes-empty' }, 'Không tìm thấy skill phù hợp.'));
       return;
     }
 
@@ -4439,7 +4431,7 @@ async function openEditorNotes() {
   const renderEditor = () => {
     const note = currentNote();
     if (!note) {
-      editorSlot.replaceChildren(h('div', { class: 'chat-notes-empty-editor' }, 'Chọn một ghi nhớ ở danh sách bên trái để xem hoặc chỉnh sửa.'));
+      editorSlot.replaceChildren(h('div', { class: 'chat-notes-empty-editor' }, 'Chọn một skill ở danh sách bên trái để xem hoặc chỉnh sửa.'));
       return;
     }
     const shortcutHint = isMac ? '⌘S để lưu' : 'Ctrl+S để lưu';
@@ -4487,7 +4479,7 @@ async function openEditorNotes() {
         statusEl.classList.remove('is-dirty');
         statusEl.classList.add('is-saved');
         renderListItems();
-        showToast({ title: 'Đã lưu ghi nhớ', body: updated.file, tone: 'done' });
+        showToast({ title: 'Đã lưu skill', body: updated.file, tone: 'done' });
       } catch (err) {
         showError(errBox, err);
         saveBtn.disabled = false;
@@ -4507,14 +4499,14 @@ async function openEditorNotes() {
       type: 'button',
       class: 'ghost small danger-text chat-notes-del-btn',
       onclick: async () => {
-        if (!(await ask(`Xoá file ghi nhớ "${note.file}"?`, 'Xoá', true))) return;
+        if (!(await ask(`Xoá skill "${note.title}"? Order mới sẽ không chọn được skill này nữa.`, 'Xoá', true))) return;
         try {
           await api(`/chats/notes/${encodeURIComponent(note.file)}`, { method: 'DELETE' });
           notes = notes.filter((x) => x.file !== note.file);
           selectedFile = notes[0]?.file ?? null;
           dirty = false;
           renderAllNotes();
-          showToast({ title: 'Đã xoá ghi nhớ', body: note.file, tone: 'done' });
+          showToast({ title: 'Đã xoá skill', body: note.file, tone: 'done' });
         } catch (err) {
           showError(errBox, err);
         }
@@ -4551,9 +4543,9 @@ async function openEditorNotes() {
     h('div', { class: 'chat-notes-head' },
       h('div', { class: 'chat-notes-head-text' },
         h('div', { class: 'chat-notes-head-title' },
-          h('h2', {}, 'Ghi nhớ thói quen'),
+          h('h2', {}, 'Skill và quy tắc chung'),
           countBadge),
-        h('p', { class: 'muted small chat-notes-sub' }, 'Trợ lý đọc các ghi chú này mỗi khi sửa project và tự cập nhật khi bạn chỉnh tay trong CapCut.')),
+        h('p', { class: 'muted small chat-notes-sub' }, 'Order video và trợ lý AI cùng làm theo các file này. Trợ lý chỉ đề xuất, bạn đồng ý thì mới ghi thêm.')),
       h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: closeDialog }, icon('close'))),
     errBox,
     h('div', { class: 'chat-notes-body' },
@@ -5380,11 +5372,11 @@ async function showChat(requestedId = null) {
       const notesBtn = h('button', {
         type: 'button',
         class: 'chat-select-btn is-notes',
-        title: 'Xem và chỉnh sửa ghi nhớ thói quen editor',
+        title: 'Xem và chỉnh sửa skill',
         onclick: () => openEditorNotes(),
       },
         h('span', { class: 'chat-select-ico', 'aria-hidden': 'true' }, icon('task')),
-        h('span', { class: 'chat-select-name' }, 'Ghi nhớ'));
+        h('span', { class: 'chat-select-name' }, 'Skill'));
 
       const metaChip = !currentProjectPath && !projects.length && !chatsRes.capcutDrafts
         ? h('span', { class: 'chat-meta-chip is-muted' }, 'Chưa phát hiện CapCut')

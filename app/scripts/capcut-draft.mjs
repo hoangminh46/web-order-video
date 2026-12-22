@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { capcutRunning } from '../src/capcut.js';
 import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, checkMissingMedia, cloneSegment, DraftError, findDraftFile, footagePaths, footageSegments, foreignFootage, mediaPanel, moveTrack, readDraft, removeSegment, runBatch, setCanvas, setSpeed, setText, setTime, setTransform, setVisible, setVolume, shiftSegments, sourceProject, splitSegment, styleText, syncCopies, textPresets, timelineDiff, timelineText, writeDraft } from '../src/capcut-draft.js';
-import { BASIC_STYLE, basicStyle } from '../src/skills.js';
+import { applySkill, BASIC_STYLE, basicStyle, getSkill } from '../src/skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
@@ -15,7 +15,7 @@ const AUDIT_SCRIPT = path.join(APP_ROOT, 'scripts', 'draft_audit.py');
 const PREP_SCRIPT = path.join(APP_ROOT, 'scripts', 'preprocess', 'run.py');
 const CAPCUT_TOOL = path.join(APP_ROOT, 'scripts', 'capcut.mjs');
 const SKILLKIT_DIR = path.join(APP_ROOT, 'scripts', 'skillkit');
-const SKILLS_DIR = path.resolve(process.env.SKILLS_DIR || path.join(APP_ROOT, 'skills'));
+const SKILLS_DIR = path.resolve(process.env.SKILLS_DIR || path.join(process.env.DATA_DIR || path.join(APP_ROOT, 'data'), 'skills'));
 const SELF = fileURLToPath(import.meta.url);
 const KEPT_MEDIA = 'ai_media';
 // The tracks apply built, so --replace takes back only those and never the editor's own layers.
@@ -223,15 +223,14 @@ function prep(dir, out) {
   const VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
   const b = roles.b ? pickSources(sources, roles.b, 'B-roll')
     : sources.filter((s) => VIDEO.test(s.file) && s.type !== 'photo' && !taken.has(slash(s.file).toLowerCase())).map((s) => s.file);
-  let skillDir = '';
-  if (out.skill) {
-    skillDir = out.skill === BASIC_STYLE ? basicStyle().dir : path.join(SKILLS_DIR, out.skill);
-    if (!fs.existsSync(path.join(skillDir, 'SKILL.md'))) throw new DraftError(`Không có skill "${out.skill}" trong ${SKILLS_DIR}.`);
-  }
+  const skill = out.skill === BASIC_STYLE ? basicStyle() : getSkill(SKILLS_DIR, out.skill);
+  if (out.skill && !skill) throw new DraftError(`Không có skill "${out.skill}" trong ${SKILLS_DIR}.`);
+  const skillDir = skill?.dir ?? '';
   const build = path.join(path.resolve(out.work), 'build');
   if (out.fresh) fs.rmSync(build, { recursive: true, force: true });
   const workDir = path.join(build, 'work');
   for (const sub of ['work', 'capcut', 'output']) fs.mkdirSync(path.join(build, sub), { recursive: true });
+  if (skill) applySkill(skill, workDir);
   const planFile = path.join(build, 'capcut', 'plan.json');
   fs.writeFileSync(path.join(workDir, 'prep_input.json'), JSON.stringify({
     order_dir: build,

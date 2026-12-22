@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'node:test';
+import { resolveGrade } from '../renderer/src/effects.ts';
 import { createApp } from '../src/app.js';
 import { buildPrompt } from '../src/claude.js';
 import { openDb } from '../src/db.js';
@@ -176,4 +177,11 @@ test('order API persists motion_graphics checkbox and motion clip delete guards 
     await new Promise((r) => server.close(r));
     close();
   }
+});
+
+test('a grade written in the plan is drawn as is; only "grade: true" takes the template values', () => {
+  const tpl = { brightness: 0.19, saturation: 0.16 };
+  assert.deepEqual(resolveGrade({ contrast: 0.12 }, tpl), { contrast: 0.12 });
+  assert.deepEqual(resolveGrade(true, tpl), tpl);
+  assert.equal(resolveGrade(false, tpl), null);
 });

@@ -86,7 +86,7 @@ web-order-video-main/
 
 Skill chỉ quy định phong cách. Không có skill nào, hệ thống vẫn tự dựng video bằng phong cách cơ bản trong [`app/scripts/skillkit/basic/`](app/scripts/skillkit/basic/) (chọn "Cơ bản (không dùng skill)" khi gửi order).
 
-Các skill nằm trong [`app/skills/`](app/skills/) (`bltk-01`, `namkhanh-01`, ...) và đi kèm repo. Font, logo, sticker, nhạc, SFX và mẫu hiệu ứng nằm trong kho chung `app/assets/shared/`; các bố cục chữ, hình nằm trong thư viện chung `app/scripts/skillkit/layouts/`, skill nào cũng dùng được. Không cần copy vào `~/.claude/skills`: server tự đưa thư mục skill cho Claude mỗi khi chạy order. Muốn thêm skill thì tạo thư mục mới trong `app/skills/` (có `SKILL.md` + `skill.json`).
+Mỗi skill là một file `app/data/skills/<tên>/SKILL.md` của riêng máy này, sửa được trên web; order và trợ lý AI cùng đọc file đó. Quy tắc chung cho mọi khách nằm ở `app/data/skills/chung.md`. Bản mẫu trong [`app/skills/`](app/skills/) chỉ được chép sang một lần khi server khởi động, nên cập nhật repo không ghi đè phần editor đã sửa. Font, logo, sticker, nhạc, SFX và mẫu hiệu ứng nằm trong kho chung `app/assets/shared/`; các bố cục chữ, hình nằm trong thư viện chung `app/scripts/skillkit/layouts/`, skill nào cũng dùng được. Không cần copy vào `~/.claude/skills`: server tự đưa thư mục skill cho Claude mỗi khi chạy order. Muốn thêm skill thì bấm nút **Skill** trong trợ lý AI, hoặc cho hệ thống học từ project mẫu.
 
 Muốn chạy server thủ công không qua file `.bat`/`.command`: `cd app && npm start`. Log server ghi tại `app/data/server.log`.
 

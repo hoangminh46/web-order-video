@@ -9,7 +9,7 @@ import { checkSystem, missingFonts, skillFonts } from '../src/system-check.js';
 
 const probe = (file) => spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=pix_fmt,color_transfer', '-of', 'csv=p=0', file], { encoding: 'utf8' }).stdout.trim();
 
-test('skill fonts come from find_font([...]) and previewFont, and a missing one is reported per skill', () => {
+test('skill fonts come from the plan skeleton and the header, and a missing one is reported per skill', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-'));
   const shared = path.join(dir, 'shared-fonts');
   try {
@@ -18,7 +18,7 @@ test('skill fonts come from find_font([...]) and previewFont, and a missing one 
     fs.mkdirSync(path.join(dir, 'off'), { recursive: true });
     fs.mkdirSync(shared);
     fs.writeFileSync(path.join(dir, 'a', 'skill.json'), JSON.stringify({ id: 'a', previewFont: 'Preview.ttf' }));
-    fs.writeFileSync(path.join(dir, 'a', 'scripts', 'lib.py'), 'F = {"B": find_font(["Own.otf", "x.ttf"], R), "S": find_font( [ \'Shared.TTF\' ], R)}\n');
+    fs.writeFileSync(path.join(dir, 'a', 'scripts', 'plan_template.py'), 'F = {"B": find_font(["Own.otf", "x.ttf"], R), "S": find_font( [ \'Shared.TTF\' ], R)}\n');
     fs.writeFileSync(path.join(dir, 'off', 'skill.json'), JSON.stringify({ enabled: false, previewFont: 'Ghost.ttf' }));
     fs.writeFileSync(path.join(dir, 'a', 'assets', 'fonts', 'own.otf'), '');
     fs.writeFileSync(path.join(shared, 'shared.ttf'), '');

@@ -1121,7 +1121,7 @@ Skill được trích xuất từ project CapCut mẫu `{analysis['projectName']
 
 Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md` (đường dẫn in trong `work/prep_summary.md`): đọc dữ liệu tiền xử lý, sửa `work/plan.py` (hệ thống tự chép từ `scripts/plan_template.py`) rồi chạy `python plan.py`, `preview.py`, `capcut.mjs build`, `render.mjs --draft`, tự duyệt và bàn giao. File này chỉ ghi phần riêng của `{skill_id}`.
 
-Đọc kỹ phần **Luật phong cách** trong `references/style.md` (luật cố định phải giữ đúng; `references/style_profile.json` là bản số), rồi `references/draft_analysis.json` để bám đúng nhịp cắt ({analysis['cutting']['avgShotS']}s/đoạn), font chữ, kích thước `px`, toạ độ `px`, màu sắc, hiệu ứng và âm thanh của style này.
+Đọc kỹ phần **Luật phong cách** ở dưới (luật cố định phải giữ đúng; `references/style_profile.json` là bản số), rồi `references/draft_analysis.json` để bám đúng nhịp cắt ({analysis['cutting']['avgShotS']}s/đoạn), font chữ, kích thước `px`, toạ độ `px`, màu sắc, hiệu ứng và âm thanh của style này.
 
 ## Tài nguyên riêng của skill
 - `scripts/plan_template.py`: khung `plan.py` dùng `plancore.Plan` của hệ thống, đã khai báo sẵn `tpl.json`, font, nhạc và SFX của skill này.
@@ -1192,7 +1192,8 @@ import os
 import sys
 
 SKILL_DIR = {json.dumps(skill_dir_norm, ensure_ascii=False)}
-sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or os.path.abspath(os.path.join(SKILL_DIR, "..", "..", "scripts", "skillkit")))
+SKILLKIT = {json.dumps(os.path.join(os.path.dirname(os.path.abspath(__file__)), "skillkit").replace(chr(92), "/"), ensure_ascii=False)}
+sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or SKILLKIT)
 from plancore import *  # noqa: E402,F401,F403
 
 ROOTS = asset_roots(f"{{SKILL_DIR}}/assets")
@@ -1203,7 +1204,7 @@ EFFECTS = {json.dumps(sorted(tpl["effect"]), ensure_ascii=False)}
 BGM = {{{", ".join(f"{json.dumps(k, ensure_ascii=False)}: find_asset(ROOTS, {json.dumps(v, ensure_ascii=False)})" for k, v in bgm_entries.items())}}}
 SFX = {{{", ".join(f"{json.dumps(k, ensure_ascii=False)}: find_asset(ROOTS, {json.dumps(v, ensure_ascii=False)})" for k, v in sfx_entries.items())}}}
 
-# Text presets per role, measured from the sample projects (references/style.md, "Luật phong cách").
+# Text presets per role, measured from the sample projects (SKILL.md, "Luật phong cách").
 STYLE = {{
 {style_block}
 }}
@@ -1216,7 +1217,7 @@ p.aroll([
     (C(A, 0.0), C(A, 3.0)),
 ])
 
-# 2) B-roll shots, text overlays, images, SFX (follow references/style.md)
+# 2) B-roll shots, text overlays, images, SFX (follow SKILL.md)
 # p.broll("<full path from broll/catalog.json>", src=0.0, a=0.0, b=1.5)
 # p.text("TỪ KHOÁ", a=0.2, b=2.5, max_w=900, **STYLE["keyword"])  # roles: see STYLE above
 # motion(p.image("<png>", a=1.0, b=3.0, x=540, y=900, width=600), MOTION["image_1"])  # learned keyframe motion

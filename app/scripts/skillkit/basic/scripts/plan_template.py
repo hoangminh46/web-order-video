@@ -16,7 +16,7 @@ SUB_BG = order_color("sub_bg", "#000000")
 
 p = Plan(
     template=SHARED_TPL,
-    font=find_font(["Montserrat-Bold.otf"], SHARED_DIRS),
+    font=find_font([*filter(None, [SKILL_STYLE.get("font")]), "Montserrat-Bold.otf"], SHARED_DIRS),
     grade=False,
     sfx_map={
         "pop": f"{SHARED_ASSETS}/sfx/namkhanh/pop1.mp3",

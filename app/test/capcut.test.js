@@ -804,8 +804,7 @@ print(json.dumps(plan))`;
   }
 });
 
-// Through the old module name: orders made before the move import it when they are revised.
-test('bltk01lib finish() follows Type A (A-roll main with face() cuts, B-roll overlay only, max 2 SFX lanes)', (t) => {
+test('editorial finish() follows Type A (A-roll main with face() cuts, B-roll overlay only, max 2 SFX lanes)', (t) => {
   const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
   const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? (process.platform === 'win32' ? 'python' : 'python3');
   const ff = (...args) => spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]);
@@ -823,7 +822,7 @@ test('bltk01lib finish() follows Type A (A-roll main with face() cuts, B-roll ov
     fs.writeFileSync(path.join(work, 'clips.json'), JSON.stringify([{ name: 'a.mp4', path: aroll, offset: 0, src: 0, dur: 6 }]));
     const code = `import sys
 sys.path.insert(0, sys.argv[1])
-from bltk01lib import *
+from layouts.editorial import *
 set_aroll([(0.0, 5.0)])
 cover(sys.argv[2], 0.0, "TIÊU ĐỀ", "HỘP ĐỎ", show_logo=False)
 face(0.0, 1.5)
@@ -833,7 +832,7 @@ add_sfx(0.5, sys.argv[3])
 add_sfx(2.2, sys.argv[4])
 add_sfx(2.4, sys.argv[5])
 finish()`;
-    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'skills', 'bltk-01', 'scripts'), broll, sfx1, sfx2, sfx3],
+    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'scripts', 'skillkit'), broll, sfx1, sfx2, sfx3],
       { cwd: work, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
     assert.equal(res.status, 0, res.stderr);
     const plan = JSON.parse(fs.readFileSync(path.join(tmp, 'capcut', 'plan.json'), 'utf8'));

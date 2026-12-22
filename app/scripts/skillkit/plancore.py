@@ -33,14 +33,32 @@ SHARED_DIRS = list(dict.fromkeys(r for r in (_ENV_SHARED, _REPO_SHARED) if r and
 SHARED_ASSETS = SHARED_DIRS[0] if SHARED_DIRS else _REPO_SHARED
 SHARED_TPL = f"{SHARED_ASSETS}/capcut/tpl.json"  # CapCut animations, transitions and grade every style can use
 
+# The skill's header fields (work/style.json, written by skills.js applySkill): colours, pace limit, text animation...
+SKILL_STYLE = json.load(open("style.json", encoding="utf-8")) if os.path.exists("style.json") else {}
+
+
 def order_color(key, default):
-    """Colour picked on the order form (ORDER_COLORS env JSON, set by the worker), else the skill's default."""
+    """Colour picked on the order form (ORDER_COLORS env JSON, set by the worker), else the skill's, else the layout's."""
     try:
-        c = json.loads(os.environ.get("ORDER_COLORS") or "{}").get(key)
+        picked = json.loads(os.environ.get("ORDER_COLORS") or "{}").get(key)
     except (ValueError, AttributeError):
-        c = None
-    ok = isinstance(c, str) and len(c) == 7 and c[0] == "#" and all(ch in "0123456789abcdefABCDEF" for ch in c[1:])
-    return c.upper() if ok else default
+        picked = None
+    for c in (picked, (SKILL_STYLE.get("colors") or {}).get(key)):
+        if isinstance(c, str) and len(c) == 7 and c[0] == "#" and all(ch in "0123456789abcdefABCDEF" for ch in c[1:]):
+            return c.upper()
+    return default
+
+
+def style_number(key, default):
+    """A number from the skill's header; an editor may write 1,2 for 1.2."""
+    raw = str(SKILL_STYLE.get(key) or "").strip().replace(",", ".")
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        WARN.append(f"SKILL HEADER: '{key}: {raw}' is not a number, using {default}.")
+        return default
 
 
 W, H = 1080, 1920
@@ -320,8 +338,8 @@ def push_keyframes(push, dur, amount=1.06):
     return None
 
 
-def make_broll_item(file, src, a, b, scale=1.0, x=None, y=None, push=None, amount=1.06, speed=None, volume=0.0, transition=None):
-    """Build one standard plan.json B-roll video item over [a, b]."""
+def make_broll_item(file, src, a, b, scale=1.0, x=None, y=None, push=None, amount=1.06, speed=None, volume=0.0, transition=None, push_dur=None):
+    """Build one standard plan.json B-roll video item over [a, b]. push_dur: finish the push in this many seconds, then hold."""
     path = str(file).replace("\\", "/")
     if not os.path.exists(path):
         WARN.append(f"MISSING BROLL: {path}")
@@ -333,7 +351,7 @@ def make_broll_item(file, src, a, b, scale=1.0, x=None, y=None, push=None, amoun
         item["x"] = round(float(x), 1)
     if y is not None:
         item["y"] = round(float(y), 1)
-    kf = push_keyframes(push, dur, amount)
+    kf = push_keyframes(push, min(dur, push_dur or dur), amount)
     if kf:
         if abs(float(scale) - 1.0) > 1e-4 and isinstance(push, (tuple, list)):
             kf = [[t, round(v * float(scale), 4)] for t, v in kf]
