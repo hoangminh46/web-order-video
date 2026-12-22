@@ -225,7 +225,7 @@ function prep(dir, out) {
     : sources.filter((s) => VIDEO.test(s.file) && s.type !== 'photo' && !taken.has(slash(s.file).toLowerCase())).map((s) => s.file);
   const skill = out.skill === BASIC_STYLE ? basicStyle() : getSkill(SKILLS_DIR, out.skill);
   if (out.skill && !skill) throw new DraftError(`Không có skill "${out.skill}" trong ${SKILLS_DIR}.`);
-  const skillDir = skill?.dir ?? '';
+  const skillDir = skill?.kitDir ?? '';
   const build = path.join(path.resolve(out.work), 'build');
   if (out.fresh) fs.rmSync(build, { recursive: true, force: true });
   const workDir = path.join(build, 'work');

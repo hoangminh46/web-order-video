@@ -601,7 +601,7 @@ export function createWorker(db, config, { renders } = {}) {
         // Null while the agent still has to choose ("auto" with skills on): no template is copied for it then.
         resolvedSkill = resolveSkillForOrder(order, { skillsDir: config.skillsDir }).skill;
       }
-      const skillPrep = resolvedSkill ? path.join(resolvedSkill.dir, 'scripts', 'preprocess.py') : null;
+      const skillPrep = resolvedSkill ? path.join(resolvedSkill.kitDir, 'scripts', 'preprocess.py') : null;
       const prepScript = !isRevision && config.preprocess !== false
         ? (skillPrep && fs.existsSync(skillPrep) ? skillPrep : (fs.existsSync(SHARED_PREPROCESS) ? SHARED_PREPROCESS : null))
         : null;
@@ -621,7 +621,7 @@ export function createWorker(db, config, { renders } = {}) {
           b_roll: bRoll,
           voice,
           skill_id: resolvedSkill?.id || order.style || 'auto',
-          skill_dir: resolvedSkill?.dir || '',
+          skill_dir: resolvedSkill?.kitDir || '',
           shared_assets_dir: fs.existsSync(SHARED_ASSETS) ? SHARED_ASSETS : '',
           glossary: order.glossary || '',
           whisper_model: config.whisperModel || 'large-v3',

@@ -1016,7 +1016,6 @@ function shell(content, { title = 'Web Order Video', navKey = 'edit', back = nul
 
   shellRefs = { navEditBadge, sidefoot };
 
-  // shortcut: Skills is hidden from the nav (route #/skills still works); re-add a link here to bring it back.
   const editNav = h('a', { href: '#/orders', class: inEdit ? 'on' : '' }, icon('edit'), h('span', { class: 'nav-label' }, 'Edit video'), navEditBadge);
   const chatNav = h('a', { href: '#/chat', class: navKey === 'chat' ? 'on' : '' }, icon('troly'), h('span', { class: 'nav-label' }, 'Trợ lý AI'));
 
@@ -1027,6 +1026,7 @@ function shell(content, { title = 'Web Order Video', navKey = 'edit', back = nul
       h('div', { class: 'nav' },
         editNav,
         chatNav,
+        h('a', { href: '#/skills', class: navKey === 'skills' ? 'on' : '' }, icon('task'), h('span', { class: 'nav-label' }, 'Skill')),
         h('a', { href: '#/theme', class: navKey === 'theme' ? 'on' : '' }, icon('caidat'), h('span', { class: 'nav-label' }, 'Cài đặt'))),
       sidefoot),
     h('main', { class: 'main' },
@@ -1052,6 +1052,13 @@ function shell(content, { title = 'Web Order Video', navKey = 'edit', back = nul
 
 async function show() {
   if (!state.authed) return;
+  if (page?.unsaved?.()) {
+    if (location.hash === page.hash) return;
+    if (!await ask('Phần đang sửa chưa được lưu. Rời trang này?', 'Rời trang')) {
+      history.replaceState(null, '', page.hash);
+      return;
+    }
+  }
   if (dialog.open) dialog.close();
   page?.cleanup?.();
   page = null;
@@ -1074,6 +1081,7 @@ async function show() {
 }
 
 window.addEventListener('hashchange', show);
+window.addEventListener('beforeunload', (e) => { if (page?.unsaved?.()) e.preventDefault(); });
 
 // Home: order form and sheet
 
@@ -3548,18 +3556,59 @@ async function refreshStyleCache() {
   [state.styles, state.styleHints, state.styleColors] = await Promise.all([api('/styles'), api('/style-hints'), api('/style-colors')]);
 }
 
-function renderSkillEditor(detail, onSaved, onCancel) {
+// The form keeps its own state, so the list around it can be redrawn while someone is typing.
+function renderSkillEditor(detail, { layouts, fonts }, onSaved, onCancel) {
   const errBox = errorBox();
+  const input = (value, props = {}) => h('input', { value: value ?? '', ...props });
+  const set = detail.settings ?? {};
   const enabled = h('input', { type: 'checkbox', checked: detail.enabled });
-  const adminLabel = h('input', { value: detail.adminLabel ?? '', required: true, maxLength: 120 });
-  const hint = h('input', { value: detail.hint ?? '', maxLength: 500 });
+  const adminLabel = input(detail.adminLabel, { required: true, maxLength: 120 });
+  const hint = h('textarea', { rows: 2, maxLength: 500 }, detail.hint ?? '');
   const promptNote = h('textarea', { rows: 2, maxLength: 2000 }, detail.promptNote ?? '');
   const allowWebImages = h('input', { type: 'checkbox', checked: detail.allowWebImages });
-  const skillMd = h('textarea', { rows: 22, class: 'code-editor' }, detail.skillMd ?? '');
+  const layout = h('select', {}, layouts.map((l) => h('option', { value: l.id, selected: l.id === detail.layout }, l.label)));
+  const fontList = set.font && !fonts.includes(set.font) ? [set.font, ...fonts] : fonts;
+  const font = h('select', {}, h('option', { value: '' }, 'Mặc định của bố cục'), fontList.map((f) => h('option', { value: f, selected: f === set.font }, f.replace(/\.\w+$/, ''))));
+  const maxShot = input(set.max_shot, { inputMode: 'decimal', placeholder: '2.6' });
+  const textAnim = input(set.text_anim, { maxLength: 60, placeholder: 'Mờ dần (Fade In)' });
+  const textAnimDur = input(set.text_anim_dur, { inputMode: 'decimal', placeholder: 'Theo hiệu ứng' });
+  const transitionSfx = h('select', {}, ['', 'SWIPE', 'KASHA', 'FIRE_WHOOSH'].map((v) => h('option', { value: v, selected: v === (set.transition_sfx ?? '') }, v || 'Mặc định (Swipe)')));
+  const bannedSfx = input(set.banned_sfx, { maxLength: 300, placeholder: 'boxing, bonk, cartoon' });
+  const cover = h('input', { type: 'checkbox', checked: String(set.cover).toLowerCase() !== 'false' });
+  const body = h('textarea', { rows: 24, class: 'code-editor', maxLength: 90_000 }, detail.body ?? '');
   const saveBtn = h('button', { type: 'submit', class: 'primary small' }, 'Lưu thay đổi');
+  const field = (label, control, note) => h('label', { class: 'field' }, h('span', {}, label), control, note ? h('span', { class: 'muted small' }, note) : null);
 
-  return h('form', {
+  // Each layout has its own colour slots; colours already chosen stay when the layout changes back and forth.
+  const picked = Object.fromEntries((detail.colors ?? []).map((c) => [c.key, c]));
+  const colorRow = h('div', { class: 'row skill-colors' });
+  const editorialOnly = h('div', { class: 'skill-editor-grid' },
+    field('Một cảnh dài nhất (giây)', maxShot),
+    field('Hiệu ứng chữ hiện', textAnim, 'Tên hiệu ứng trong CapCut, ví dụ Mini Zoom.'),
+    field('Hiệu ứng chữ dài (giây)', textAnimDur),
+    field('Tiếng chuyển cảnh', transitionSfx),
+    field('Âm thanh cấm dùng', bannedSfx, 'Một phần tên file, cách nhau bằng dấu phẩy.'),
+    h('label', { class: 'check-row' }, cover, h('span', {}, 'Mở bằng bìa tĩnh')));
+  const fontField = field('Font chữ', font);
+  const slots = () => {
+    const own = (detail.learnedLayout ? detail.colors : layouts.find((l) => l.id === layout.value)?.colors) ?? [];
+    return own.map((c) => picked[c.key] ?? c);
+  };
+  const syncLayout = () => {
+    const free = !detail.learnedLayout;
+    editorialOnly.hidden = !free || layout.value !== 'editorial';
+    fontField.hidden = !free || layout.value === 'glass';
+    colorRow.replaceChildren(...slots().map((c) => h('label', { class: 'check-row' },
+      h('input', { type: 'color', value: c.default.toLowerCase(), oninput: (e) => { picked[c.key] = { ...c, default: e.target.value.toUpperCase() }; } }),
+      h('span', {}, c.label))));
+  };
+  layout.addEventListener('change', syncLayout);
+  syncLayout();
+
+  const form = h('form', {
     class: 'skill-editor',
+    oninput: () => { form.unsaved = true; },
+    onchange: () => { form.unsaved = true; },
     onsubmit: async (e) => {
       e.preventDefault();
       errBox.hidden = true;
@@ -3567,37 +3616,121 @@ function renderSkillEditor(detail, onSaved, onCancel) {
       try {
         await api(`/skills/${encodeURIComponent(detail.id)}`, {
           method: 'PATCH',
-          body: {
+          body: detail.common ? { rev: detail.rev, skillMd: body.value } : {
+            rev: detail.rev,
             enabled: enabled.checked,
             adminLabel: adminLabel.value,
             hint: hint.value,
             promptNote: promptNote.value,
             allowWebImages: allowWebImages.checked,
-            skillMd: skillMd.value,
+            skillMd: body.value,
+            colors: slots(),
+            ...(detail.learnedLayout ? {} : {
+              settings: {
+                layout: layout.value,
+                font: font.value,
+                max_shot: maxShot.value,
+                text_anim: textAnim.value,
+                text_anim_dur: textAnimDur.value,
+                transition_sfx: transitionSfx.value,
+                banned_sfx: bannedSfx.value,
+                cover: cover.checked ? '' : 'false',
+              },
+            }),
           },
         });
+        form.unsaved = false;
         await onSaved();
       } catch (err) {
         showError(errBox, err);
+        errBox.scrollIntoView({ block: 'center' });
         saveBtn.disabled = false;
       }
     },
   },
   errBox,
-  h('div', { class: 'skill-editor-grid' },
-    h('label', { class: 'field' }, h('span', {}, 'Tên hiển thị (Admin)'), adminLabel),
-    h('label', { class: 'field' }, h('span', {}, 'Mô tả ngắn (Hint)'), hint)),
-  h('div', { class: 'row skill-checks' },
-    h('label', { class: 'check-row' }, enabled, h('span', {}, 'Hiển thị trên form order')),
-    h('label', { class: 'check-row' }, allowWebImages, h('span', {}, 'Cho phép tìm ảnh/sticker từ internet (chỉ Admin)'))),
-  h('label', { class: 'field' }, h('span', {}, 'Ghi chú prompt bổ sung'), promptNote),
-  detail.assetFiles?.length
-    ? h('p', { class: 'muted small' }, `Tài nguyên đã có (${detail.assetFiles.length}): ${detail.assetFiles.slice(0, 12).join(', ')}${detail.assetFiles.length > 12 ? '…' : ''}`)
-    : null,
-  h('label', { class: 'field' }, h('span', {}, 'SKILL.md'), skillMd),
+  detail.common ? null : [
+    h('div', { class: 'skill-editor-grid' },
+      field('Tên skill', adminLabel),
+      detail.learnedLayout
+        ? field('Bố cục', input('Học từ mẫu', { disabled: true }))
+        : field('Bố cục', layout)),
+    field('Mô tả: khách nào, video nào thì dùng', hint, 'AI đọc câu này để tự chọn skill và nhận ra khách.'),
+    h('div', { class: 'row skill-checks' },
+      h('label', { class: 'check-row' }, enabled, h('span', {}, 'Bật (hiện trên form order, AI được tự chọn)')),
+      h('label', { class: 'check-row' }, allowWebImages, h('span', {}, 'Cho phép tìm ảnh, sticker trên internet'))),
+    h('div', { class: 'field' }, h('span', {}, 'Màu'), colorRow),
+    h('details', { class: 'skill-adv' },
+      h('summary', {}, 'Thông số dựng'),
+      h('div', { class: 'skill-editor-grid' }, fontField),
+      editorialOnly,
+      field('Lưu ý thêm cho AI', promptNote)),
+  ],
+  field(detail.common ? 'Quy tắc cho mọi khách' : 'Phong cách edit', body, 'Viết bằng lời thường. Mục "Thói quen đã học" nên để ở cuối, trợ lý AI ghi thêm vào đó khi bạn đồng ý.'),
   h('div', { class: 'row end' },
     h('button', { type: 'button', class: 'small', onclick: onCancel }, 'Đóng'),
     saveBtn));
+  return form;
+}
+
+// Versions of a skill: pick one, see what differs from the current text, put it back.
+async function openSkillHistory(skill, onRestored) {
+  const url = `/skills/${encodeURIComponent(skill.id)}`;
+  const [versions, now] = await Promise.all([api(`${url}/history`), api(url)]);
+  const errBox = errorBox();
+  const view = h('div', { class: 'skill-version' });
+  const list = h('div', { class: 'skill-version-list' });
+  const currentLines = new Set(now.skillMd.split('\n').map((l) => l.trim()));
+  // A deletion repeats the file it deleted.
+  const items = versions.filter((v) => !v.deleted);
+
+  const open = async (v, i) => {
+    errBox.hidden = true;
+    try {
+      const { skillMd } = await api(`${url}/history/${encodeURIComponent(v.file)}`);
+      [...list.children].forEach((el, n) => el.setAttribute('aria-pressed', String(n === i)));
+      const same = skillMd === now.skillMd;
+      view.replaceChildren(
+        h('div', { class: 'row' },
+          h('span', { class: 'muted small' }, same ? 'Đây là bản đang dùng.' : 'Dòng tô màu là dòng khác bản đang dùng.'),
+          same ? null : h('button', {
+            type: 'button',
+            class: 'primary small',
+            onclick: async (e) => {
+              e.target.disabled = true;
+              try {
+                await api(`${url}/restore`, { method: 'POST', body: { file: v.file } });
+                dialog.close();
+                await onRestored();
+              } catch (err) {
+                showError(errBox, err);
+                e.target.disabled = false;
+              }
+            },
+          }, 'Dùng lại bản này')),
+        h('pre', {}, skillMd.split('\n').map((line) => h('span', { class: line.trim() && !currentLines.has(line.trim()) ? 'changed' : '' }, `${line}\n`))));
+    } catch (err) {
+      showError(errBox, err);
+    }
+  };
+  list.replaceChildren(...items.map((v, i) => h('button', { type: 'button', class: 'ghost small', onclick: () => open(v, i) },
+    formatWhen(v.at), h('br'), h('span', { class: 'muted' }, v.by || 'Bản gốc hoặc sửa ngoài web'))));
+  dialog.replaceChildren(h('div', {},
+    h('div', { class: 'row skill-history-head' },
+      h('h2', {}, `Lịch sử: ${skill.adminLabel}`),
+      h('button', { type: 'button', class: 'small', onclick: () => dialog.close() }, 'Đóng')),
+    errBox,
+    h('div', { class: 'skill-history' }, list, view)));
+  dialog.classList.add('wide');
+  dialog.addEventListener('close', () => dialog.classList.remove('wide'), { once: true });
+  dialog.showModal();
+  if (items.length) await open(items[0], 0);
+}
+
+function downloadText(name, content) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown' }));
+  h('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function postLearnForm(fields, file, onProgress) {
@@ -3806,123 +3939,158 @@ function renderLearnCard(projectsData, onLearned) {
 }
 
 async function showSkills() {
-  const [data, projectsData] = await Promise.all([api('/skills'), api('/capcut/projects')]);
+  const [first, projectsData] = await Promise.all([api('/skills'), api('/capcut/projects')]);
+  let data = first;
+  let editor = null; // { id, el }: the open form
   const listSlot = h('div', {});
   const jobsSlot = h('div', {});
   const count = h('span', { class: 'count' });
   const errBox = errorBox();
-  const stateLocal = { expandedId: null, detail: null, data };
-  page = { kind: 'skills', listSlot, jobsSlot, count, errBox, stateLocal };
+  const skillUrl = (id) => `/skills/${encodeURIComponent(id)}`;
 
-  const reload = async (openId = stateLocal.expandedId) => {
-    const [nextData] = await Promise.all([api('/skills'), refreshStyleCache()]);
+  const reload = async () => {
+    const [next] = await Promise.all([api('/skills'), refreshStyleCache()]);
     if (page?.kind !== 'skills') return;
-    stateLocal.data = nextData;
-    stateLocal.expandedId = openId;
-    stateLocal.detail = openId ? await api(`/skills/${encodeURIComponent(openId)}`).catch(() => null) : null;
-    renderSkillsView();
+    data = next;
+    render();
   };
+  const run = async (fn) => {
+    errBox.hidden = true;
+    try {
+      await fn();
+    } catch (err) {
+      showError(errBox, err);
+      errBox.scrollIntoView({ block: 'center' });
+    }
+  };
+  const canLeave = async () => !editor?.el.unsaved || ask('Phần đang sửa chưa được lưu. Bỏ thay đổi này?', 'Bỏ thay đổi');
+  const closeEditor = async () => {
+    if (!await canLeave()) return false;
+    editor = null;
+    render();
+    return true;
+  };
+  const openEditor = (id) => run(async () => {
+    if (editor && !await closeEditor()) return;
+    const detail = await api(skillUrl(id));
+    editor = { id, el: renderSkillEditor(detail, data, async () => { editor = null; await reload(); showToast({ title: 'Đã lưu skill', body: detail.adminLabel }); }, closeEditor) };
+    render();
+    editor.el.closest('.skill-card').scrollIntoView({ block: 'start' });
+  });
+  const add = (body) => run(async () => {
+    if (!await canLeave()) return;
+    const made = await api('/skills', { method: 'POST', body });
+    editor = null;
+    await reload();
+    await openEditor(made.id);
+  });
 
-  const renderJobs = (jobs) => {
-    if (!jobs.length) return null;
-    return h('div', { class: 'card skill-jobs' },
-      h('h3', { style: 'margin-top:0' }, 'Tiến trình Agent viết skill'),
+  const button = (label, onclick, cls = '') => h('button', { type: 'button', class: `small ${cls}`, onclick }, label);
+  const card = (skill, ...actions) => h('article', { class: 'card skill-card' },
+    h('div', { class: 'session-head' },
+      h('div', { class: 'session-title' },
+        h('strong', {}, skill.adminLabel),
+        h('p', { class: 'muted small' }, skill.common ? 'Order và trợ lý AI luôn đọc, dùng cho mọi khách.' : skill.hint || 'Chưa có mô tả.'),
+        h('span', { class: 'muted small' },
+          skill.edited?.by ? `Sửa gần nhất: ${skill.edited.by}, ${formatWhen(skill.edited.at)}` : 'Bản gốc, chưa ai sửa trên web',
+          skill.learnedFrom ? ` · Học từ: ${skill.learnedFrom}` : '')),
+      skill.common ? null : statusPill(skill.enabled ? 'done' : 'cancelled', skill.enabled ? 'Đang bật' : 'Đang tắt')),
+    h('div', { class: 'row skill-actions' },
+      editor?.id === skill.id ? button('Đóng', closeEditor) : button('Sửa', () => openEditor(skill.id)),
+      button('Lịch sử', () => run(async () => {
+        if (editor?.id === skill.id && !await closeEditor()) return;
+        await openSkillHistory(skill, reload);
+      })),
+      button('Tải file .md', () => run(async () => downloadText(`${skill.id}.md`, (await api(skillUrl(skill.id))).skillMd))),
+      actions),
+    editor?.id === skill.id ? editor.el : null);
+
+  function render() {
+    const { skills, common, deleted, jobs } = data;
+    count.textContent = `${skills.length} skill (${skills.filter((s) => s.enabled).length} đang bật)`;
+    patch(jobsSlot, JSON.stringify(jobs), () => (jobs.length ? h('div', { class: 'card skill-jobs' },
+      h('h3', { style: 'margin-top:0' }, 'Tiến trình AI viết skill'),
       jobs.slice(0, 5).map((job) => h('div', { class: 'file-row' },
         h('span', { class: 'file-name' }, `${job.skillId} (${runnerName(job.runner)})`, job.error ? ` — ${job.error}` : ''),
-        statusPill(job.status, RUN_STATUS[job.status] ?? job.status))));
-  };
+        statusPill(job.status, RUN_STATUS[job.status] ?? job.status)))) : null));
+    listSlot.replaceChildren(
+      card(common),
+      ...skills.map((skill) => card(skill,
+        button('Nhân bản', () => add({ from: skill.id })),
+        button(skill.enabled ? 'Tắt' : 'Bật', () => run(async () => {
+          // Saved apart from the form, which would then be based on an older version.
+          if (editor?.id === skill.id && !await closeEditor()) return;
+          await api(skillUrl(skill.id), { method: 'PATCH', body: { enabled: !skill.enabled } });
+          await reload();
+        })),
+        button('Xoá', () => run(async () => {
+          if (!await ask(`Xoá skill "${skill.adminLabel}"? Bạn có thể khôi phục ở cuối trang này.`, 'Xoá skill', true)) return;
+          await api(skillUrl(skill.id), { method: 'DELETE' });
+          if (editor?.id === skill.id) editor = null;
+          await reload();
+        }), 'danger'))),
+      ...(deleted.length ? [h('details', { class: 'skill-adv' },
+        h('summary', {}, `Skill đã xoá (${deleted.length})`),
+        deleted.map((s) => h('div', { class: 'file-row' },
+          h('span', { class: 'file-name' }, s.adminLabel, h('span', { class: 'muted small' }, ` · ${s.by ? `${s.by} xoá ` : ''}${formatWhen(s.at)}`)),
+          button('Khôi phục', () => run(async () => {
+            await api(`${skillUrl(s.id)}/restore`, { method: 'POST', body: { file: s.file } });
+            await reload();
+          })))))] : []));
+  }
 
-  const renderSkillsView = () => {
-    const skills = stateLocal.data.skills ?? [];
-    const jobs = stateLocal.data.jobs ?? [];
-    count.textContent = `${skills.length} skill (${skills.filter((s) => s.enabled).length} đang bật)`;
-    patch(jobsSlot, JSON.stringify(jobs), () => renderJobs(jobs));
+  page = { kind: 'skills', reload, running: () => data.jobs.some((j) => j.status === 'running'), hash: '#/skills', unsaved: () => Boolean(editor?.el.unsaved) };
 
-    if (!skills.length) {
-      listSlot.replaceChildren(h('p', { class: 'card empty' }, 'Chưa có skill nào trong thư mục skills/.'));
-      return;
-    }
-
-    listSlot.replaceChildren(...skills.map((skill) => {
-      const isOpen = stateLocal.expandedId === skill.id && stateLocal.detail?.id === skill.id;
-      const toggle = async () => {
-        errBox.hidden = true;
-        try {
-          await api(`/skills/${encodeURIComponent(skill.id)}`, { method: 'PATCH', body: { enabled: !skill.enabled } });
-          await reload(stateLocal.expandedId);
-        } catch (err) {
-          showError(errBox, err);
-        }
-      };
-      const editToggle = async () => {
-        if (isOpen) {
-          stateLocal.expandedId = null;
-          stateLocal.detail = null;
-          renderSkillsView();
-          return;
-        }
-        errBox.hidden = true;
-        try {
-          stateLocal.expandedId = skill.id;
-          stateLocal.detail = await api(`/skills/${encodeURIComponent(skill.id)}`);
-          renderSkillsView();
-        } catch (err) {
-          showError(errBox, err);
-        }
-      };
-      const remove = async () => {
-        if (!await ask(`Xoá skill "${skill.adminLabel}" (${skill.id})? Toàn bộ thư mục skill sẽ bị xoá.`, 'Xoá skill', true)) return;
-        errBox.hidden = true;
-        try {
-          await api(`/skills/${encodeURIComponent(skill.id)}`, { method: 'DELETE' });
-          await reload(stateLocal.expandedId === skill.id ? null : stateLocal.expandedId);
-        } catch (err) {
-          showError(errBox, err);
-        }
-      };
-
-      return h('article', { class: 'card skill-card' },
-        h('div', { class: 'session-head' },
-          h('div', { class: 'session-title' },
-            h('strong', {}, skill.adminLabel),
-            h('div', { class: 'muted small skill-meta' },
-              `ID: ${skill.id}`,
-              ` · ${skill.capcutMode === 'native' ? 'CapCut Native' : 'Plan JSON'}`,
-              skill.allowWebImages ? ' · Tìm ảnh web' : '',
-              skill.learnedFrom ? ` · Học từ: ${skill.learnedFrom}` : ''),
-            skill.hint ? h('p', { class: 'muted small', style: 'margin:4px 0 0' }, skill.hint) : null),
-          statusPill(skill.enabled ? 'done' : 'cancelled', skill.enabled ? 'Đang bật' : 'Đang tắt'),
-          h('button', { type: 'button', class: 'small', onclick: toggle }, skill.enabled ? 'Tắt' : 'Bật'),
-          h('button', { type: 'button', class: 'small', onclick: editToggle }, isOpen ? 'Đóng' : 'Sửa'),
-          h('button', { type: 'button', class: 'small danger', onclick: remove }, 'Xoá')),
-        isOpen ? renderSkillEditor(stateLocal.detail, () => reload(skill.id), () => {
-          stateLocal.expandedId = null;
-          stateLocal.detail = null;
-          renderSkillsView();
-        }) : null);
-    }));
-  };
-
-  page.reload = reload;
-  const learnCard = renderLearnCard(projectsData, (newId) => reload(newId));
-  const learnBtn = h('button', {
-    type: 'button',
-    class: 'primary small',
-    onclick: () => {
-      learnCard.hidden = !learnCard.hidden;
-      learnBtn.textContent = learnCard.hidden ? '+ Học Skill mới' : 'Đóng form';
+  // New skill
+  const newLabel = h('input', { required: true, maxLength: 120, placeholder: 'Ví dụ: Shop Hoa Mai' });
+  const newHint = h('input', { required: true, maxLength: 500, placeholder: 'Ví dụ: Shop hoa tươi Hoa Mai, video giới thiệu bó hoa, người dẫn chị Mai' });
+  const newCard = h('form', {
+    class: 'card',
+    hidden: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      await add({ label: newLabel.value, hint: newHint.value });
+      if (!errBox.hidden) return;
+      newLabel.value = '';
+      newHint.value = '';
+      newCard.hidden = true;
     },
-  }, '+ Học Skill mới');
+  },
+  h('label', { class: 'field' }, h('span', {}, 'Tên skill'), newLabel),
+  h('label', { class: 'field' }, h('span', {}, 'Mô tả: khách nào, video nào thì dùng'), newHint),
+  h('div', { class: 'row end' }, h('button', { type: 'submit', class: 'primary small' }, 'Tạo skill')));
+
+  const fileInput = h('input', {
+    type: 'file',
+    accept: '.md,text/markdown',
+    class: 'visually-hidden',
+    tabIndex: -1,
+    onchange: async () => {
+      const file = fileInput.files[0];
+      fileInput.value = '';
+      if (file) await add({ skillMd: await file.text() });
+    },
+  });
+  const learnCard = renderLearnCard(projectsData, reload);
+  const toggleCard = (shown, other) => () => {
+    shown.hidden = !shown.hidden;
+    other.hidden = true;
+  };
 
   shell(h('div', { class: 'skills-wrap' },
     h('div', { class: 'session-page-bar' },
-      h('p', { class: 'muted small' }, 'Tất cả style edit được quản lý tập trung tại một thư mục duy nhất trong hệ thống, dùng chung cho các Agent.'),
-      h('div', { class: 'row' }, count, learnBtn)),
+      h('p', { class: 'muted small' }, 'Mỗi skill là phong cách edit của một khách hoặc một loại video. Order và trợ lý AI cùng làm theo các skill này.'),
+      h('div', { class: 'row' }, count,
+        button('+ Tạo skill', toggleCard(newCard, learnCard), 'primary'),
+        button('Nhập file .md', () => fileInput.click()),
+        fileInput,
+        button('Học từ mẫu', toggleCard(learnCard, newCard)))),
     errBox,
+    newCard,
     learnCard,
     jobsSlot,
-    listSlot), { title: 'Skills', navKey: 'edit' });
-  renderSkillsView();
+    listSlot), { title: 'Skill', navKey: 'skills' });
+  render();
 }
 
 // Sessions
@@ -4293,277 +4461,6 @@ function formatProjectListMeta(project) {
   if (project.durationSeconds) parts.push(`${Math.round(project.durationSeconds)}s`);
   if (project.modifiedMs) parts.push(new Date(project.modifiedMs).toLocaleDateString('vi-VN'));
   return parts.join(' · ');
-}
-
-async function openEditorNotes() {
-  let notes = [];
-  try {
-    const res = await api('/chats/notes');
-    notes = res.notes ?? [];
-  } catch (err) {
-    showToast({ title: 'Không tải được skill', body: err.message, tone: 'failed' });
-    return;
-  }
-
-  let selectedFile = notes[0]?.file ?? null;
-  let dirty = false;
-  let saving = false;
-  let creating = false;
-  let query = '';
-
-  const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
-  const countBadge = h('span', { class: 'count' });
-  const sideTopSlot = h('div', { class: 'chat-notes-side-top' });
-  const searchInput = h('input', {
-    type: 'search',
-    class: 'chat-notes-search',
-    placeholder: 'Tìm skill…',
-    'aria-label': 'Tìm skill',
-    oninput: () => {
-      query = searchInput.value.trim().toLowerCase();
-      renderListItems();
-    },
-  });
-  const searchWrap = h('div', { class: 'chat-notes-search-wrap', hidden: true }, icon('search'), searchInput);
-  const listSlot = h('div', { class: 'chat-notes-list' });
-  const editorSlot = h('div', { class: 'chat-notes-editor' });
-  const errBox = errorBox();
-
-  const currentNote = () => notes.find((n) => n.file === selectedFile) ?? null;
-
-  const confirmDiscard = async () => {
-    if (!dirty) return true;
-    return ask('Nội dung đang sửa chưa được lưu. Bỏ thay đổi này?', 'Bỏ thay đổi');
-  };
-
-  const renderSideTop = () => {
-    countBadge.textContent = String(notes.length);
-    searchWrap.hidden = notes.length < 5 && !query;
-    if (creating) {
-      const nameInput = h('input', {
-        type: 'text',
-        class: 'chat-notes-new-input',
-        placeholder: 'Tên khách hoặc phong cách',
-        maxLength: 60,
-      });
-      const submitNew = async () => {
-        const raw = nameInput.value.trim();
-        if (!raw) return;
-        const slug = raw
-          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-          .replace(/đ/gi, 'd')
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-+|-+$/g, '');
-        const file = `${slug || 'skill-moi'}.md`;
-        if (notes.some((n) => n.file.toLowerCase() === file.toLowerCase())) {
-          showToast({ title: 'Skill đã tồn tại', body: `Đã có ${file}.`, tone: 'failed' });
-          return;
-        }
-        try {
-          const template = `# ${raw}\n> Nhận diện: tên project hoặc sản phẩm của ${raw}\n\n- `;
-          const saved = await api(`/chats/notes/${encodeURIComponent(file)}`, { method: 'PUT', body: { content: template } });
-          const res = await api('/chats/notes');
-          notes = res.notes ?? [];
-          selectedFile = saved.file;
-          creating = false;
-          dirty = false;
-          renderAllNotes();
-        } catch (err) {
-          showError(errBox, err);
-        }
-      };
-      sideTopSlot.replaceChildren(h('form', {
-        class: 'chat-notes-new-form',
-        onsubmit: (e) => { e.preventDefault(); submitNew(); },
-      },
-        nameInput,
-        h('div', { class: 'row end' },
-          h('button', { type: 'button', class: 'ghost small', onclick: () => { creating = false; renderSideTop(); } }, 'Huỷ'),
-          h('button', { type: 'submit', class: 'primary small' }, 'Tạo'))));
-      requestAnimationFrame(() => nameInput.focus());
-    } else {
-      sideTopSlot.replaceChildren(h('button', {
-        type: 'button',
-        class: 'primary small chat-notes-add-btn',
-        onclick: async () => {
-          if (!(await confirmDiscard())) return;
-          dirty = false;
-          creating = true;
-          renderSideTop();
-        },
-      }, icon('plus'), 'Thêm skill'));
-    }
-  };
-
-  const renderListItems = () => {
-    const visible = query
-      ? notes.filter((n) => `${n.title} ${n.file} ${n.hint}`.toLowerCase().includes(query))
-      : notes;
-
-    if (!visible.length) {
-      listSlot.replaceChildren(h('div', { class: 'chat-notes-empty' }, 'Không tìm thấy skill phù hợp.'));
-      return;
-    }
-
-    listSlot.replaceChildren(...visible.map((n) => {
-      const active = n.file === selectedFile;
-      return h('button', {
-        type: 'button',
-        class: `chat-notes-item ${active ? 'on' : ''}`,
-        title: n.title,
-        onclick: async () => {
-          if (n.file === selectedFile) return;
-          if (!(await confirmDiscard())) return;
-          selectedFile = n.file;
-          dirty = false;
-          errBox.hidden = true;
-          renderAllNotes();
-        },
-      },
-        h('div', { class: 'chat-notes-item-top' },
-          h('span', { class: 'chat-notes-item-title' }, n.title),
-          n.isCore ? h('span', { class: 'chat-notes-badge' }, 'Chung') : null),
-        h('span', { class: 'chat-notes-item-file' }, n.file));
-    }));
-  };
-
-  const renderEditor = () => {
-    const note = currentNote();
-    if (!note) {
-      editorSlot.replaceChildren(h('div', { class: 'chat-notes-empty-editor' }, 'Chọn một skill ở danh sách bên trái để xem hoặc chỉnh sửa.'));
-      return;
-    }
-    const shortcutHint = isMac ? '⌘S để lưu' : 'Ctrl+S để lưu';
-    const statusEl = h('span', { class: 'chat-notes-status' }, shortcutHint);
-    const resetBtn = h('button', { type: 'button', class: 'ghost small', hidden: true }, 'Bỏ sửa');
-    const saveBtn = h('button', { type: 'button', class: 'primary small', disabled: true }, 'Lưu');
-    const ta = h('textarea', {
-      class: 'chat-notes-textarea',
-      spellcheck: 'false',
-      oninput: () => {
-        dirty = ta.value !== note.content;
-        saveBtn.disabled = !dirty || saving;
-        resetBtn.hidden = !dirty;
-        statusEl.textContent = dirty ? 'Có thay đổi chưa lưu' : shortcutHint;
-        statusEl.classList.toggle('is-dirty', dirty);
-        statusEl.classList.remove('is-saved');
-      },
-    });
-    ta.value = note.content;
-
-    resetBtn.onclick = () => {
-      ta.value = note.content;
-      dirty = false;
-      saveBtn.disabled = true;
-      resetBtn.hidden = true;
-      statusEl.textContent = shortcutHint;
-      statusEl.classList.remove('is-dirty', 'is-saved');
-    };
-
-    const doSave = async () => {
-      if (saving || !dirty) return;
-      saving = true;
-      saveBtn.disabled = true;
-      errBox.hidden = true;
-      try {
-        const updated = await api(`/chats/notes/${encodeURIComponent(note.file)}`, {
-          method: 'PUT',
-          body: { content: ta.value },
-        });
-        const idx = notes.findIndex((x) => x.file === updated.file);
-        if (idx >= 0) notes[idx] = updated;
-        dirty = false;
-        resetBtn.hidden = true;
-        statusEl.textContent = 'Đã lưu';
-        statusEl.classList.remove('is-dirty');
-        statusEl.classList.add('is-saved');
-        renderListItems();
-        showToast({ title: 'Đã lưu skill', body: updated.file, tone: 'done' });
-      } catch (err) {
-        showError(errBox, err);
-        saveBtn.disabled = false;
-      } finally {
-        saving = false;
-      }
-    };
-    saveBtn.onclick = doSave;
-    ta.addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        doSave();
-      }
-    });
-
-    const delBtn = !note.isCore ? h('button', {
-      type: 'button',
-      class: 'ghost small danger-text chat-notes-del-btn',
-      onclick: async () => {
-        if (!(await ask(`Xoá skill "${note.title}"? Order mới sẽ không chọn được skill này nữa.`, 'Xoá', true))) return;
-        try {
-          await api(`/chats/notes/${encodeURIComponent(note.file)}`, { method: 'DELETE' });
-          notes = notes.filter((x) => x.file !== note.file);
-          selectedFile = notes[0]?.file ?? null;
-          dirty = false;
-          renderAllNotes();
-          showToast({ title: 'Đã xoá skill', body: note.file, tone: 'done' });
-        } catch (err) {
-          showError(errBox, err);
-        }
-      },
-    }, icon('trash'), 'Xoá') : null;
-
-    editorSlot.replaceChildren(
-      h('div', { class: 'chat-notes-editor-head' },
-        h('div', { class: 'chat-notes-editor-meta' },
-          h('div', { class: 'chat-notes-editor-title-row' },
-            h('strong', { class: 'chat-notes-editor-title', title: note.title }, note.title),
-            h('code', { class: 'chat-notes-file-pill' }, note.file)),
-          note.hint ? h('span', { class: 'muted small chat-notes-editor-hint', title: note.hint }, note.hint) : null),
-        delBtn),
-      ta,
-      h('div', { class: 'chat-notes-editor-foot' },
-        statusEl,
-        h('div', { class: 'row' }, resetBtn, saveBtn)));
-  };
-
-  const renderAllNotes = () => {
-    renderSideTop();
-    renderListItems();
-    renderEditor();
-  };
-
-  const closeDialog = async () => {
-    if (!(await confirmDiscard())) return;
-    dirty = false;
-    modal.close();
-  };
-
-  const modal = h('dialog', { class: 'wide chat-notes-dialog' },
-    h('div', { class: 'chat-notes-head' },
-      h('div', { class: 'chat-notes-head-text' },
-        h('div', { class: 'chat-notes-head-title' },
-          h('h2', {}, 'Skill và quy tắc chung'),
-          countBadge),
-        h('p', { class: 'muted small chat-notes-sub' }, 'Order video và trợ lý AI cùng làm theo các file này. Trợ lý chỉ đề xuất, bạn đồng ý thì mới ghi thêm.')),
-      h('button', { type: 'button', class: 'ghost small tl-icon-button', 'aria-label': 'Đóng', onclick: closeDialog }, icon('close'))),
-    errBox,
-    h('div', { class: 'chat-notes-body' },
-      h('aside', { class: 'chat-notes-sidebar' },
-        h('div', { class: 'chat-notes-side-head' }, sideTopSlot, searchWrap),
-        listSlot),
-      editorSlot));
-
-  modal.addEventListener('cancel', (e) => {
-    if (dirty) {
-      e.preventDefault();
-      closeDialog();
-    }
-  });
-  modal.addEventListener('close', () => modal.remove(), { once: true });
-  document.body.append(modal);
-  renderAllNotes();
-  modal.showModal();
 }
 
 async function showChat(requestedId = null) {
@@ -5369,15 +5266,6 @@ async function showChat(requestedId = null) {
         return wrap;
       })();
 
-      const notesBtn = h('button', {
-        type: 'button',
-        class: 'chat-select-btn is-notes',
-        title: 'Xem và chỉnh sửa skill',
-        onclick: () => openEditorNotes(),
-      },
-        h('span', { class: 'chat-select-ico', 'aria-hidden': 'true' }, icon('task')),
-        h('span', { class: 'chat-select-name' }, 'Skill'));
-
       const metaChip = !currentProjectPath && !projects.length && !chatsRes.capcutDrafts
         ? h('span', { class: 'chat-meta-chip is-muted' }, 'Chưa phát hiện CapCut')
         : null;
@@ -5388,7 +5276,6 @@ async function showChat(requestedId = null) {
           refreshBtn,
           metaChip),
         h('div', { class: 'chat-bar-right' },
-          notesBtn,
           runnerPicker),
       ];
     });
@@ -5939,7 +5826,7 @@ async function poll() {
         fetchedOrders = await api('/orders');
       }
     } else if (current?.kind === 'skills') {
-      if ((current.stateLocal.data.jobs ?? []).some((j) => j.status === 'running')) {
+      if (current.running()) {
         await current.reload();
       }
       if (state.activeOrderCount > 0 || pollTick % 3 === 0) {

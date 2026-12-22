@@ -6,7 +6,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { findDraftFile } from './capcut-draft.js';
 import { formatRunnerInput, normalizeRunner, resolveRunnerBin, SKILLKIT_DIR } from './claude.js';
-import { foldSkill, getSkillDetail, isValidSkillId, loadSkills, RESERVED_STYLE_IDS, slugifySkillId } from './skills.js';
+import { foldSkill, freeSkillId, getSkillDetail, isValidSkillId, loadSkills, RESERVED_STYLE_IDS, slugifySkillId } from './skills.js';
 
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const LEARN_SCRIPT = path.join(SCRIPTS_DIR, 'learn-capcut.py');
@@ -56,14 +56,6 @@ export function draftsHash(projectDirs) {
   return crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 32);
 }
 
-function freeSkillId(skillsDir, base) {
-  const root = slugifySkillId(base).slice(0, 56) || 'style-capcut';
-  for (let n = 1; ; n += 1) {
-    const id = n === 1 ? root : `${root}-${n}`;
-    if (!RESERVED_STYLE_IDS.has(id) && !fs.existsSync(path.join(skillsDir, id))) return id;
-  }
-}
-
 // Same sample videos give the same hash. shortcut: hashes size + first 4 MB, not the whole file; enough to tell exports apart.
 export function videosHash(videos) {
   const parts = videos.map((file) => {
@@ -96,7 +88,7 @@ export function learnStyleForOrder({ skillsDir, pythonBin = DEFAULT_PYTHON, whis
   const names = (fromVideo ? videos : learn.projects).map((file) => path.parse(file).name);
   const kind = fromVideo ? 'video mẫu' : 'project CapCut';
   const label = String(learn.label || '').trim() || `Style ${fromVideo ? 'video' : 'CapCut'}: ${names.join(', ')}`.slice(0, 120);
-  const id = learn.save ? freeSkillId(skillsDir, learn.label || names[0]) : 'learned-style';
+  const id = learn.save ? freeSkillId(skillsDir, learn.label || names[0], 'style-capcut') : 'learned-style';
   const outDir = learn.save ? path.join(path.resolve(skillsDir), id) : path.join(orderDir, 'style', id);
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
@@ -205,15 +197,15 @@ export function learnSkillFromProject({
 
 function buildVideoLearnPrompt(skill, { notes = '', fixedRules = '' } = {}) {
   const shared = SHARED_ASSETS.replaceAll('\\', '/');
-  const refs = path.join(skill.dir, 'references').replaceAll('\\', '/');
+  const refs = path.join(skill.kitDir, 'references').replaceAll('\\', '/');
   return `Bạn đang giúp tạo một skill biên tập video trong hệ thống Web Order Video, học từ VIDEO ĐÃ XUẤT (không có project CapCut).
 
-Thư mục skill mới: ${skill.dir}
+Thư mục dữ liệu của skill (mọi đường dẫn tương đối bên dưới tính từ đây): ${skill.kitDir}
 Dữ liệu đã trích tự động:
 - \`${skill.analysisPath}\`: số đo từ video (điểm cắt \`cuts\`, độ dài shot, màu sáng/tương phản/bão hoà), danh sách font \`sharedFonts\`, SFX \`sharedSfx\`, nhạc \`sharedMusic\` có trong kho dùng chung \`${shared}\`.
 - \`${refs}/style_profile.json\`: luật nhịp cắt đo được (dùng để chấm "Đối chứng style"; KHÔNG sửa file này).
 - Ảnh trong \`${refs}/\`: \`reference_sheet*.jpg\` (tổng quan), \`frames/v*_hook_0-2s.jpg\` (2 giây đầu), \`frames/v*_end_last3s.jpg\` (đoạn kết), \`frames/v*_cut*.jpg\` (3 frame trước + 3 frame sau mỗi điểm cắt, để thấy chuyển cảnh và chữ xuất hiện). HÃY XEM HẾT CÁC ẢNH NÀY.
-- \`${skill.skillMdPath}\`, \`${path.join(skill.dir, 'scripts', 'plan_template.py')}\`: bản nháp.
+- \`${skill.skillMdPath}\`, \`${path.join(skill.kitDir, 'scripts', 'plan_template.py')}\`: bản nháp.
 
 Yêu cầu bổ sung từ người dùng:
 - Quy chuẩn cố định (Fixed): ${fixedRules || '(suy luận từ video mẫu)'}
@@ -232,13 +224,13 @@ Nhiệm vụ:
 function buildLearnPrompt(skill, { notes = '', fixedRules = '', videoPath = '' } = {}) {
   // Learned from a video alone: there is no CapCut template, so the prompt asks for reading frames instead.
   if (!fs.existsSync(skill.tplPath)) return buildVideoLearnPrompt(skill, { notes, fixedRules });
-  const sheetPath = path.join(skill.dir, 'references', 'reference_sheet.jpg');
+  const sheetPath = path.join(skill.kitDir, 'references', 'reference_sheet.jpg');
   const hasSheet = fs.existsSync(sheetPath);
   const tplPath = skill.tplPath.replaceAll('\\', '/');
-  const skillDirSlash = skill.dir.replaceAll('\\', '/');
+  const skillDirSlash = skill.kitDir.replaceAll('\\', '/');
   return `Bạn đang giúp tạo một skill biên tập video hoàn chỉnh trong hệ thống Web Order Video.
 
-Thư mục skill mới: ${skill.dir}
+Thư mục dữ liệu của skill (mọi đường dẫn tương đối bên dưới tính từ đây): ${skill.kitDir}
 Hãy đọc toàn bộ các dữ liệu đã được trích xuất tự động từ project CapCut mẫu:
 - \`${skill.analysisPath}\`: Số liệu đo được từ \`draft_content.json\` (nhịp cắt xuyên compound clip, nhóm style chữ \`textStyleGroups\` đã quy đổi sang \`px\`, font chữ đã copy vào \`assets/fonts/\`, ảnh/logo \`assets/el/\`, nhạc \`assets/music/\`, SFX \`assets/sfx/\`, animations, transitions, grade, keyframes).
 - \`${skill.tplPath}\`: Template CapCut đã trích xuất (\`anim\`, \`trans\`, \`grade\`, \`sfx\`).
@@ -289,7 +281,7 @@ export function createSkillLearner(config) {
 
     const bin = resolveRunnerBin(config, runner);
     const prompt = buildLearnPrompt(skill, { notes, fixedRules, videoPath });
-    const args = buildLearnArgs(runner, config, skill.dir, videoPath);
+    const args = buildLearnArgs(runner, config, [skill.dir, skill.kitDir], videoPath);
     const isScript = bin.endsWith('.js');
     const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE')));
@@ -298,7 +290,7 @@ export function createSkillLearner(config) {
     env.PYTHONUTF8 = '1';
 
     const child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : args, {
-      cwd: skill.dir,
+      cwd: skill.kitDir,
       env,
       windowsHide: true,
       detached: process.platform !== 'win32',
@@ -371,8 +363,8 @@ export function createSkillLearner(config) {
   };
 }
 
-function buildLearnArgs(runner, config, skillDir, videoPath) {
-  const extraDirs = [skillDir];
+function buildLearnArgs(runner, config, skillDirs, videoPath) {
+  const extraDirs = [...new Set(skillDirs)];
   if (videoPath && fs.existsSync(videoPath)) extraDirs.push(path.dirname(path.resolve(videoPath)));
   if (runner === 'gemini') {
     return [

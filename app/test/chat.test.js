@@ -857,45 +857,6 @@ test('work-file serves preview images inside thread workDir safely and blocks tr
   assert.equal((await fetchRaw('missing.jpg')).status, 404);
 });
 
-test('the skill panel API lists, saves, validates names, and protects chung.md', async () => {
-  const initial = await call('/api/chats/notes');
-  assert.equal(initial.status, 200);
-  assert.ok(Array.isArray(initial.data.notes));
-  assert.equal(initial.data.notes[0].file, 'chung.md');
-  assert.equal(initial.data.notes[0].isCore, true);
-
-  // Create a skill from plain text: the header is made for it, and orders can pick it
-  const created = await call('/api/chats/notes/shop-test', {
-    method: 'PUT',
-    body: { content: '# Shop Test\n> Nhận diện: shop test\n\n- Giữ nhịp nhanh.\n' },
-  });
-  assert.equal(created.status, 200);
-  assert.equal(created.data.file, 'shop-test.md');
-  assert.equal(created.data.title, 'Shop Test');
-  assert.equal(created.data.hint, 'shop test');
-  assert.equal(created.data.isCore, false);
-  assert.equal((await call('/api/styles')).data['shop-test'], 'Shop Test');
-
-  const listed = await call('/api/chats/notes');
-  assert.ok(listed.data.notes.some((n) => n.file === 'shop-test.md'));
-
-  // Reject unsafe or Windows-reserved filenames on every OS
-  for (const bad of ['CON.md', 'bad:name.md', '..evil.md', '.hidden.md']) {
-    const res = await call(`/api/chats/notes/${encodeURIComponent(bad)}`, { method: 'PUT', body: { content: 'x' } });
-    assert.equal(res.status, 400, `expected 400 for ${bad}`);
-  }
-
-  // chung.md cannot be deleted, but can be updated
-  assert.equal((await call('/api/chats/notes/chung.md', { method: 'DELETE' })).status, 400);
-  const origChung = initial.data.notes[0].content;
-  const updChung = await call('/api/chats/notes/chung.md', { method: 'PUT', body: { content: `${origChung}\n- Test line\n` } });
-  assert.equal(updChung.status, 200);
-
-  // Delete the skill
-  assert.equal((await call('/api/chats/notes/shop-test.md', { method: 'DELETE' })).status, 204);
-  assert.equal((await call('/api/chats/notes/shop-test.md', { method: 'DELETE' })).status, 404);
-});
-
 // The build procedure is a file the prompt points to; read it in so the checks see what the model would.
 function withPipeline(prompt) {
   const file = prompt.match(/`([^`]*QUY_TRINH_DUNG\.md)`/)?.[1];

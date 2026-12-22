@@ -16,7 +16,7 @@ if (command === 'use' && skill) {
 } else if (command === 'learn' && lines.length && id !== BASIC_STYLE && (skill || id === COMMON_RULES)) {
   const today = new Date();
   const stamp = [today.getDate(), today.getMonth() + 1, today.getFullYear() % 100].map((n) => String(n).padStart(2, '0')).join('.');
-  addHabits(SKILLS_DIR, id, lines.map((l) => `${stamp}: ${l}`));
+  addHabits(SKILLS_DIR, id, lines.map((l) => `${stamp}: ${l}`), 'Trợ lý AI (editor đã đồng ý)');
   console.log(`Đã thêm vào mục "Thói quen đã học" của "${skill?.adminLabel ?? 'Quy tắc chung'}".`);
 } else {
   console.error(`Dùng: node skill.mjs use <mã skill> | node skill.mjs learn <mã skill|${COMMON_RULES}> "<thói quen>". Không tìm thấy skill "${id ?? ''}" trong ${SKILLS_DIR} hoặc thiếu nội dung.`);

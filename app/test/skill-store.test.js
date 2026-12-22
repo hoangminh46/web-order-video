@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildPrompt } from '../src/claude.js';
-import { addHabits, applySkill, BUNDLED_SKILLS, deleteSkill, getSkill, loadSkills, saveSkill, saveSkillMd, seedSkills, skillFile } from '../src/skills.js';
+import { addHabits, applySkill, BUNDLED_SKILLS, createSkill, deletedSkills, deleteSkill, foldSkill, getSkill, loadSkills, restoreSkillVersion, saveSkill, saveSkillMd, seedSkills, skillFile } from '../src/skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VENV = path.join(APP_ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
@@ -53,8 +53,9 @@ test('seeding fills the skills folder once and brings over what this machine had
   seedSkills(skillsDir, { dataDir, bundled });
   const old = getSkill(skillsDir, 'mau-cu');
   assert.deepEqual([old.enabled, old.adminLabel, old.hint], [false, 'Mẫu cũ', "Học từ X: 'Y'"]);
-  assert.ok(read(old.skillMdPath).includes('# Luật đo được') && read(old.skillMdPath).includes(old.dir));
-  assert.ok(!fs.existsSync(path.join(old.dir, 'references', 'style.md')));
+  assert.ok(read(old.skillMdPath).includes('# Luật đo được') && read(old.skillMdPath).includes(old.kitDir));
+  assert.deepEqual(fs.readdirSync(old.dir), ['SKILL.md']);
+  assert.ok(!fs.existsSync(path.join(old.kitDir, 'references', 'style.md')));
   assert.equal(JSON.parse(read(old.metaPath)).learnedHash, 'abc');
   assert.ok(read(skillFile(skillsDir, 'melia')).endsWith('## Thói quen đã học\n- Dòng editor tự thêm\n'), 'only the line that never shipped');
   assert.deepEqual([getSkill(skillsDir, 'shop-abc').adminLabel, getSkill(skillsDir, 'shop-abc').hint], ['Shop ABC', 'giày: ABC']);
@@ -67,8 +68,31 @@ test('seeding fills the skills folder once and brings over what this machine had
   assert.ok(read(skillFile(skillsDir, 'bltk-01')).includes('# của editor'));
   assert.equal(getSkill(skillsDir, 'bltk-01').adminLabel, 'BLTK – Gạch', 'a text saved without a header keeps the old one');
   assert.equal(getSkill(skillsDir, 'ke-chuyen'), null);
-  assert.equal(fs.readdirSync(path.join(skillsDir, '.history', 'ke-chuyen')).length, 1, 'and can be put back');
+  assert.deepEqual(deletedSkills(skillsDir).map((s) => s.id), ['ke-chuyen'], 'and can be put back');
   assert.ok(!loadSkills(skillsDir).some((s) => s.id.startsWith('.')));
+}));
+
+test('a copy of a learned skill has its own data, and a deleted one comes back with its own', () => withTmp((dir) => {
+  const learned = path.join(dir, 'mau');
+  fs.mkdirSync(path.join(learned, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(learned, 'SKILL.md'), `# Mẫu\nFont: ${learned.replaceAll('\\', '/')}/assets/a.ttf\n`);
+  fs.writeFileSync(path.join(learned, 'skill.json'), JSON.stringify({ id: 'mau', adminLabel: 'Mẫu', capcutMode: 'plan', learnedHash: 'abc' }));
+  fs.writeFileSync(path.join(learned, 'scripts', 'plan_template.py'), `D = ${JSON.stringify(learned)}\n`);
+  foldSkill(learned);
+  const kit = path.join(dir, '.kits', 'mau');
+  assert.deepEqual(fs.readdirSync(learned), ['SKILL.md']);
+  assert.ok(read(path.join(learned, 'SKILL.md')).includes(`Font: ${kit.replaceAll('\\', '/')}/assets/a.ttf`));
+  assert.equal(read(path.join(kit, 'scripts', 'plan_template.py')), `D = ${JSON.stringify(kit)}\n`);
+
+  const copy = createSkill(dir, { from: 'mau' });
+  assert.equal(copy.id, 'mau-ban-sao');
+  assert.ok(copy.learnedLayout && copy.skillMd.includes('.kits/mau-ban-sao/assets/a.ttf'));
+  assert.equal(read(copy.planTemplate), `D = ${JSON.stringify(copy.kitDir)}\n`);
+  assert.equal(JSON.parse(read(copy.metaPath)).learnedHash, undefined);
+
+  deleteSkill(dir, 'mau');
+  assert.equal(createSkill(dir, { label: 'Mau', hint: 'x' }).id, 'mau-2', 'a new skill does not take over the data of a deleted one');
+  assert.ok(restoreSkillVersion(dir, 'mau', deletedSkills(dir)[0].file).learnedLayout);
 }));
 
 test('habits go to the last section once, and header edits leave the text alone', () => withTmp((dir) => {

@@ -35,7 +35,7 @@ test('a skill learned from an MP4 alone finds its cuts and writes a usable skill
     assert.equal(analysis.samples[0].metrics.shot_median, 1.5);
     assert.equal(skill.id, 'mau');
 
-    const refs = path.join(skill.dir, 'references');
+    const refs = path.join(skill.kitDir, 'references');
     const profile = JSON.parse(fs.readFileSync(path.join(refs, 'style_profile.json'), 'utf8'));
     assert.equal(profile.version, 2);
     assert.deepEqual(Object.keys(profile.rules).sort(), ['cover', 'cuts_per_10s', 'shot_median']);
@@ -45,7 +45,7 @@ test('a skill learned from an MP4 alone finds its cuts and writes a usable skill
     assert.equal(skill.enabled, false);
     assert.match(fs.readFileSync(skill.skillMdPath, 'utf8'), /enabled: false[\s\S]*Số đo từng video mẫu/, 'one md holds the header and the style');
     assert.ok(!fs.existsSync(skill.tplPath), 'no CapCut template, so the AI gets the video prompt');
-    const tpl = spawnSync(PYTHON_BIN, ['-m', 'py_compile', path.join(skill.dir, 'scripts', 'plan_template.py')], { encoding: 'utf8' });
+    const tpl = spawnSync(PYTHON_BIN, ['-m', 'py_compile', path.join(skill.kitDir, 'scripts', 'plan_template.py')], { encoding: 'utf8' });
     assert.equal(tpl.status, 0, tpl.stderr);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

@@ -240,7 +240,7 @@ function understandRule(order, outputDir, options = {}) {
 }
 
 export const STYLE_TOOL = path.join(APP_ROOT, 'scripts', 'style_profile.py');
-export const styleProfileOf = (skill) => (skill ? path.join(skill.dir, 'references', 'style_profile.json') : null);
+export const styleProfileOf = (skill) => (skill ? path.join(skill.kitDir, 'references', 'style_profile.json') : null);
 
 // A style learned from CapCut projects carries measured rules; the agent scores its plan against them before rendering.
 function styleCheckRule(skill, outputDir, options = {}) {
@@ -316,7 +316,7 @@ export function buildPrompt(order, files, outputDir, options = {}) {
     style = autoStyleInstruction(enabledSkills);
   } else if (skill) {
     const location = skill.hasSkillMd
-      ? `đọc và làm theo hướng dẫn tại \`${skill.skillMdPath}\` (thư mục skill: \`${skill.dir}\`)`
+      ? `đọc và làm theo hướng dẫn tại \`${skill.skillMdPath}\` (${skill.kitDir === skill.dir ? 'thư mục skill' : 'dữ liệu kèm theo `references/`, `assets/`, `scripts/` nằm trong'}: \`${skill.kitDir}\`)`
       : `làm theo hướng dẫn trong thư mục skill \`${skill.dir}\``;
     const note = skill.promptNote ? ` ${skill.promptNote}` : '';
     const name = skill.id === BASIC_STYLE ? 'Dùng phong cách cơ bản của hệ thống (không dùng skill nào)' : `Dùng skill \`${skill.id}\``;
@@ -346,7 +346,7 @@ export function buildPrompt(order, files, outputDir, options = {}) {
       '`SKILL.md`',
       skill.layoutGuide && `hướng dẫn thư viện bố cục \`${skill.layoutGuide}\``,
       skill.planTemplate ? (hasPreprocessed ? '`work/plan.py` (khung có sẵn)' : `khung \`plan.py\` (chạy \`${useSkill.replace('<mã style>', skill.id)}\` trong \`work/\` nếu chưa có)`) : null,
-      skill.hasAnalysis && '`references/draft_analysis.json`',
+      skill.hasAnalysis && `\`${skill.analysisPath}\``,
     ].filter(Boolean).join(', ')
     : `\`SKILL.md\` của style bạn chọn, và hướng dẫn thư viện bố cục mà lệnh \`${useSkill}\` (chạy trong \`work/\`, tạo khung \`plan.py\` và thông số của style) in ra`;
   const common = skillFile(skillsDir, COMMON_RULES);

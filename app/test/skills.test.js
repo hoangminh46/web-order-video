@@ -179,6 +179,55 @@ test('admin can manage, edit, toggle and delete skills from one place', async ()
   assert.equal((await call('/api/styles')).data['hidden-one'], undefined);
 });
 
+test('editors create, copy, import, edit and put back skills, and every version has a name on it', async () => {
+  const send = (method, url, body) => call(`/api/skills${url}`, { method, body });
+  assert.equal((await send('POST', '', { label: 'Shop Hoa' })).status, 400, 'a skill needs the description "auto" chooses by');
+  const made = (await send('POST', '', { label: 'Shop Hoa', hint: 'Shop hoa tươi' })).data;
+  assert.deepEqual([made.id, made.enabled, made.adminLabel, made.hint], ['shop-hoa', false, 'Shop Hoa', 'Shop hoa tươi']);
+  assert.ok(!made.body.startsWith('---') && made.body.endsWith('## Thói quen đã học\n'));
+
+  const edit = await send('PATCH', '/shop-hoa', {
+    rev: made.rev, enabled: true, skillMd: '# Shop Hoa\n\n- Cắt chậm\n',
+    settings: { layout: 'editorial', font: 'UTM-Bebas.ttf', max_shot: '2,5', text_anim: '' },
+    colors: [{ key: 'accent', default: '#ff00aa', label: 'Màu hộp' }],
+  });
+  assert.equal(edit.status, 200);
+  assert.deepEqual([edit.data.layout, edit.data.settings, edit.data.colors], ['editorial', { font: 'UTM-Bebas.ttf', max_shot: '2.5' }, [{ key: 'accent', label: 'Màu hộp', default: '#FF00AA' }]]);
+  assert.ok((await call('/api/style-colors')).data['shop-hoa'], 'the order form offers it');
+
+  // Someone who opened the form before that save cannot overwrite it.
+  const late = await send('PATCH', '/shop-hoa', { rev: made.rev, skillMd: '# cũ' });
+  assert.equal(late.status, 409);
+  assert.match(late.data.error, /^Admin vừa sửa/);
+  for (const bad of [{ settings: { layout: 'x' } }, { settings: { la: 'x' } }, { settings: { max_shot: 'nhanh' } }, { colors: [{ key: 'accent', default: 'red' }] }, { skillMd: '  ' }]) {
+    assert.equal((await send('PATCH', '/shop-hoa', bad)).status, 400, JSON.stringify(bad));
+  }
+
+  const copy = (await send('POST', '', { from: 'shop-hoa' })).data;
+  assert.deepEqual([copy.id, copy.enabled, copy.layout, copy.body], ['shop-hoa-ban-sao', false, 'editorial', '# Shop Hoa\n\n- Cắt chậm\n']);
+  const imported = (await send('POST', '', { skillMd: edit.data.skillMd })).data;
+  assert.deepEqual([imported.id, imported.adminLabel, imported.hint], ['shop-hoa-2', 'Shop Hoa', 'Shop hoa tươi'], 'an import never replaces a skill');
+  assert.equal((await send('POST', '', { from: 'khong-co' })).status, 404);
+
+  const history = (await call('/api/skills/shop-hoa/history')).data;
+  assert.deepEqual(history.map((v) => v.by), ['Admin', 'Admin']);
+  assert.match((await call(`/api/skills/shop-hoa/history/${history[1].file}`)).data.skillMd, /## Nhận diện/);
+  assert.equal((await call(`/api/skills/shop-hoa/history/${encodeURIComponent('../../shop-hoa/SKILL.md')}`)).status, 404);
+  assert.equal((await send('POST', '/shop-hoa/restore', { file: history[1].file })).data.skillMd, made.skillMd);
+  assert.equal((await call('/api/skills/shop-hoa/history')).data.length, 3, 'the version it replaced is still there');
+
+  await send('DELETE', '/shop-hoa');
+  const gone = (await call('/api/skills')).data.deleted.find((s) => s.id === 'shop-hoa');
+  assert.deepEqual([gone.adminLabel, gone.by, gone.deleted], ['Shop Hoa', 'Admin', true]);
+  assert.equal((await send('POST', '/shop-hoa/restore', { file: gone.file })).status, 200);
+
+  // The common rules are edited the same way and cannot be deleted.
+  const common = (await call('/api/skills/chung')).data;
+  assert.equal((await send('PATCH', '/chung', { rev: common.rev, skillMd: '# Chung\n- luật mới\n' })).data.body, '# Chung\n- luật mới\n');
+  assert.equal((await send('DELETE', '/chung')).status, 404);
+  for (const id of ['shop-hoa', 'shop-hoa-2', 'shop-hoa-ban-sao']) await send('DELETE', `/${id}`);
+});
+
 test('system lists CapCut projects, rejects encrypted drafts, and learns a new skill from a CapCut project', async () => {
   const plainProj = createSampleCapcutProject('Mau Shop Phone');
   const encryptedProj = createSampleCapcutProject('Mau Bi Ma Hoa', { encrypted: true });
@@ -450,7 +499,7 @@ test('learns compound clips, custom animations, transitions, grade, music and bu
   assert.equal(res.data.analysis.textSamples[0].yPx, 1450);
 
   // Now verify plan.json can use the learned skill's tpl.json custom animation, transition, grade, beauty, bg, and mixed-size runs
-  const learnedFont = path.join(res.data.skill.dir, 'assets', 'fonts', 'CustomFont.ttf');
+  const learnedFont = path.join(res.data.skill.kitDir, 'assets', 'fonts', 'CustomFont.ttf');
   const learnedPlan = {
     canvas: [1080, 1920],
     template: res.data.skill.tplPath,
@@ -582,7 +631,7 @@ test('worker updates order_files stored_path and size when preprocess replaces h
 
 test('learned skill generates plancore plan_template.py and PIPELINE.md pointer', async () => {
   const learnedDetail = (await call('/api/skills/shop-phone')).data;
-  const tplPy = path.join(learnedDetail.dir, 'scripts', 'plan_template.py');
+  const tplPy = path.join(learnedDetail.kitDir, 'scripts', 'plan_template.py');
   assert.ok(fs.existsSync(tplPy), 'learn-capcut.py should scaffold scripts/plan_template.py');
   const tplSrc = fs.readFileSync(tplPy, 'utf8');
   assert.ok(tplSrc.includes('from plancore import *'));
@@ -777,7 +826,7 @@ test('an order learns its style from several CapCut projects, saves it, reuses i
   const first = await runToEnd(created.data.id);
   assert.equal(first.status, 'done', first.error ?? first.log);
   assert.equal(first.style, 'style-test-hoc', 'a saved style becomes the order style');
-  const skillDir = path.join(skillsDir, 'style-test-hoc');
+  const skillDir = path.join(skillsDir, '.kits', 'style-test-hoc');
   const profile = JSON.parse(fs.readFileSync(path.join(skillDir, 'references', 'style_profile.json'), 'utf8'));
   assert.equal(profile.samples.length, 2);
   assert.ok(profile.rules['brand.size'].fixed, 'both samples share the text size, so it is a fixed rule');
@@ -794,7 +843,7 @@ test('an order learns its style from several CapCut projects, saves it, reuses i
   assert.deepEqual(profile.rules.sfx_vocab.value, ['pop']);
   const prompt = fs.readFileSync(path.join(dataDir, 'orders', String(first.id), 'prompt.txt'), 'utf8');
   assert.ok(prompt.includes('ĐỐI CHỨNG STYLE'));
-  assert.ok(prompt.includes(path.join(skillDir, 'SKILL.md')));
+  assert.ok(prompt.includes(path.join(skillsDir, path.basename(skillDir), 'SKILL.md')));
   // The fake agent rebuilt the sample's own edit, so the system's check must call it the same style.
   const note = first.messages.find((m) => m.text.startsWith('Đối chứng style:'));
   assert.ok(note, 'the system adds its own style score');
@@ -807,7 +856,7 @@ test('an order learns its style from several CapCut projects, saves it, reuses i
   const once = await runToEnd((await order({ learn: { projects: [projA] } })).data.id);
   assert.equal(once.status, 'done', once.error ?? once.log);
   assert.equal(once.style, 'learn');
-  assert.ok(fs.existsSync(path.join(dataDir, 'orders', String(once.id), 'style', 'learned-style', 'references', 'style_profile.json')));
+  assert.ok(fs.existsSync(path.join(dataDir, 'orders', String(once.id), 'style', '.kits', 'learned-style', 'references', 'style_profile.json')));
   assert.equal(fs.readdirSync(skillsDir).filter((d) => d.startsWith('style-test-hoc')).length, 1);
 });
 
@@ -858,14 +907,14 @@ test('an order learns its style from several uploaded sample videos', { timeout:
   assert.equal(detail.status, 'done', detail.error ?? detail.log);
   assert.match(detail.log, /Đang học style từ 2 video mẫu/);
   assert.equal(detail.style, 'style-video-test');
-  const skillDir = path.join(skillsDir, 'style-video-test');
+  const skillDir = path.join(skillsDir, '.kits', 'style-video-test');
   const profile = JSON.parse(fs.readFileSync(path.join(skillDir, 'references', 'style_profile.json'), 'utf8'));
   assert.equal(profile.samples.length, 2);
   assert.equal(profile.rules.shot_median.value, 1.5);
   assert.ok(profile.rules.shot_median.fixed, 'both samples cut at the same rhythm');
   assert.ok(fs.existsSync(path.join(skillDir, 'references', 'frames', 'v2_cut01_1.50s.jpg')));
   assert.ok(JSON.parse(fs.readFileSync(path.join(skillDir, 'skill.json'), 'utf8')).learnedHash);
-  assert.match(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8'), /cần điền/);
+  assert.match(fs.readFileSync(path.join(skillsDir, path.basename(skillDir), 'SKILL.md'), 'utf8'), /cần điền/);
 });
 
 test('audit flags another voice at the edge of a speech piece, and CapCut track names set audio roles', () => {

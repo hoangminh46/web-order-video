@@ -12,7 +12,10 @@ import { attachmentKind, ChatError, createChatService } from './chat.js';
 import { normalizeRunner, resolveRunnerBin, resolveSkillForOrder, RUNNERS } from './claude.js';
 import { openDb } from './db.js';
 import { createSkillLearner, learnSkillFromProject, listCapcutProjects, SkillLearnError, styleSamplesDir } from './skill-learner.js';
-import { HEX_COLOR_RE, LEARN_STYLE, adminStylesMap, deleteSkill, getSkillDetail, loadSkills, saveSkill, seedSkills, styleColorsMap, styleHintsMap, syncSkillsToHomes } from './skills.js';
+import {
+  adminStylesMap, COMMON_RULES, createSkill, deletedSkills, deleteSkill, getSkillDetail, HEX_COLOR_RE, lastEdit, layoutChoices, LEARN_STYLE,
+  loadSkills, readVersion, restoreSkillVersion, saveSkill, seedSkills, skillHistory, STYLE_FIELDS, styleColorsMap, styleHintsMap, syncSkillsToHomes,
+} from './skills.js';
 import { checkSystem } from './system-check.js';
 import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
@@ -410,17 +413,76 @@ export function createApp(config) {
   };
   syncHomes();
 
+  const skillsDir = effectiveConfig.skillsDir;
+  const found = (value) => {
+    if (!value) throw new HttpError(404, 'Không tìm thấy skill.');
+    return value;
+  };
+  const skillText = (value) => {
+    if (String(value ?? '').length > 100_000) throw new HttpError(400, 'Nội dung skill quá dài.');
+    if (!String(value ?? '').trim()) throw new HttpError(400, 'Nội dung skill không được để trống.');
+    return String(value);
+  };
+  const sharedFonts = () => {
+    const dir = path.join(APP_ROOT, 'assets', 'shared', 'fonts');
+    return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /\.(ttf|otf)$/i.test(f)).sort() : [];
+  };
+
+  // The style settings of the form, as header values; an empty one goes back to the layout's own default.
+  function styleSettings(raw) {
+    const out = {};
+    for (const [key, value] of Object.entries(raw)) {
+      const v = text(value, key, { max: 300 });
+      if (key === 'layout') out.layout = oneOf(v, layoutChoices().map((l) => l.id), 'Bố cục');
+      else if (!STYLE_FIELDS.includes(key)) throw new HttpError(400, `Không có thông số "${key}".`);
+      else if (!v) out[key] = null;
+      else if (key === 'max_shot' || key === 'text_anim_dur') {
+        const n = Number(v.replace(',', '.'));
+        if (!(n >= 0.1 && n <= 60)) throw new HttpError(400, 'Số giây cần từ 0,1 đến 60.');
+        out[key] = n;
+      } else out[key] = v;
+    }
+    return out;
+  }
+
   api.get('/skills', (req, res) => {
     res.json({
-      skills: loadSkills(effectiveConfig.skillsDir),
+      skills: loadSkills(skillsDir).map((s) => ({ ...s, edited: lastEdit(skillsDir, s.id) })),
+      common: { ...getSkillDetail(skillsDir, COMMON_RULES), edited: lastEdit(skillsDir, COMMON_RULES) },
+      deleted: deletedSkills(skillsDir),
+      layouts: layoutChoices(),
+      fonts: sharedFonts(),
       jobs: learner.jobs(),
       capcutDraftsConfigured: Boolean(effectiveConfig.capcutDrafts),
     });
   });
 
-  api.get('/skills/:id', (req, res) => {
-    const skill = getSkillDetail(effectiveConfig.skillsDir, req.params.id);
-    if (!skill) throw new HttpError(404, 'Không tìm thấy skill.');
+  // Blank, a copy (from) or an imported file (skillMd).
+  api.post('/skills', (req, res) => {
+    const body = req.body ?? {};
+    const from = text(body.from, 'skill gốc', { max: 64 });
+    const imported = body.skillMd !== undefined;
+    const skill = found(createSkill(skillsDir, {
+      label: text(body.label, 'tên skill', { required: !from && !imported, max: 120 }),
+      hint: text(body.hint, 'mô tả', { required: !from && !imported, max: 500 }),
+      from,
+      skillMd: imported ? skillText(body.skillMd) : '',
+    }, req.user.name));
+    syncHomes();
+    res.status(201).json(skill);
+  });
+
+  api.get('/skills/:id', (req, res) => res.json(found(getSkillDetail(skillsDir, req.params.id))));
+
+  api.get('/skills/:id/history', (req, res) => res.json(skillHistory(skillsDir, req.params.id)));
+
+  api.get('/skills/:id/history/:file', (req, res) => {
+    res.json({ skillMd: found(readVersion(skillsDir, req.params.id, req.params.file)) });
+  });
+
+  api.post('/skills/:id/restore', (req, res) => {
+    const skill = found(restoreSkillVersion(skillsDir, req.params.id, String(req.body?.file ?? ''), req.user.name));
+    syncHomes();
     res.json(skill);
   });
 
@@ -432,17 +494,23 @@ export function createApp(config) {
     if ('hint' in body) patch.hint = text(body.hint, 'mô tả ngắn', { max: 500 });
     if ('allowWebImages' in body) patch.allowWebImages = Boolean(body.allowWebImages);
     if ('promptNote' in body) patch.promptNote = text(body.promptNote, 'ghi chú prompt', { max: 2000 });
-    if (typeof body.skillMd === 'string') patch.skillMd = body.skillMd;
-    const updated = saveSkill(effectiveConfig.skillsDir, req.params.id, patch);
-    if (!updated) throw new HttpError(404, 'Không tìm thấy skill.');
+    if ('skillMd' in body) patch.skillMd = skillText(body.skillMd);
+    if (body.settings) patch.settings = styleSettings(body.settings);
+    if (body.colors) {
+      if (!Array.isArray(body.colors) || !body.colors.every((c) => /^[a-z0-9_]{1,32}$/.test(c?.key) && HEX_COLOR_RE.test(c.default))) throw new HttpError(400, 'Mã màu không hợp lệ.');
+      patch.colors = body.colors.map((c) => ({ key: c.key, default: c.default.toUpperCase(), label: text(c.label, 'tên màu', { max: 80 }) }));
+    }
+    if (body.rev) patch.rev = String(body.rev);
+    const updated = found(saveSkill(skillsDir, req.params.id, patch, req.user.name));
+    if (updated.conflict) {
+      throw new HttpError(409, `${updated.conflict.by || 'Hệ thống hoặc người khác'} vừa sửa skill này sau khi bạn mở. Hãy chép lại phần bạn đang viết, đóng form rồi mở lại để sửa trên bản mới.`);
+    }
     syncHomes();
     res.json(updated);
   });
 
   api.delete('/skills/:id', (req, res) => {
-    if (!deleteSkill(effectiveConfig.skillsDir, req.params.id)) {
-      throw new HttpError(404, 'Không tìm thấy skill.');
-    }
+    found(deleteSkill(skillsDir, req.params.id, req.user.name));
     syncHomes();
     res.json({ ok: true });
   });
@@ -1150,7 +1218,7 @@ export function createApp(config) {
   // Web editor: the plan with URLs for its media, the media library, and saving the plan back.
   const editor = createEditor({
     config: effectiveConfig,
-    skillDirOf: (order) => resolveSkillForOrder(order, { skillsDir: effectiveConfig.skillsDir }).skill?.dir ?? null,
+    skillDirOf: (order) => resolveSkillForOrder(order, { skillsDir: effectiveConfig.skillsDir }).skill?.kitDir ?? null,
     libraryRoot: library,
   });
   const editSessions = new Map(); // order id -> the editor session whose first save already kept a version
@@ -1381,22 +1449,6 @@ export function createApp(config) {
       runner: req.body?.runner,
     });
     res.status(201).json(thread);
-  });
-
-  api.get('/chats/notes', (req, res) => {
-    res.json({ notes: chats.listEditorNotes() });
-  });
-
-  api.put('/chats/notes/:file', (req, res) => {
-    const saved = chats.saveEditorNote(req.params.file, req.body?.content);
-    syncHomes();
-    res.json(saved);
-  });
-
-  api.delete('/chats/notes/:file', (req, res) => {
-    chats.deleteEditorNote(req.params.file);
-    syncHomes();
-    res.status(204).end();
   });
 
   api.get('/chats/:id', (req, res) => {

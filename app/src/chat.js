@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { capcutRunning, sha256File } from './capcut.js';
 import { checkDraft, findDraftFile, footageSegments, isEncryptedDraft, syncCopies } from './capcut-draft.js';
 import { formatRunnerInput, normalizeRunner, quoteShellArgs, resolveRunnerBin } from './claude.js';
-import { BASIC_STYLE, basicStyle, COMMON_RULES, deleteSkill, getSkill, isValidSkillId, loadSkills, RESERVED_STYLE_IDS, saveSkillMd, skillFile } from './skills.js';
+import { BASIC_STYLE, basicStyle, COMMON_RULES, loadSkills, skillFile } from './skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
@@ -677,51 +677,6 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     return realFile;
   }
 
-  const WIN_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
-
-  // The panel in the chat edits the skills and the common rules, each as one md named after it.
-  function noteId(rawName) {
-    const id = String(rawName ?? '').trim().replace(/\.md$/i, '');
-    if (id !== COMMON_RULES && (!isValidSkillId(id) || RESERVED_STYLE_IDS.has(id) || WIN_RESERVED.test(id))) {
-      throw new ChatError(400, 'Mã skill không hợp lệ (chỉ dùng chữ thường, số, gạch ngang hoặc gạch dưới).');
-    }
-    return id;
-  }
-
-  function readNoteEntry(id) {
-    const full = skillFile(config.skillsDir, id);
-    const isCore = id === COMMON_RULES;
-    const skill = isCore ? null : getSkill(config.skillsDir, id);
-    return {
-      file: `${id}.md`,
-      title: isCore ? 'Quy tắc chung' : skill.adminLabel,
-      hint: skill?.hint ?? '',
-      content: fs.readFileSync(full, 'utf8'),
-      updatedMs: Math.round(fs.statSync(full).mtimeMs),
-      isCore,
-    };
-  }
-
-  function listEditorNotes() {
-    const ids = loadSkills(config.skillsDir).filter((s) => s.hasSkillMd).map((s) => s.id);
-    return [COMMON_RULES, ...ids].filter((id) => fs.existsSync(skillFile(config.skillsDir, id))).map(readNoteEntry);
-  }
-
-  function saveEditorNote(rawName, rawContent) {
-    const id = noteId(rawName);
-    const content = String(rawContent ?? '');
-    if (content.length > 100_000) throw new ChatError(400, 'Nội dung skill quá dài.');
-    if (!content.trim()) throw new ChatError(400, 'Nội dung skill không được để trống.');
-    saveSkillMd(config.skillsDir, id, content);
-    return readNoteEntry(id);
-  }
-
-  function deleteEditorNote(rawName) {
-    const id = noteId(rawName);
-    if (id === COMMON_RULES) throw new ChatError(400, 'Không thể xoá quy tắc chung (chung.md). Bạn có thể sửa nội dung của nó.');
-    if (!deleteSkill(config.skillsDir, id)) throw new ChatError(404, 'Không tìm thấy skill.');
-  }
-
   function createThread({ title, projectPath, runner } = {}) {
     const resolved = resolveCapcutProject(projectPath);
     const normRunner = normalizeRunner(runner, config.runner || 'claude');
@@ -1322,9 +1277,6 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     assertThread,
     resolveAttachmentFile,
     resolveWorkFile,
-    listEditorNotes,
-    saveEditorNote,
-    deleteEditorNote,
     subscribe,
     listThreads,
     getThread,

@@ -127,7 +127,7 @@ export function missingFonts(skillsDir, sharedFonts = path.join(SHARED_ASSETS, '
   };
   const missing = [];
   for (const [id, fonts] of Object.entries(skillFonts(skillsDir))) {
-    const dirs = [path.join(skillsDir, id, 'assets', 'fonts'), sharedFonts, ...SYSTEM_FONT_DIRS];
+    const dirs = [path.join(skillsDir, id, 'assets', 'fonts'), path.join(skillsDir, '.kits', id, 'assets', 'fonts'), sharedFonts, ...SYSTEM_FONT_DIRS];
     for (const font of fonts) if (!dirs.some((d) => names(d).has(font.toLowerCase()))) missing.push(`${id}: ${font}`);
   }
   return missing;
