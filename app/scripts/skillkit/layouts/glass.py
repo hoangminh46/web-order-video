@@ -48,11 +48,11 @@ for _root in reversed(ASSET_ROOTS):
 _SFX_LOCAL = {
     "BALL": "ball.mp3", "WOOSH": "woosh.mp3", "ZOOM": "zoom.aac",
     "POP1": "pop1.mp3", "POP2": "pop2.mp3", "POP3": "pop3.mp3", "POP4": "pop4.mp3",
-    "CASH": "cash.mp3", "SCAN": "scan.wav", "PENCIL": "pencil.mp3",
+    "CASH": "cash2.mp3", "SCAN": "scan.wav", "PENCIL": "pencil.mp3",
     "WRONG": "wrong.mp3", "RIGHT": "tada.mp3", "TYPE": "type.mp3",
     "REMEMBER": "remember.mp3", "BELL": "bell.mp3", "WHOOSH_LONG": "whoosh_long.wav",
 }
-S = {k: p for k, p in ((k, resolve_asset(f"sfx/namkhanh/{f}")) for k, f in _SFX_LOCAL.items()) if os.path.exists(p)}
+S = {k: p for k, p in ((k, resolve_asset(f"sfx/{f}")) for k, f in _SFX_LOCAL.items()) if os.path.exists(p)}
 
 BROLL, TEXT, PHOTO, SFX, CUTOUTS = [], [], [], [], []
 MUSIC = {}
@@ -256,7 +256,7 @@ def _apply_cover_offset():
 
 
 def music(src, end, vol=0.24, path=None):
-    default_bgm = resolve_asset("music/namkhanh/bgm.mp3")
+    default_bgm = resolve_asset("music/bgm.mp3")
     resolved = path.replace("\\", "/") if path else (default_bgm if os.path.exists(default_bgm) else None)
     MUSIC.update(src=src, end=end, vol=vol, path=resolved)
 

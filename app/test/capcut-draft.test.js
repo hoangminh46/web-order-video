@@ -117,7 +117,7 @@ test('add moves builder-made text and audio layers onto the existing timeline', 
   const before = d.tracks.length;
   addTracks(d, { font: FONT, tracks: [
     { type: 'text', items: [{ text: 'MỚI', at: 4, dur: 3, x: 540, y: 960 }] },
-    { type: 'audio', items: [{ file: path.join(APP, 'assets', 'shared', 'sfx', 'bltk', 'bonk.mp3'), at: 5, dur: 0.5 }] },
+    { type: 'audio', items: [{ file: path.join(APP, 'assets', 'shared', 'sfx', 'bonk.mp3'), at: 5, dur: 0.5 }] },
   ] }, probe);
   assert.equal(d.tracks.length, before + 2);
   assert.deepEqual(checkDraft(d), []);

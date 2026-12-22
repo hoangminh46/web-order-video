@@ -79,12 +79,12 @@ def asset_roots(skill_assets):
     return [r for r in [skill_assets.replace("\\", "/")] + SHARED_DIRS if os.path.isdir(r)] or [skill_assets]
 
 
-def find_asset(roots, *rels, isdir=False):
-    """First rel that exists under a root (a folder must be non-empty when isdir); else the first guess, for the error."""
+def find_asset(roots, *rels):
+    """First rel that exists under a root; else the first guess, for the error."""
     for rel in rels:
         for root in roots:
             cand = f"{root}/{rel.lstrip('/')}"
-            if (os.path.isdir(cand) and os.listdir(cand)) if isdir else os.path.exists(cand):
+            if os.path.exists(cand):
                 return cand
     return f"{roots[0]}/{rels[0]}"
 

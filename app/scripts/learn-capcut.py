@@ -48,7 +48,7 @@ def _file_sha256(path):
 
 
 def _index_shared_audio(kind):
-    """Map sha256 -> relative path (e.g. 'sfx/bltk/bonk.mp3') for existing shared audio files."""
+    """Map sha256 -> relative path (e.g. 'sfx/bonk.mp3') for existing shared audio files."""
     shared_root = _shared_assets_dir()
     if not shared_root:
         return {}

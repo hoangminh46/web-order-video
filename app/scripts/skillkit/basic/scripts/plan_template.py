@@ -19,14 +19,14 @@ p = Plan(
     font=find_font([*filter(None, [SKILL_STYLE.get("font")]), "Montserrat-Bold.otf"], SHARED_DIRS),
     grade=False,
     sfx_map={
-        "pop": f"{SHARED_ASSETS}/sfx/namkhanh/pop1.mp3",
-        "ting": f"{SHARED_ASSETS}/sfx/bltk/ting.mp3",
-        "whoosh": f"{SHARED_ASSETS}/sfx/namkhanh/woosh.mp3",
+        "pop": f"{SHARED_ASSETS}/sfx/pop1.mp3",
+        "ting": f"{SHARED_ASSETS}/sfx/ting.mp3",
+        "whoosh": f"{SHARED_ASSETS}/sfx/woosh.mp3",
     },
     bgm_map={
-        "upbeat": f"{SHARED_ASSETS}/music/bltk/upbeat_corporate_funk.mp3",
-        "bright": f"{SHARED_ASSETS}/music/bltk/happy_upbeat.mp3",
-        "warm": f"{SHARED_ASSETS}/music/bltk/sunshine_in_your_eyes.mp3",
+        "upbeat": f"{SHARED_ASSETS}/music/upbeat_corporate_funk.mp3",
+        "bright": f"{SHARED_ASSETS}/music/happy_upbeat.mp3",
+        "warm": f"{SHARED_ASSETS}/music/sunshine_in_your_eyes.mp3",
     },
     sfx_vol={"pop": 0.4, "ting": 0.35, "whoosh": 0.35},
 )

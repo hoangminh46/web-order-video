@@ -21,23 +21,19 @@ def _resolve_asset(*rels):
     return find_asset(ROOTS, *rels)
 
 
-def _resolve_dir(*rels):
-    return find_asset(ROOTS, *rels, isdir=True)
-
-
 LOGO_COVER = _resolve_asset("logos/bltk_cover.png")
 LOGO_BADGE = _resolve_asset("logos/bltk_badge.png")
 
 BGM = {
-    "corporate": _resolve_asset("music/bltk/upbeat_corporate_funk.mp3"),
-    "fashion": _resolve_asset("music/bltk/fashion_fun_funk.mp3"),
-    "happy": _resolve_asset("music/bltk/happy_upbeat.mp3"),
-    "sunshine": _resolve_asset("music/bltk/sunshine_in_your_eyes.mp3"),
+    "corporate": _resolve_asset("music/upbeat_corporate_funk.mp3"),
+    "fashion": _resolve_asset("music/fashion_fun_funk.mp3"),
+    "happy": _resolve_asset("music/happy_upbeat.mp3"),
+    "sunshine": _resolve_asset("music/sunshine_in_your_eyes.mp3"),
 }
 # The editor's own BLTK track ("Product reveal" from the CapCut library): shared copy first, else CapCut's music cache.
 _REVEAL_ID = "64d1409f8404a4d9b83f29ea32927ad5.mp3"
 _REVEAL = next((p for p in [
-    _resolve_asset("music/bltk/product_reveal.mp3"),
+    _resolve_asset("music/product_reveal.mp3"),
     os.path.expanduser(f"~/Movies/CapCut/User Data/Cache/music/{_REVEAL_ID}"),
     os.path.expanduser(f"~/Library/Containers/com.lemon.lvoverseas/Data/Movies/CapCut/User Data/Cache/music/{_REVEAL_ID}"),
     os.path.join(os.environ["LOCALAPPDATA"], "CapCut", "User Data", "Cache", "music", _REVEAL_ID) if os.environ.get("LOCALAPPDATA") else "",
@@ -68,7 +64,6 @@ def _sanitize_utm(text, upper=True):
     return s.upper() if upper else s
 
 
-_SFX_DIR = _resolve_dir("sfx/bltk")
 _SFX = {
     "TAP": ("tap.mp3", 1.10),
     "CLICK": ("click.mp3", 0.42),
@@ -85,8 +80,8 @@ _SFX = {
     "BOXING_BELL": ("boxing_bell.mp3", 0.62),
 }
 _BANNED_SFX = tuple(w.strip().lower() for w in (SKILL_STYLE.get("banned_sfx") or "boxing, bonk, cartoon, glitch, wow").split(",") if w.strip())
-S = {k: f"{_SFX_DIR}/{f}" for k, (f, _) in _SFX.items()
-     if os.path.exists(f"{_SFX_DIR}/{f}") and not any(bad in f for bad in _BANNED_SFX)}
+S = {k: p for k, f, p in ((k, f, _resolve_asset(f"sfx/{f}")) for k, (f, _) in _SFX.items())
+     if os.path.exists(p) and not any(bad in f for bad in _BANNED_SFX)}
 SFX_VOL = {k: v for k, (_, v) in _SFX.items()}
 
 TRANSITION_DUR = {"light-leak": 0.45, "Blissful Flare": 0.55, "Glare II": 0.45}
