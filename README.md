@@ -84,6 +84,8 @@ web-order-video-main/
 
 ### Skill edit video
 
+Skill chỉ quy định phong cách. Không có skill nào, hệ thống vẫn tự dựng video bằng phong cách cơ bản trong [`app/scripts/skillkit/basic/`](app/scripts/skillkit/basic/) (chọn "Cơ bản (không dùng skill)" khi gửi order).
+
 Các skill nằm trong [`app/skills/`](app/skills/) (`bltk-01`, `namkhanh-01`, ...) và đi kèm repo, cùng với font, nhạc và SFX dùng chung ở `app/assets/shared/`. Không cần copy vào `~/.claude/skills`: server tự đưa thư mục skill cho Claude mỗi khi chạy order. Muốn thêm skill thì tạo thư mục mới trong `app/skills/` (có `SKILL.md` + `skill.json`).
 
 Muốn chạy server thủ công không qua file `.bat`/`.command`: `cd app && npm start`. Log server ghi tại `app/data/server.log`.

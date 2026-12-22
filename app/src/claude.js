@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, projectName, STAGE_NAME } from './capcut.js';
-import { AUTO_STYLE, getSkill, loadSkills } from './skills.js';
+import { AUTO_STYLE, BASIC_STYLE, basicStyle, getSkill, loadSkills } from './skills.js';
 
 const DEFAULT_SKILLS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills');
 
@@ -39,7 +39,11 @@ export function resolveSkillForOrder(order, options = {}) {
   if (options.skill) return { skill: options.skill, skillsDir };
   const learnedDir = learnedStyleOf(order)?.skillDir;
   if (learnedDir && fs.existsSync(learnedDir)) return { skill: getSkill(path.dirname(learnedDir), path.basename(learnedDir)), skillsDir };
-  if (!order?.style || order.style === 'auto') return { skill: null, skillsDir };
+  if (order?.style === BASIC_STYLE) return { skill: basicStyle(), skillsDir };
+  if (!order?.style || order.style === 'auto') {
+    // With nothing to choose from, "auto" is the basic style; otherwise the agent picks and there is no skill yet.
+    return { skill: loadSkills(skillsDir).some((s) => s.enabled) ? null : basicStyle(), skillsDir };
+  }
   return { skill: getSkill(skillsDir, order.style), skillsDir };
 }
 
@@ -201,14 +205,11 @@ ${DEMO_RULE}
 }
 
 function autoStyleInstruction(enabledSkills) {
-  if (!enabledSkills.length) {
-    return `${AUTO_STYLE.hint} (Chưa có skill riêng nào đang bật, hãy edit bằng quy trình chung và xuất plan.json qua capcut.mjs.)`;
-  }
-  const lines = enabledSkills.map((s) => {
+  const lines = [...enabledSkills, basicStyle()].map((s) => {
     const doc = s.hasSkillMd ? ` (đọc \`${s.skillMdPath}\`)` : ` (thư mục \`${s.dir}\`)`;
     return `- \`${s.id}\`: ${s.hint || s.adminLabel}${doc}`;
   });
-  return `Tự chọn skill edit video phù hợp nhất trong các skill đang có của hệ thống:\n${lines.join('\n')}`;
+  return `${AUTO_STYLE.hint} Các style đang có:\n${lines.join('\n')}\nChỉ chọn skill khi nội dung video đúng ngành hoặc đúng khách của skill đó; không thì dùng \`${BASIC_STYLE}\`, đừng ép vào skill không hợp. Nêu style đã chọn và lý do trong báo cáo.`;
 }
 
 const STORYBOARD_TOOL = path.resolve(DEFAULT_SKILLS_DIR, '..', 'scripts', 'storyboard.py');
@@ -310,14 +311,15 @@ export function buildPrompt(order, files, outputDir, options = {}) {
     : '\nDạng video: chỉ B-roll + giọng đọc, không có người dẫn. Giọng đọc là trục thời gian chính; B-roll phải phủ kín toàn bộ video.';
 
   let style;
-  if (!order.style || order.style === 'auto') {
+  if (!skill && (!order.style || order.style === 'auto')) {
     style = autoStyleInstruction(enabledSkills);
   } else if (skill) {
     const location = skill.hasSkillMd
       ? `đọc và làm theo hướng dẫn tại \`${skill.skillMdPath}\` (thư mục skill: \`${skill.dir}\`)`
       : `làm theo hướng dẫn trong thư mục skill \`${skill.dir}\``;
     const note = skill.promptNote ? ` ${skill.promptNote}` : '';
-    style = `Dùng skill \`${skill.id}\`, ${location}.${note}${webImageNote(skill)}`;
+    const name = skill.id === BASIC_STYLE ? 'Dùng phong cách cơ bản của hệ thống (không dùng skill nào)' : `Dùng skill \`${skill.id}\``;
+    style = `${name}, ${location}.${note}${webImageNote(skill)}`;
   } else {
     style = `Dùng skill \`${order.style}\` và làm theo hướng dẫn của skill đó.${webImageNote(skill)}`;
   }
@@ -340,7 +342,8 @@ export function buildPrompt(order, files, outputDir, options = {}) {
   const hasPlanTemplate = skill && fs.existsSync(path.join(skill.dir, 'scripts', 'plan_template.py'));
   const skillFiles = hasPlanTemplate
     ? '`SKILL.md`, `references/style.md`, `scripts/plan_template.py` và chữ ký hàm của thư viện trong `scripts/` của skill'
-    : '`SKILL.md`, `references/style.md` và `references/draft_analysis.json`';
+    : skill ? '`SKILL.md`, `references/style.md` và `references/draft_analysis.json`'
+      : '`SKILL.md`, `references/style.md` và `scripts/plan_template.py` của style bạn chọn (chép khung này thành `work/plan.py`, đổi `__SCRIPTS__` thành đường dẫn thư mục `scripts` của style đó)';
   const motionDoc = order?.motion_graphics ? `, chuẩn hoạt họa \`${MOTION_GUIDE}\`` : '';
   const readList = `quy trình chung \`${path.join(SKILLKIT_DIR, 'PIPELINE.md')}\`${motionDoc}, ${skillFiles}`;
   const tokenRule = `\n- Đọc gọn để tiết kiệm token: chỉ đọc ${readList}; KHÔNG đọc mã nguồn backend (\`worker.js\`, \`capcut.js\`, \`claude.js\`, \`build.py\`, \`tpl.json\`).${pythonNote}${prepNote}`;

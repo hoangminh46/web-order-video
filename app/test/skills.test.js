@@ -6,9 +6,9 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { buildDraft, validatePlan } from '../src/capcut.js';
-import { buildArgs, buildPrompt } from '../src/claude.js';
-import { syncSkillsToHomes } from '../src/skills.js';
+import { buildDraft, buildStage, validatePlan } from '../src/capcut.js';
+import { buildArgs, buildPrompt, resolveSkillForOrder } from '../src/claude.js';
+import { basicStyle, syncSkillsToHomes } from '../src/skills.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-claude.js');
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -140,7 +140,7 @@ after(async () => {
 
 test('styles and hints list the enabled skills, and a disabled skill cannot be ordered', async () => {
   const styles = (await call('/api/styles')).data;
-  assert.deepEqual(Object.keys(styles), ['auto', 'active-one', 'admin-only', 'learn']);
+  assert.deepEqual(Object.keys(styles), ['auto', 'basic', 'active-one', 'admin-only', 'learn']);
   const hints = (await call('/api/style-hints')).data;
   assert.equal(hints['active-one'], 'Mô tả gói một');
   assert.equal((await call('/api/orders', { method: 'POST', body: { title: 'X', style: 'hidden-one' } })).status, 400);
@@ -906,4 +906,53 @@ print("OK")`;
   fs.rmSync(tmp, { recursive: true, force: true });
   assert.equal(res.status, 0, res.stderr || res.stdout);
   assert.match(res.stdout, /OK/);
+});
+
+test('with no skill at all, orders and chat fall back to the basic style of the core', async () => {
+  const empty = path.join(dataDir, 'no-skills');
+  fs.mkdirSync(empty, { recursive: true });
+  const out = path.join(dataDir, 'orders', '1', 'output');
+  const basic = basicStyle();
+  for (const style of ['auto', 'basic']) {
+    assert.equal(resolveSkillForOrder({ style }, { skillsDir: empty }).skill.id, 'basic');
+    const prompt = buildPrompt({ id: 1, title: 'T', style, brief: '' }, [], out, { skillsDir: empty });
+    assert.ok(prompt.includes(basic.skillMdPath));
+    assert.ok(prompt.includes('không dùng skill nào'));
+  }
+  // With skills on, "auto" leaves the choice to the agent and offers the basic style too.
+  assert.equal(resolveSkillForOrder({ style: 'auto' }, { skillsDir }).skill, null);
+  const auto = buildPrompt({ id: 1, title: 'T', style: 'auto', brief: '' }, [], out, { skillsDir });
+  assert.ok(auto.includes('active-one') && auto.includes(basic.skillMdPath));
+  assert.ok(!auto.includes('draft_analysis.json'));
+  assert.equal((await call('/api/style-colors')).data.basic.font, 'Montserrat-Bold.otf');
+
+  const taken = await call('/api/skills/learn', { method: 'POST', body: { projectDir: createSampleCapcutProject('Mau Basic'), skillId: 'basic' } });
+  assert.equal(taken.status, 400);
+});
+
+test('the basic plan template builds a CapCut project from the core alone', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'basic-style-'));
+  const work = path.join(dir, 'work');
+  fs.mkdirSync(work);
+  fs.mkdirSync(path.join(dir, 'capcut'));
+  const clip = path.join(work, 'a.mp4').replaceAll('\\', '/');
+  const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=gray:s=270x480:r=30:d=8', '-f', 'lavfi', '-i', 'sine=300:d=8', '-shortest', '-pix_fmt', 'yuv420p', clip]);
+  assert.equal(made.status, 0, String(made.stderr));
+  fs.writeFileSync(path.join(work, 'clips.json'), JSON.stringify([{ name: 'a.mp4', path: clip, offset: 0, src: 0, dur: 8 }]));
+  fs.writeFileSync(path.join(work, 'transcript.json'), JSON.stringify([{ s: 0, e: 8, onset_s: 0, onset_e: 8, t: 'xin chào' }]));
+  const scripts = path.join(basicStyle().dir, 'scripts');
+  const plan = fs.readFileSync(path.join(scripts, 'plan_template.py'), 'utf8')
+    .replaceAll('__SCRIPTS__', scripts.replaceAll('\\', '/'))
+    .replace('<B-roll folder>/', '').replaceAll('clip01.mp4', clip).replaceAll('clip02.mp4', clip)
+    .replace('(C(A, 3.40), C(A, 12.00))', '(C(A, 3.40), C(A, 8.00))');
+  fs.writeFileSync(path.join(work, 'plan.py'), plan);
+  const env = { ...process.env, PYTHONUTF8: '1' };
+  delete env.SKILLKIT_DIR;
+  delete env.SHARED_ASSETS_DIR;
+  const run = spawnSync(PYTHON_BIN, ['plan.py'], { cwd: work, encoding: 'utf8', env });
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(!/MISSING|TOO WIDE|SAFE_ZONE/.test(run.stdout), run.stdout);
+  const { errors } = buildStage(path.join(dir, 'capcut', 'plan.json'));
+  assert.deepEqual(errors, []);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

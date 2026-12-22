@@ -914,7 +914,7 @@ test('an empty project gets the order pipeline: prep, storyboard check, skill pl
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT edit video cho dự án này' } });
   const t1 = withPipeline((await waitIdle(id)).messages.at(-1).text);
   assert.ok(t1.includes('QUY TRÌNH DỰNG MỚI'), 'an empty timeline is a new edit');
-  for (const piece of [` prep "${projDir}"`, 'storyboard.py', 'broll_index.json', 'style_profile.py', 'render.mjs', ` apply "${projDir}"`, path.join('bltk-01', 'SKILL.md')]) {
+  for (const piece of [` prep "${projDir}"`, 'storyboard.py', 'broll_index.json', 'style_profile.py', 'render.mjs', ` apply "${projDir}"`, path.join('bltk-01', 'SKILL.md'), path.join('basic', 'SKILL.md')]) {
     assert.ok(t1.includes(piece), `the pipeline names ${piece}`);
   }
   assert.ok(t1.includes(` audit "${projDir}"`), 'every edit ends with the audit');

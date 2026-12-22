@@ -6,7 +6,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { findDraftFile } from './capcut-draft.js';
 import { formatRunnerInput, normalizeRunner, resolveRunnerBin, SKILLKIT_DIR } from './claude.js';
-import { getSkillDetail, isValidSkillId, loadSkills, slugifySkillId } from './skills.js';
+import { getSkillDetail, isValidSkillId, loadSkills, RESERVED_STYLE_IDS, slugifySkillId } from './skills.js';
 
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const LEARN_SCRIPT = path.join(SCRIPTS_DIR, 'learn-capcut.py');
@@ -60,7 +60,7 @@ function freeSkillId(skillsDir, base) {
   const root = slugifySkillId(base).slice(0, 56) || 'style-capcut';
   for (let n = 1; ; n += 1) {
     const id = n === 1 ? root : `${root}-${n}`;
-    if (!fs.existsSync(path.join(skillsDir, id))) return id;
+    if (!RESERVED_STYLE_IDS.has(id) && !fs.existsSync(path.join(skillsDir, id))) return id;
   }
 }
 
@@ -162,7 +162,7 @@ export function learnSkillFromProject({
     throw new SkillLearnError(400, 'Không tìm thấy thư mục project CapCut.');
   }
   const id = slugifySkillId(skillId || label || path.parse(resolvedProject || videoPath).name);
-  if (!isValidSkillId(id)) {
+  if (!isValidSkillId(id) || RESERVED_STYLE_IDS.has(id)) {
     throw new SkillLearnError(400, 'Mã skill không hợp lệ (chỉ dùng chữ thường, số, gạch ngang hoặc gạch dưới).');
   }
   const outDir = path.join(path.resolve(skillsDir), id);

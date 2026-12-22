@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const AUTO_STYLE = {
   adminLabel: 'Để AI tự chọn',
-  hint: 'AI xem nội dung clip rồi tự chọn style phù hợp nhất.',
+  hint: 'AI xem nội dung clip rồi tự chọn style phù hợp nhất; không style nào hợp thì dùng phong cách cơ bản.',
 };
 
 // Not a skill: the order learns its style from CapCut projects picked on the form.
@@ -13,6 +14,15 @@ export const LEARN_STYLE = {
   adminLabel: 'Học từ mẫu (project CapCut hoặc video)',
   hint: 'Chọn một hoặc vài project CapCut trên máy, hoặc tải lên một hoặc vài video MP4, cùng một style. Project CapCut cho luật đầy đủ (nhịp cắt, chữ, SFX, nhạc). Video chỉ đo được nhịp cắt và màu; font, chữ, hiệu ứng do AI nhìn ảnh rồi chọn gần nhất. Hệ thống rút ra luật chung rồi dựng video theo luật ấy và tự đối chứng.',
 };
+
+// The system's own style, for orders without a skill. Laid out like a skill so it goes through the same pipeline, but it
+// is part of the core: not listed, edited or switched off with the skills.
+export const BASIC_STYLE = 'basic';
+const SKILLKIT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'skillkit');
+export const basicStyle = () => getSkill(SKILLKIT_DIR, BASIC_STYLE);
+
+// Style keys the system uses itself, so a skill folder must not take them.
+export const RESERVED_STYLE_IDS = new Set(['auto', BASIC_STYLE, LEARN_STYLE.id]);
 
 const SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const HEX_COLOR_RE = /^#[0-9A-F]{6}$/i;
@@ -203,29 +213,27 @@ export function deleteSkill(skillsDir, id) {
   return true;
 }
 
+// What an order can pick by name: the basic style, then every enabled skill.
+const orderStyles = (skillsDir) => [basicStyle(), ...loadSkills(skillsDir).filter((s) => s.enabled && !RESERVED_STYLE_IDS.has(s.id))];
+
 export function adminStylesMap(skillsDir) {
   const out = { auto: AUTO_STYLE.adminLabel };
-  for (const skill of loadSkills(skillsDir)) {
-    if (skill.enabled) out[skill.id] = skill.adminLabel;
-  }
+  for (const skill of orderStyles(skillsDir)) out[skill.id] = skill.adminLabel;
   out[LEARN_STYLE.id] = LEARN_STYLE.adminLabel;
   return out;
 }
 
 export function styleColorsMap(skillsDir) {
   const out = {};
-  for (const skill of loadSkills(skillsDir)) {
-    if (skill.enabled && skill.colors.length) out[skill.id] = { slots: skill.colors, font: skill.previewFont };
+  for (const skill of orderStyles(skillsDir)) {
+    if (skill.colors.length) out[skill.id] = { slots: skill.colors, font: skill.previewFont };
   }
   return out;
 }
 
 export function styleHintsMap(skillsDir) {
   const out = { auto: AUTO_STYLE.hint };
-  for (const skill of loadSkills(skillsDir)) {
-    if (!skill.enabled) continue;
-    out[skill.id] = skill.hint;
-  }
+  for (const skill of orderStyles(skillsDir)) out[skill.id] = skill.hint;
   out[LEARN_STYLE.id] = LEARN_STYLE.hint;
   return out;
 }

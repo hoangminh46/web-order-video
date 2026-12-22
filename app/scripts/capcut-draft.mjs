@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { capcutRunning } from '../src/capcut.js';
 import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, checkMissingMedia, cloneSegment, DraftError, findDraftFile, footagePaths, footageSegments, foreignFootage, mediaPanel, moveTrack, readDraft, removeSegment, runBatch, setCanvas, setSpeed, setText, setTime, setTransform, setVisible, setVolume, shiftSegments, sourceProject, splitSegment, styleText, syncCopies, textPresets, timelineDiff, timelineText, writeDraft } from '../src/capcut-draft.js';
+import { BASIC_STYLE, basicStyle } from '../src/skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
@@ -110,7 +111,7 @@ Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy 
 Dựng mới từ nguồn trong project (quy trình của order):
   prep <project> --work <thư mục> --roles <roles.json> [--skill <id>] [--glossary "..."] [--fresh]
                                           Tiền xử lý như order: Whisper kèm onset, đánh dấu vấp/lặp take, quét B-roll
-                                          (độ nét, rung, ảnh lưới), plan.py mẫu của skill. roles.json:
+                                          (độ nét, rung, ảnh lưới), plan.py mẫu của skill (--skill basic = phong cách cơ bản). roles.json:
                                           { "a": [A-roll], "v": [giọng đọc rời], "b": [B-roll] } ghi tên file hoặc đường dẫn
                                           trong bảng Media; bỏ "b" = mọi video còn lại. --fresh: làm lại khi đổi vai trò clip.
   apply <project> <plan.json> [--replace]
@@ -224,7 +225,7 @@ function prep(dir, out) {
     : sources.filter((s) => VIDEO.test(s.file) && s.type !== 'photo' && !taken.has(slash(s.file).toLowerCase())).map((s) => s.file);
   let skillDir = '';
   if (out.skill) {
-    skillDir = path.join(SKILLS_DIR, out.skill);
+    skillDir = out.skill === BASIC_STYLE ? basicStyle().dir : path.join(SKILLS_DIR, out.skill);
     if (!fs.existsSync(path.join(skillDir, 'SKILL.md'))) throw new DraftError(`Không có skill "${out.skill}" trong ${SKILLS_DIR}.`);
   }
   const build = path.join(path.resolve(out.work), 'build');

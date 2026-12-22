@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, freeProjectName, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
 import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, learnedStyleOf, normalizeRunner, PROGRESS_MARK, quoteShellArgs, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, STYLE_TOOL, styleProfileOf, wantsCapcut } from './claude.js';
 import { learnStyleForOrder } from './skill-learner.js';
-import { loadSkills } from './skills.js';
 import { editSummary } from './editor.js';
 import { outputFingerprint, saveVersion } from './versions.js';
 
@@ -597,12 +596,8 @@ export function createWorker(db, config, { renders } = {}) {
     const prepare = () => {
       let resolvedSkill = null;
       if (!isRevision && config.preprocess !== false) {
-        if (order.style && order.style !== 'auto') {
-          resolvedSkill = resolveSkillForOrder(order, { skillsDir: config.skillsDir }).skill;
-        } else {
-          const enabled = loadSkills(config.skillsDir).filter((s) => s.enabled);
-          if (enabled.length === 1) resolvedSkill = enabled[0];
-        }
+        // Null while the agent still has to choose ("auto" with skills on): no template is copied for it then.
+        resolvedSkill = resolveSkillForOrder(order, { skillsDir: config.skillsDir }).skill;
       }
       const skillPrep = resolvedSkill ? path.join(resolvedSkill.dir, 'scripts', 'preprocess.py') : null;
       const prepScript = !isRevision && config.preprocess !== false

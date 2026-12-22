@@ -1,0 +1,15 @@
+{
+  "id": "basic",
+  "enabled": true,
+  "adminLabel": "Cơ bản (không dùng skill)",
+  "clientLabel": "Cơ bản",
+  "hint": "Phong cách trung tính có sẵn của hệ thống, hợp mọi loại video: chữ trắng Montserrat, phụ đề nền tối, cắt thẳng, ít hiệu ứng, nhạc và SFX tiết chế, không logo.",
+  "capcutMode": "plan",
+  "allowWebImages": false,
+  "promptNote": "",
+  "colors": [
+    { "key": "text", "label": "Màu chữ", "default": "#FFFFFF" },
+    { "key": "sub_bg", "label": "Màu nền phụ đề", "default": "#000000" }
+  ],
+  "previewFont": "Montserrat-Bold.otf"
+}

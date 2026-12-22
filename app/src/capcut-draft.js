@@ -1243,7 +1243,8 @@ export function runBatch(data, rawOps, { projectDir = null, probe = probeMedia }
   return { count: ops.length, log };
 }
 
-const DEFAULT_EFFECT_TEMPLATE = path.join(APP_ROOT, 'skills', 'bltk-01', 'assets', 'tpl.json');
+// The system's own CapCut transitions and text animations, so the core works with no skill installed.
+const DEFAULT_EFFECT_TEMPLATE = path.join(APP_ROOT, 'scripts', 'skillkit', 'basic', 'assets', 'tpl.json');
 
 // Collect reusable transitions and text animations already present in the target draft (matched case-insensitively by name).
 function draftEffectCatalog(data) {

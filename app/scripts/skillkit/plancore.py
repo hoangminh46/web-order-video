@@ -527,7 +527,7 @@ class Plan:
 
     def __init__(self, template=None, font=None, grade=True, sfx_map=None, bgm_map=None, sfx_vol=None):
         self.template = template.replace("\\", "/") if template else None
-        self.font = font.replace("\\", "/") if font else None
+        self.font = (font or find_font(["Montserrat-Bold.otf"], SHARED_DIRS)).replace("\\", "/")
         self.grade = grade
         self.sfx_map = {k: v.replace("\\", "/") for k, v in (sfx_map or {}).items()}
         self.bgm_map = {k: v.replace("\\", "/") for k, v in (bgm_map or {}).items()}

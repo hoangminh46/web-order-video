@@ -1,4 +1,8 @@
-# Quy trình chung của mọi skill dựng video (capcutMode "plan")
+# Quy trình chung của hệ thống (capcutMode "plan")
+
+Hệ thống có hai tầng:
+- **Lõi** (thư mục này và `scripts/preprocess/`): hiểu footage, kịch bản, tiền xử lý, cắt giọng, âm thanh, kiểm tra, render. Tự dựng được video mà không cần skill nào.
+- **Phong cách**: một skill trong `skills/` (cách dựng của một editor hoặc một khách). Không có skill hợp thì dùng phong cách cơ bản của lõi, `basic/`, cùng cấu trúc với một skill.
 
 Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ ghi phần riêng: phong cách, tài nguyên và các hàm đặt hình, chữ, âm thanh. Khi `SKILL.md` nói khác file này ở một bước, làm theo `SKILL.md`.
 

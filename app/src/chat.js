@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { capcutRunning, sha256File } from './capcut.js';
 import { checkDraft, findDraftFile, footageSegments, isEncryptedDraft, syncCopies } from './capcut-draft.js';
 import { formatRunnerInput, normalizeRunner, quoteShellArgs, resolveRunnerBin } from './claude.js';
-import { loadSkills } from './skills.js';
+import { BASIC_STYLE, basicStyle, loadSkills } from './skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
@@ -247,9 +247,7 @@ function turnNotes({ capcutOpen, editedByHand, restored = false, unchanged = fal
 
 function skillsLine(config) {
   const skills = config.skillsDir ? loadSkills(config.skillsDir).filter((s) => s.enabled) : [];
-  return skills.length
-    ? skills.map((s) => `  - \`${s.id}\`: ${s.hint || s.adminLabel} (đọc \`${s.skillMdPath}\`)`).join('\n')
-    : '  - (chưa có skill nào đang bật: không truyền --skill, viết plan.py bằng lớp `Plan` của plancore)';
+  return [...skills, basicStyle()].map((s) => `  - \`${s.id}\`: ${s.hint || s.adminLabel} (đọc \`${s.skillMdPath}\`)`).join('\n');
 }
 
 // An empty timeline with sources in the Media panel is a new edit: it goes through the order's pipeline so the
@@ -267,7 +265,7 @@ function buildPipelineBlock({ thread, projectSummary, config, workDir }) {
   return `
 QUY TRÌNH DỰNG MỚI TỪ NGUỒN TRONG PROJECT (giống hệt order video) — TIMELINE CHƯA CÓ CẢNH QUAY/ÂM THANH${empty ? '' : ' (chỉ có lớp editor đặt sẵn như logo, Adjust, chữ: apply tự ẩn các lớp đó, không xoá, bản dựng đặt bên dưới)'} nên yêu cầu dựng/edit video của editor là việc này:
 Không tự ghép timeline bằng clone/add/split hay tự viết script ghép: làm đúng các bước sau, vì mỗi bước có code kiểm tra như order.
-1. Chọn vai trò clip: \`assets\` liệt kê bảng Media; xem nội dung bằng ảnh lưới (Công cụ media). Ghi \`${path.join(workDir, 'roles.json')}\`: \`{"a": [clip người nói trước camera], "v": [file giọng đọc rời], "b": [B-roll]}\` (tên file như trong \`assets\`; bỏ \`"b"\` = mọi video còn lại). Chọn skill theo khách (ghi chú của khách, tên project, nội dung):
+1. Chọn vai trò clip: \`assets\` liệt kê bảng Media; xem nội dung bằng ảnh lưới (Công cụ media). Ghi \`${path.join(workDir, 'roles.json')}\`: \`{"a": [clip người nói trước camera], "v": [file giọng đọc rời], "b": [B-roll]}\` (tên file như trong \`assets\`; bỏ \`"b"\` = mọi video còn lại). Chọn skill theo khách (ghi chú của khách, tên project, nội dung); không skill nào đúng khách hoặc đúng ngành thì dùng \`${BASIC_STYLE}\` (phong cách cơ bản của hệ thống), đừng ép vào skill không hợp:
 ${skillsLine(config)}
 2. Tiền xử lý như order (Whisper kèm onset, dò vấp/lặp take, quét độ nét/rung B-roll, ảnh lưới, plan.py mẫu của skill): \`${NODE} "${DRAFT_TOOL}" prep "${thread.project_path}" --work "${workDir}" --roles "${path.join(workDir, 'roles.json')}" --skill <id>\` (thêm \`--glossary "tên, mã, giá đúng"\` nếu biết). Chạy vài phút: đặt thời gian chờ lệnh tối đa (10 phút); nếu bị ngắt thì chạy lại cùng lệnh, các bước đã xong được giữ. Đổi vai trò clip thì thêm \`--fresh\`.
 3. Từ đây làm trong \`${work}\` y như order: đọc \`prep_summary.md\`, \`${PIPELINE_GUIDE}\`, \`SKILL.md\` + \`references/style.md\` của skill. Đối chiếu skill với ghi chú của khách và \`chung.md\`: điểm nào ghi chú nói khác thì làm theo ghi chú và ghi đè mặc định của skill trong plan.py; báo cáo cuối liệt kê các điểm đã theo ghi chú thay cho skill. Trước khi viết plan.py BẮT BUỘC: xem LẦN LƯỢT từng ảnh \`broll/grids/clip_NNN.jpg\` và ghi \`broll_index.json\` (mỗi clip: summary + các đoạn \`{s, e, desc, ok}\`, \`ok: false\` cho đoạn rung, mờ, bẩn/xước, lộ thứ không nên lên hình); viết \`storyboard.json\` (message, audience, các nhịp hook → … → cta với \`line\` đúng transcript, \`intent\`, \`on_screen\`, \`shots\` lấy từ đoạn \`ok\`); chạy \`${py} "${STORYBOARD_TOOL}"\` trong \`${work}\` tới khi in \`STORYBOARD OK\`. Khi dựng bám đúng storyboard.
