@@ -54,7 +54,7 @@ before(async () => {
   fs.writeFileSync(path.join(projDir, 'draft_content.json'), JSON.stringify({
     canvas_config: { width: 1080, height: 1920 },
     duration: 15_000_000,
-    tracks: [{ type: 'video', segments: [{ id: 's1' }] }, { type: 'text', segments: [{ id: 't1' }] }],
+    tracks: [{ type: 'video', segments: [{ id: 's1' }] }, { type: 'text', segments: [{ id: 't1', material_id: 't1' }] }],
     materials: { texts: [{ id: 't1', content: JSON.stringify({ text: 'Tiêu đề gốc' }) }] },
   }));
   // Only the editor's logo laid out: still a new edit.
@@ -434,7 +434,7 @@ test('an expired session retries once and undo still returns the draft from befo
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'EXPIRED sửa tiêu đề' } });
   const done = await waitIdle(id);
   const msg = done.messages.at(-1);
-  assert.equal(msg.text, 'Đã sửa sau khi nối lại.');
+  assert.ok(msg.text.startsWith('Đã sửa sau khi nối lại.'));
   assert.equal(msg.can_undo, true);
   const undone = await call(`/api/chats/${id}/messages/${msg.id}/undo`, { method: 'POST' });
   assert.equal(undone.status, 200);
@@ -904,6 +904,7 @@ test('after a turn that changed the project, the system audit adds only its new 
   const reply = (await waitIdle(id)).messages.at(-1).text;
   auditIssues = [];
   assert.ok(reply.startsWith('Đã đổi chữ thành Tiêu đề đã sửa.'));
+  assert.match(reply, /📋 Thay đổi thật trên timeline \(sửa 1 đoạn\):\n- Sửa 0\.00s chữ "Tiêu đề gốc": đổi thành "Tiêu đề đã sửa"/);
   assert.ok(reply.includes('1.50s: Chữ "GIÁ TỐT" đè lên người nói (80%)'), reply);
   assert.equal(auditCalls.length, 1);
   assert.equal(auditCalls[0].projectPath, projDir);

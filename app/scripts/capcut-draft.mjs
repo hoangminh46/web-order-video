@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { capcutRunning } from '../src/capcut.js';
-import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, checkMissingMedia, cloneSegment, DraftError, findDraftFile, footagePaths, footageSegments, foreignFootage, mediaPanel, moveTrack, readDraft, removeSegment, runBatch, setCanvas, setSpeed, setText, setTime, setTransform, setVisible, setVolume, shiftSegments, sourceProject, splitSegment, styleText, syncCopies, textPresets, timelineDiff, timelineText, writeDraft } from '../src/capcut-draft.js';
+import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, checkMissingMedia, cloneSegment, DraftError, findDraftFile, footagePaths, footageSegments, foreignFootage, mainTrackWarnings, mediaPanel, moveTrack, readDraft, removeSegment, runBatch, setCanvas, setSpeed, setText, setTime, setTransform, setVisible, setVolume, shiftSegments, sourceProject, splitSegment, styleText, syncCopies, textPresets, timelineDiff, timelineText, writeDraft } from '../src/capcut-draft.js';
 import { applySkill, BASIC_STYLE, basicStyle, getSkill } from '../src/skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -102,11 +102,13 @@ Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy 
                                             add:        { op, plan }
                                           clone/split hỗ trợ "as": "tên" và bước sau dùng "$tên" cho id.
   sync <project>                          Chép file draft chính sang các bản sao CapCut giữ (sau khi sửa JSON bằng tay).
-  audit <project> [--from s] [--to s] [--since <file draft cũ>] [--no-frames]
+  audit <project> [--from s] [--to s] [--since <file draft cũ> | --all] [--no-frames]
                                           Soát bản dựng bằng đúng bộ kiểm tra của order: khung đen, clip chồng, chữ tràn
                                           hay ra ngoài vùng an toàn, chữ quá ngắn/đọc quá nhanh, lớp va nhau, chữ chìm nền,
                                           chữ đè người nói, SFX chồng, khoảng lặng còn sót và nhịp cắt/chữ rơi vào khoảng lặng.
                                           --from/--to: chỉ soát đoạn đó (ví dụ bỏ phần mẫu phía sau).
+                                          Trong một lượt chat chỉ in cảnh báo mới so với trước lượt; --all in cả cảnh báo
+                                          có sẵn của project (chỉ khi editor nhờ soát cả project).
 
 Dựng mới từ nguồn trong project (quy trình của order):
   prep <project> --work <thư mục> --roles <roles.json> [--skill <id>] [--glossary "..."] [--fresh]
@@ -122,7 +124,7 @@ Dựng mới từ nguồn trong project (quy trình của order):
 
 Mọi lệnh sửa: từ chối khi CapCut đang mở, và không lưu nếu thao tác làm hỏng project.`;
 
-const BOOL_FLAGS = new Set(['--keep-position', '--show', '--keep-dur', '--sheet', '--qa', '--no-safe-zone', '--no-frames', '--fresh', '--replace']);
+const BOOL_FLAGS = new Set(['--keep-position', '--show', '--keep-dur', '--sheet', '--qa', '--no-safe-zone', '--no-frames', '--all', '--fresh', '--replace']);
 
 function flags(args) {
   const out = {};
@@ -148,6 +150,7 @@ function edit(dir, change, { allowSkills = false } = {}) {
   // CAPCUT_DRAFT_SKIP_RUNNING exists for tests only, where no CapCut is involved.
   if (!process.env.CAPCUT_DRAFT_SKIP_RUNNING && capcutRunning()) throw new DraftError('CapCut đang mở: không sửa, vì CapCut sẽ ghi đè mất thay đổi. Nhờ editor đóng CapCut rồi chạy lại.');
   const { file, data } = readDraft(dir);
+  const original = structuredClone(data);
   const before = new Set(checkDraft(data));
   const footage = footagePaths(data);
   const summary = change(data);
@@ -159,6 +162,7 @@ function edit(dir, change, { allowSkills = false } = {}) {
   if (broken.length) throw new DraftError(`Không lưu, thao tác này làm hỏng project:\n${broken.map((e) => `- ${e}`).join('\n')}`);
   const copies = writeDraft(dir, file, data);
   console.log(`Đã lưu. ${summary}${copies.length ? ` Đồng bộ ${copies.length} bản sao.` : ''}`);
+  for (const w of mainTrackWarnings(original, data)) console.log(`CẢNH BÁO: ${w} Dùng shift để dời các lớp cùng nhau, hoặc nói rõ với editor.`);
 }
 
 // Media a spot edit took from the chat's own folders (work files, editor uploads) goes when the chat is deleted:
@@ -342,6 +346,11 @@ try {
   } else if (command === 'audit') {
     const draftFile = out.draft ? path.resolve(out.draft) : findDraftFile(dir);
     if (!draftFile) throw new DraftError(`Không thấy file draft trong ${dir}.`);
+    // Set by the chat for each turn: a small fix must not lead the assistant to "repair" what the editor already had.
+    if (!out.all && out.since === undefined && process.env.CAPCUT_DRAFT_BEFORE) {
+      out.since = process.env.CAPCUT_DRAFT_BEFORE;
+      console.log('Chỉ in cảnh báo mới so với trước lượt này (cảnh báo có sẵn của editor đã được bỏ qua).');
+    }
     const pyArgs = [AUDIT_SCRIPT, dir, '--draft', draftFile];
     for (const key of ['from', 'to', 'since', 'json']) if (out[key] !== undefined) pyArgs.push(`--${key}`, String(out[key]));
     if (out['no-frames']) pyArgs.push('--no-frames');

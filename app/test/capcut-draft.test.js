@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildDraft } from '../src/capcut.js';
-import { addTracks, applyPreset, assetsText, attachFrom, checkDraft, checkMissingMedia, cloneSegment, DraftError, findDraftFile, footagePaths, foreignFootage, isEncryptedDraft, moveTrack, readDraft, removeSegment, runBatch, setCanvas, setSpeed, setText, setTime, setTransform, setVisible, setVolume, shiftSegments, splitSegment, styleText, syncCopies, textPresets, timelineDiff, timelineText, writeDraft } from '../src/capcut-draft.js';
+import { addTracks, applyPreset, assetsText, attachFrom, changeList, checkDraft, checkMissingMedia, cloneSegment, DraftError, findDraftFile, footagePaths, foreignFootage, isEncryptedDraft, mainTrackWarnings, moveTrack, readDraft, removeSegment, runBatch, setCanvas, setSpeed, setText, setTime, setTransform, setVisible, setVolume, shiftSegments, splitSegment, styleText, syncCopies, textPresets, timelineDiff, timelineText, writeDraft } from '../src/capcut-draft.js';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FONT = path.join(APP, 'assets', 'shared', 'fonts', 'Montserrat-Bold.otf');
@@ -97,6 +97,63 @@ test('text, style, time and delete edit in place and keep the draft valid', () =
 
   removeSegment(d, d.tracks.find((t) => t.type === 'audio').segments[0].id.slice(0, 8));
   assert.deepEqual(checkDraft(d), []);
+});
+
+test('new text keeps the colours of a multi-colour title', () => {
+  const styled = (from, to) => {
+    const d = sampleDraft();
+    const seg = textSegs(d)[0];
+    const mat = d.materials.texts.find((m) => m.id === seg.material_id);
+    const cut = from.indexOf('|');
+    const old = from.replace('|', '');
+    mat.content = JSON.stringify({ text: old, styles: [{ size: 1, range: [0, cut] }, { size: 2, range: [cut, old.length] }] });
+    const notes = setText(d, seg.id, to);
+    const c = contentOf(d, seg);
+    assert.deepEqual(checkDraft(d), []);
+    return { parts: c.styles.map((s) => [s.size, c.text.slice(...s.range)]), notes };
+  };
+  assert.deepEqual(styled('xả sạch với |2 cửa xả', 'xả sạch với 2 cửa xả!'), { parts: [[1, 'xả sạch với '], [2, '2 cửa xả!']], notes: [] });
+  assert.deepEqual(styled('Giá chỉ |99K', 'Giá chỉ 120K').parts, [[1, 'Giá chỉ '], [2, '120K']]);
+  assert.deepEqual(styled('Giá |99K', 'Giá sốc 99K').parts, [[1, 'Giá sốc '], [2, '99K']]);
+  assert.deepEqual(styled('một hai |ba bốn', 'năm sáu bảy tám'), { parts: [[1, 'năm sáu '], [2, 'bảy tám']], notes: [] });
+  assert.deepEqual(styled('Giá 99|K', 'Giá 99K!').parts, [[1, 'Giá 99'], [2, 'K!']], 'a border inside a word stays put');
+  const guess = styled('một hai |ba bốn', 'năm sáu');
+  assert.deepEqual(guess.parts, [[1, 'năm '], [2, 'sáu']]);
+  assert.match(guess.notes[0], /ước lượng/);
+});
+
+test('the change list names every changed segment and only those', () => {
+  const before = sampleDraft();
+  const now = structuredClone(before);
+  assert.deepEqual(changeList(before, now), { counts: '', lines: [], more: 0 });
+  const [first, second] = textSegs(now);
+  setText(now, first.id, 'Chào bạn');
+  styleText(now, second.id, { color: '#FF0000' });
+  shiftSegments(now, { after: 1, by: 0.5, type: 'audio' });
+  const { counts, lines } = changeList(before, now);
+  assert.equal(counts, 'sửa 2, dời 1');
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /Sửa 0\.00s chữ "Xin chào": đổi thành "Chào bạn"$/);
+  assert.match(lines[1], /"Giá tốt": đổi kiểu chữ$/);
+  assert.match(lines[2], /Dời .*s\.mp3.* từ 1\.00s: \+0\.50s/);
+  removeSegment(now, first.id);
+  assert.match(changeList(before, now).lines.join('\n'), /Xoá 0\.00s chữ "Xin chào"/);
+});
+
+test('main-track edits that leave other layers behind are warned about, moving them together is not', () => {
+  const before = sampleDraft();
+  const { rightId } = splitSegment(before, before.tracks[0].segments[0].id, 1);
+  const left = before.tracks[0].segments[0].id;
+  const now = structuredClone(before);
+  removeSegment(now, left);
+  assert.match(mainTrackWarnings(before, now).join(), /hở 1\.00s tại 0\.00s.*2 đoạn ở lớp khác/);
+  setTime(now, rightId, { start: 0 });
+  assert.match(mainTrackWarnings(before, now).join(), /từ 1\.00s đã dời -1\.00s nhưng 2 đoạn/);
+  const together = structuredClone(before);
+  removeSegment(together, left);
+  removeSegment(together, textSegs(together)[0].id);
+  shiftSegments(together, { after: 1, by: -1 });
+  assert.deepEqual(mainTrackWarnings(before, together), []);
 });
 
 test('caption word timings follow the new text', () => {
@@ -982,6 +1039,9 @@ test('audit runs the order checks on a draft, and --since keeps only what is new
     assert.match(all.stdout, /Safe-Zone/, all.stdout);
     assert.match(run('--since', before).stdout, /AUDIT OK/, 'nothing new since the same draft');
     assert.match(run('--to', '0.5').stdout, /AUDIT OK/, 'outside --from/--to is not reported');
+    const inTurn = (...extra) => spawnSync(process.execPath, [CLI, 'audit', dir, '--no-frames', ...extra], { encoding: 'utf8', env: { ...process.env, CAPCUT_DRAFT_BEFORE: before } });
+    assert.match(inTurn().stdout, /AUDIT OK/, 'inside a chat turn the editor\'s own warnings are left out');
+    assert.match(inTurn('--all').stdout, /Safe-Zone/, '--all brings them back');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

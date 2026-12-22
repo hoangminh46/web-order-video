@@ -195,6 +195,111 @@ export function timelineDiff(before, now) {
   return out.length ? out.join('\n') : 'Không có khác biệt trên timeline.';
 }
 
+// The first video track: CapCut can pull its clips edge to edge, unlike every other layer.
+const mainClips = (data) => [...((data.tracks ?? []).find((t) => t.type === 'video')?.segments ?? [])]
+  .filter((s) => s.target_timerange)
+  .sort((a, b) => a.target_timerange.start - b.target_timerange.start);
+
+// Edits to the main track that leave the text, sound and overlays after them out of step with the picture.
+export function mainTrackWarnings(before, now) {
+  const old = mainClips(before);
+  const clips = mainClips(now);
+  if (!old.length || !clips.length) return [];
+  const gapsOf = (list) => new Map(list.map((s, i) => [s.id, s.target_timerange.start - (i ? segEnd(list[i - 1]) : 0)]));
+  const oldGaps = gapsOf(old);
+  const main = new Set(clips);
+  const others = allSegments(now).filter((s) => !main.has(s) && s.visible !== false && s.target_timerange);
+  const out = [];
+  for (const [id, gap] of gapsOf(clips)) {
+    if (gap <= Math.max(0, oldGaps.get(id) ?? 0) + TOLERANCE) continue;
+    const at = clips.find((s) => s.id === id).target_timerange.start;
+    const after = others.filter((s) => s.target_timerange.start >= at - TOLERANCE).length;
+    out.push(`Track chính hở ${sec(gap)}s tại ${sec(at - gap)}s. ${now.config?.maintrack_adsorb === false
+      ? 'Chỗ hở sẽ không có hình của track chính.'
+      : `CapCut có thể kéo các clip sau sát lại, khi đó ${after} đoạn ở lớp khác phía sau bị lệch.`}`);
+  }
+  const oldStart = new Map(allSegments(before).filter((s) => s.target_timerange).map((s) => [s.id, s.target_timerange.start]));
+  const moved = (s) => s.target_timerange.start - oldStart.get(s.id);
+  const kept = clips.filter((s) => oldStart.has(s.id));
+  const by = kept.length ? moved(kept.at(-1)) : 0;
+  if (Math.abs(by) > TOLERANCE) {
+    const from = Math.min(...kept.filter((s) => Math.abs(moved(s) - by) <= TOLERANCE).map((s) => oldStart.get(s.id)));
+    const left = others.filter((s) => oldStart.get(s.id) >= from - TOLERANCE && Math.abs(moved(s)) <= TOLERANCE).length;
+    if (left) out.push(`Track chính từ ${sec(from)}s đã dời ${by > 0 ? '+' : ''}${sec(by)}s nhưng ${left} đoạn ở lớp khác phía sau vẫn đứng yên nên có thể lệch hình.`);
+  }
+  return out;
+}
+
+const CHANGE_LINES = 20;
+
+// What really changed on the timeline, for the editor to compare with what they asked for.
+// Whole segments and their materials are compared, so a change timelineText does not print is still reported.
+export function changeList(before, now) {
+  const read = (data) => {
+    const index = materialIndex(data);
+    const map = new Map();
+    for (const track of data.tracks ?? []) {
+      for (const seg of track.segments ?? []) {
+        const { target_timerange: tr, track_render_index: _order, ...rest } = seg;
+        const mat = index.get(seg.material_id);
+        const extras = (seg.extra_material_refs ?? []).map((id) => index.get(id)?.mat);
+        map.set(seg.id, {
+          start: tr?.start ?? 0, dur: tr?.duration ?? 0, seg, mat, track: track.id,
+          text: mat?.key === 'texts' ? String(parseContent(mat.mat)?.text ?? '') : null,
+          fx: JSON.stringify(attached(seg, index)),
+          sig: JSON.stringify([tr?.duration, track.id, rest, mat?.mat, extras]),
+        });
+      }
+    }
+    return map;
+  };
+  const quote = (t) => `"${t.replace(/\s+/g, ' ').slice(0, 60)}"`;
+  const name = (x) => (x.text !== null ? `chữ ${quote(x.text)}` : describe({}, x.mat));
+  const at = (x) => `${sec(x.start)}s`;
+  const a = read(before);
+  const b = read(now);
+  const edited = [];
+  const added = [];
+  const shifts = new Map();
+  for (const [id, y] of b) {
+    const x = a.get(id);
+    if (!x) { added.push(y); continue; }
+    const by = y.start - x.start;
+    if (x.sig === y.sig) {
+      if (by) shifts.set(by, [...(shifts.get(by) ?? []), x]);
+      continue;
+    }
+    const what = [];
+    const cmp = (label, p, q) => { if (p !== q) what.push(`${label} ${p} → ${q}`); };
+    if (by) what.push(`dời từ ${at(x)}`);
+    if (x.text !== y.text) what.push(`đổi thành ${quote(y.text ?? '')}`);
+    cmp('dài', `${sec(x.dur)}s`, `${sec(y.dur)}s`);
+    cmp('lấy từ', `${sec(x.seg.source_timerange?.start ?? 0)}s`, `${sec(y.seg.source_timerange?.start ?? 0)}s`);
+    cmp('tốc độ', x.seg.speed ?? 1, y.seg.speed ?? 1);
+    cmp('âm lượng', num(x.seg.volume ?? 1), num(y.seg.volume ?? 1));
+    cmp('vị trí/phóng', pose(x.seg).join(', ') || 'gốc', pose(y.seg).join(', ') || 'gốc');
+    if ((x.seg.visible === false) !== (y.seg.visible === false)) what.push(y.seg.visible === false ? 'ẩn' : 'hiện lại');
+    if (x.fx !== y.fx) what.push('đổi chuyển cảnh/animation/hiệu ứng');
+    if (x.track !== y.track) what.push('chuyển sang track khác');
+    if (x.text !== null && x.text === y.text && JSON.stringify(x.mat.mat) !== JSON.stringify(y.mat?.mat)) what.push('đổi kiểu chữ');
+    edited.push(`Sửa ${at(y)} ${name(x)}: ${what.join('; ') || 'đổi thuộc tính khác'}`);
+  }
+  const removed = [...a].filter(([id]) => !b.has(id)).map(([, x]) => x);
+  const lines = [...edited, ...removed.map((x) => `Xoá ${at(x)} ${name(x)}`)];
+  for (const [by, list] of shifts) {
+    const from = Math.min(...list.map((x) => x.start));
+    lines.push(`Dời ${list.length === 1 ? name(list[0]) : `${list.length} đoạn`} từ ${sec(from)}s: ${by > 0 ? '+' : ''}${sec(by)}s`);
+  }
+  lines.push(...added.map((y) => `Thêm ${at(y)} ${name(y)}`));
+  const frame = (d) => `${d.canvas_config?.width}x${d.canvas_config?.height}`;
+  if (frame(before) !== frame(now)) lines.unshift(`Khung hình ${frame(before)} → ${frame(now)}`);
+  const order = (d, other) => (d.tracks ?? []).map((t) => t.id).filter((id) => (other.tracks ?? []).some((t) => t.id === id)).join();
+  if (order(before, now) !== order(now, before)) lines.unshift('Đổi thứ tự các track (lớp trên/dưới)');
+  const movedCount = [...shifts.values()].reduce((n, l) => n + l.length, 0);
+  const counts = [[edited.length, 'sửa'], [removed.length, 'xoá'], [movedCount, 'dời'], [added.length, 'thêm']].filter(([n]) => n).map(([n, k]) => `${k} ${n}`);
+  return { counts: counts.join(', '), lines: lines.slice(0, CHANGE_LINES), more: Math.max(0, lines.length - CHANGE_LINES) };
+}
+
 // from/to (giây) keep only segments overlapping that span, so checking one spot does not dump the whole edit.
 export function timelineText(data, { from, to } = {}) {
   const index = materialIndex(data);
@@ -683,6 +788,38 @@ function retimeWords(words, text) {
   return out;
 }
 
+// Carries colour/size ranges over to a new text. Ranges outside the changed words keep their exact place; a border
+// inside them moves to the same share of the new words (exact when the word count is unchanged).
+function remapStyles(styles, from, to) {
+  let head = 0;
+  while (head < Math.min(from.length, to.length) && from[head] === to[head]) head += 1;
+  let tail = 0;
+  while (tail < Math.min(from.length, to.length) - head && from.at(-1 - tail) === to.at(-1 - tail)) tail += 1;
+  const [same, sameTail] = [head, tail]; // characters left untouched at each end
+  // The changed part is mapped by whole words, so a guessed border never lands inside one.
+  while (head > 0 && /\S/.test(from[head - 1])) head -= 1;
+  while (tail > 0 && /\S/.test(from[from.length - tail])) tail -= 1;
+  const starts = (s) => [...s.matchAll(/\S+/g)].map((m) => m.index);
+  const oldEnd = from.length - tail;
+  const newEnd = to.length - tail;
+  const oldWords = starts(from.slice(head, oldEnd));
+  const newWords = starts(to.slice(head, newEnd));
+  let guessed = false;
+  const move = (p) => {
+    if (p >= from.length) return to.length;
+    // Words inserted right at a border take the style before it, as when typing.
+    const inserted = p === same && same === from.length - sameTail;
+    if (p === 0 || (p <= same && !inserted)) return p;
+    if (p >= from.length - sameTail) return p + to.length - from.length;
+    if (oldWords.length !== newWords.length) guessed = true;
+    const passed = oldWords.filter((w) => w < p - head).length;
+    const k = Math.round((passed * newWords.length) / Math.max(1, oldWords.length));
+    return k >= newWords.length ? newEnd : head + newWords[k];
+  };
+  const out = styles.map((st) => ({ ...st, range: st.range.map(move) })).filter((st) => st.range[1] > st.range[0]);
+  return { styles: out.length ? out : [{ ...styles[0], range: [0, to.length] }], guessed: guessed || out.length < styles.length };
+}
+
 export function setText(data, ref, text) {
   const { seg } = findSegment(data, ref);
   const { mat, content } = textMaterial(data, seg);
@@ -690,13 +827,15 @@ export function setText(data, ref, text) {
   if (!value.trim()) throw new DraftError('Chữ mới đang trống. Muốn bỏ chữ thì dùng lệnh delete.');
   const styles = content.styles?.length ? content.styles : [];
   const notes = [];
-  if (styles.length > 1) notes.push(`Đoạn ${seg.id.slice(0, 8)} có ${styles.length} kiểu định dạng, đã gộp theo kiểu của phần đầu.`);
-  content.styles = styles.length ? [{ ...styles[0], range: [0, value.length] }] : [];
+  if (styles.length > 1) {
+    const moved = remapStyles(styles, String(content.text ?? ''), value);
+    content.styles = moved.styles;
+    if (moved.guessed) notes.push(`Đoạn ${seg.id.slice(0, 8)} có ${styles.length} kiểu định dạng, số từ đã đổi nên chỗ chuyển màu/kiểu là ước lượng: xem lại bằng preview và báo editor.`);
+  } else content.styles = styles.length ? [{ ...styles[0], range: [0, value.length] }] : [];
   content.text = value;
   mat.content = JSON.stringify(content);
   if (mat.words?.text?.length) mat.words = retimeWords(mat.words, value);
   if (mat.current_words?.text?.length) mat.current_words = retimeWords(mat.current_words, value);
-  if (styles.length > 1) mat.is_rich_text = false;
   return notes;
 }
 

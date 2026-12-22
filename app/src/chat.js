@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { capcutRunning, sha256File } from './capcut.js';
-import { checkDraft, findDraftFile, footageSegments, isEncryptedDraft, syncCopies } from './capcut-draft.js';
+import { changeList, checkDraft, findDraftFile, footageSegments, isEncryptedDraft, mainTrackWarnings, syncCopies } from './capcut-draft.js';
 import { formatRunnerInput, MOTION_GUIDE, normalizeRunner, quoteShellArgs, resolveRunnerBin, SKILLKIT_DIR, webMediaRule } from './claude.js';
 import { BASIC_STYLE, basicStyle, COMMON_RULES, loadSkills, skillFile } from './skills.js';
 
@@ -152,12 +152,14 @@ function draftErrors(file) {
   }
 }
 
-function childEnv(mediaDirs = [], keepDirs = [], skillsDir = '') {
+function childEnv(mediaDirs = [], keepDirs = [], skillsDir = '', beforeFile = '') {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE')));
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
   if (fs.existsSync(VENV_BIN)) env[pathKey] = [VENV_BIN, env[pathKey]].filter(Boolean).join(path.delimiter);
   env.PYTHONUTF8 = '1';
   if (skillsDir) env.SKILLS_DIR = skillsDir;
+  // The draft as it was before this turn: audit reports only what the turn added.
+  if (beforeFile) env.CAPCUT_DRAFT_BEFORE = beforeFile;
   // capcut-draft.mjs refuses footage outside the project; uploads and the assistant's renders are allowed too.
   if (mediaDirs.length) env.CAPCUT_DRAFT_MEDIA_DIRS = mediaDirs.join(path.delimiter);
   // Folders deleted with the chat: whatever an edit takes from them is copied into the project.
@@ -218,7 +220,7 @@ function turnNotes({ capcutOpen, editedByHand, restored = false, unchanged = fal
   // The full rules go out with the first turn only; a long resumed session needs the quality bar restated.
   if (resumed && projectPath) {
     const rebuild = built ? 'bản này dựng theo QUY TRÌNH DỰNG MỚI (QUY_TRINH_DUNG.md trong thư mục làm việc), nên sửa bằng plan.py (bước 4–6) rồi apply --replace nếu editor chưa tự chỉnh trong CapCut; ' : '';
-    notes.push(`Giữ chuẩn chất lượng như order: ${rebuild}sửa xong luôn chạy \`${NODE} "${DRAFT_TOOL}" audit "${projectPath}"\` và xử lý cảnh báo (tối đa ${MAX_FIX_ROUNDS} vòng) trước khi báo cáo.`);
+    notes.push(`Giữ chuẩn chất lượng như order: ${rebuild}sửa xong luôn chạy \`${NODE} "${DRAFT_TOOL}" audit "${projectPath}"\` và xử lý cảnh báo mới do lượt này gây ra (tối đa ${MAX_FIX_ROUNDS} vòng) trước khi báo cáo; không sửa cảnh báo có sẵn hay phần editor không nhờ.`);
   }
   if (restored) notes.push('Editor vừa bấm Hoàn tác: project đã quay về trước một lượt sửa của bạn. Chạy lại `timeline` trước khi trả lời hoặc sửa, đừng dựa vào nội dung bạn đã đọc trước đó.');
   else if (unchanged) notes.push('Project không đổi từ cuối lượt trước của bạn: dùng lại timeline bạn đã đọc (cộng các sửa của chính bạn), không chạy lại `timeline` toàn bộ trước khi trả lời.');
@@ -323,9 +325,9 @@ Quy tắc bắt buộc:
 3. Hệ thống đã sao lưu project trước lượt này (editor hoàn tác được 1 click) và tự kiểm tra sau lượt: nếu project bị hỏng, hệ thống tự khôi phục về trước lượt và báo editor.
 4. Nếu editor chỉ hỏi/kiểm tra thông tin, chỉ đọc và trả lời, KHÔNG sửa.
 5. Sửa xong, chạy lại \`timeline --from <giây> --to <giây>\` quanh đúng chỗ vừa sửa để tự kiểm chứng trước khi báo cáo (dựng mới hay sửa rải khắp video mới cần in toàn bộ).
-6. Không xoá thứ editor đã đặt trên timeline (clip ghép, PNG, preset, logo, Adjust, track ẩn, phần mẫu phía sau): muốn bỏ thì ẨN đoạn đó hoặc để âm lượng 0. Video mới dựng vào khoảng trống. Chỉ làm đúng khoảng thời gian và phần editor yêu cầu, không đụng phần khác dù nằm gần đó.
+6. Không xoá thứ editor đã đặt trên timeline (clip ghép, PNG, preset, logo, Adjust, track ẩn, phần mẫu phía sau): muốn bỏ thì ẨN đoạn đó hoặc để âm lượng 0. Video mới dựng vào khoảng trống. Chỉ làm đúng khoảng thời gian và phần editor yêu cầu, không đụng phần khác dù nằm gần đó. Xoá, cắt hay dời clip ở track chính thì dời các lớp phía sau cùng lượng trong cùng \`batch\` (\`shift\`) để chữ, SFX, B-roll không lệch; lệnh in \`CẢNH BÁO\` về track chính thì xử lý trước khi báo cáo. Sau lượt, hệ thống tự liệt kê cho editor mọi đoạn đã đổi.
 7. Khi sửa thẳng JSON để thêm video: đoạn video mới để HDR thường (\`hdr_settings\` = \`{"mode": 1, "intensity": 1.0, "nits": 1000}\`), không kế thừa HDR của clip mẫu; chép vật liệu video từ clip mẫu thì bỏ \`video_algorithm\` (nội suy khung hình), nếu không mọi clip mới sẽ phát lại file nội suy của clip mẫu.
-8. Sửa hay dựng xong, BẮT BUỘC chạy \`${NODE} "${DRAFT_TOOL}" audit "${thread.project_path}"\` (bộ kiểm tra của order: khung đen, clip chồng, chữ ra ngoài vùng an toàn, chữ quá ngắn/đọc nhanh, lớp va nhau, chữ chìm nền, chữ đè người nói, SFX chồng, giọng người khác ở đầu/cuối đoạn thoại, khoảng lặng còn sót, nhịp cắt/chữ rơi vào khoảng lặng). Phần mẫu phía sau timeline thì thêm \`--to <giây hết bản mới>\`. Sửa hết cảnh báo hợp lý (tối đa ${MAX_FIX_ROUNDS} vòng sửa rồi audit lại); cảnh báo giữ lại vì nội dung không cho phép thì nêu lý do trong báo cáo. Hệ thống cũng tự soát sau lượt và báo editor các cảnh báo còn lại; khi editor nhắc tới các cảnh báo đó, chạy lại \`audit\` để xem.
+8. Sửa hay dựng xong, BẮT BUỘC chạy \`${NODE} "${DRAFT_TOOL}" audit "${thread.project_path}"\` (bộ kiểm tra của order: khung đen, clip chồng, chữ ra ngoài vùng an toàn, chữ quá ngắn/đọc nhanh, lớp va nhau, chữ chìm nền, chữ đè người nói, SFX chồng, giọng người khác ở đầu/cuối đoạn thoại, khoảng lặng còn sót, nhịp cắt/chữ rơi vào khoảng lặng). Phần mẫu phía sau timeline thì thêm \`--to <giây hết bản mới>\`. Lệnh chỉ in cảnh báo mới so với trước lượt này: sửa hết cảnh báo hợp lý do chính bạn gây ra (tối đa ${MAX_FIX_ROUNDS} vòng sửa rồi audit lại); cảnh báo giữ lại vì nội dung không cho phép thì nêu lý do trong báo cáo. Cảnh báo có sẵn của project là lựa chọn của editor: KHÔNG tự sửa (cảnh báo cũ chỉ đổi mốc giây vì bạn dời timeline cũng vậy); chỉ khi editor nhờ soát cả project mới thêm \`--all\`. Hệ thống cũng tự soát sau lượt và báo editor các cảnh báo còn lại; khi editor nhắc tới các cảnh báo đó, đọc \`${path.join(workDir, 'audit_after_turn.json')}\` và chỉ sửa đúng các mục trong đó.
 ${pipelineFileLine({ thread, projectSummary, config, workDir })}`;
   }
 
@@ -405,6 +407,20 @@ export function formatAuditNote(issues) {
   const lines = issues.slice(0, AUDIT_NOTE_MAX).map((i) => `- ${Number(i.at).toFixed(2)}s: ${i.detail}`);
   const more = issues.length > AUDIT_NOTE_MAX ? `\n- … và ${issues.length - AUDIT_NOTE_MAX} cảnh báo khác` : '';
   return `🔎 Hệ thống tự soát bản dựng (bộ kiểm tra của order) còn ${issues.length} cảnh báo mới sau lượt này:\n${lines.join('\n')}${more}\nNhắn "sửa các cảnh báo" để AI xử lý, hoặc bỏ qua nếu đó là chủ ý.`;
+}
+
+// The turn's real changes, read from the two drafts and not from the assistant's own account of them.
+function formatChangeNote(beforeFile, projectPath) {
+  try {
+    const [before, now] = [beforeFile, findDraftFile(projectPath)].map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
+    const { counts, lines, more } = changeList(before, now);
+    const list = lines.length
+      ? `📋 Thay đổi thật trên timeline${counts ? ` (${counts} đoạn)` : ''}:\n${lines.map((l) => `- ${l}`).join('\n')}${more ? `\n- … và ${more} thay đổi khác` : ''}`
+      : '📋 File project có đổi nhưng không đoạn nào trên timeline đổi.';
+    return [list, ...mainTrackWarnings(before, now).map((w) => `⚠️ ${w}`)].join('\n\n');
+  } catch (err) {
+    return `⚠️ Không so được thay đổi của lượt này (${err.message}). Hãy mở CapCut kiểm tra.`;
+  }
 }
 
 function buildChatArgs(runner, config, { projectPath, sessionId, workDir, uploadsDir }) {
@@ -911,7 +927,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     try {
       child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : isBatch ? quoteShellArgs(args) : args, {
         cwd: thread.project_path && fs.existsSync(thread.project_path) ? thread.project_path : workDir,
-        env: childEnv([workDir, uploadsDir, SHARED_ASSETS], [workDir, uploadsDir], config.skillsDir),
+        env: childEnv([workDir, uploadsDir, SHARED_ASSETS], [workDir, uploadsDir], config.skillsDir, snap?.backupFile),
         windowsHide: true,
         detached: process.platform !== 'win32',
         ...(isBatch ? { shell: true } : {}),
@@ -1049,9 +1065,11 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
         return;
       }
 
+      // Read now: the editor may open CapCut and change the project while the audit runs.
+      const changeNote = backupToKeep && !note && thread.project_path ? formatChangeNote(backupToKeep, thread.project_path) : '';
       const complete = (auditNote = '') => {
         if (stopped) return;
-        const reply = [(resultText || runState.liveText || lastAssistantText || 'Đã hoàn thành yêu cầu.').trim(), note && `⚠️ ${note}`, auditNote]
+        const reply = [(resultText || runState.liveText || lastAssistantText || 'Đã hoàn thành yêu cầu.').trim(), note && `⚠️ ${note}`, changeNote, auditNote]
           .filter(Boolean).join('\n\n');
         db.prepare(`
           INSERT INTO chat_messages (thread_id, role, text, backup_path, cost_usd, runner, steps)
