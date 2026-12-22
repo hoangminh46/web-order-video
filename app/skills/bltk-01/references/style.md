@@ -1,13 +1,13 @@
 # BLTK-01 — Quy chuẩn phong cách Editorial Showroom Đỏ–Trắng–Đen
 
-Mọi tọa độ tính theo pixel trên khung dọc `1080x1920`, gốc `(0, 0)` ở góc trên–trái. Xem thêm bảng minh họa trực quan các bố cục chữ và màu sắc tại `reference_sheet.jpg`.
+Mọi tọa độ tính theo pixel trên khung dọc `1080x1920`, gốc `(0, 0)` ở góc trên–trái. Xem thêm bảng minh họa trực quan các bố cục chữ và màu sắc tại `<SKILLKIT>/layouts/editorial_sheet.jpg`.
 
 ---
 
 ## 1. Cố định (Chữ ký phong cách BLTK-01)
 
 ### 1.1. Khung hình, nhịp cắt & cấu trúc 4 hồi
-| Hạng mục | Quy chuẩn BLTK-01 | Áp dụng trong `bltk01lib.py` |
+| Hạng mục | Quy chuẩn BLTK-01 | Áp dụng trong `layouts/editorial.py` |
 |---|---|---|
 | Khung hình | `1080x1920`, `30 fps` | `finish()` |
 | Bìa tĩnh đầu video | Đúng **3 frame (`0.00–0.10s`)**: logo ngang trong suốt ở top (`y≈130`) + tiêu đề 2 tầng trắng & hộp đỏ | `cover()` — tự đẩy shot đầu & chữ Hook sang `0.10s` |
@@ -43,7 +43,7 @@ Mọi tọa độ tính theo pixel trên khung dọc `1080x1920`, gốc `(0, 0)`
 - **Nhạc nền (BGM) — theo editor:** **"Product reveal"** (thư viện nhạc CapCut), `music()` mặc định: vol `0.40`, vào từ giây `21.6` của bài, fade vào `0.3s` / ra `0.3s`. Thư viện tự tìm file trong kho chung (`music/bltk/product_reveal.mp3`) hoặc cache nhạc CapCut trên máy; không thấy thì dùng `"corporate"` (0.28) và in cảnh báo `BGM:`. Có thể đổi sang `"corporate"`, `"fashion"`, `"happy"`, `"sunshine"` khi order yêu cầu.
 - **SFX tối giản (mật độ ~1 tiếng mỗi 2.5–3.5s, tức 6–9 tiếng/video 20s):**
 
-| Mục đích | Khóa `bltk01lib.S` | Ghi chú |
+| Mục đích | Khóa `editorial.S` | Ghi chú |
 |---|---|---|
 | Mở Hook / con số đinh / chốt giá | `DING`, `CASH` | Sáng, rõ, dùng tiết chế 1–2 lần/video |
 | Bật cụm tiêu đề / hộp đỏ thân bài | `TAP`, `TING` | Nhẹ, gọn, đặt đúng lúc chữ xuất hiện |

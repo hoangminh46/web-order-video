@@ -225,7 +225,7 @@ export function createEditor({ config, skillDirOf, libraryRoot }) {
     const asset = (sub) => (skill ? path.join(skill, 'assets', sub) : null);
     return {
       video: [['Hoạt họa AI', path.join(dir, 'work', 'motion_media')], ['Video của order', path.join(dir, 'work', 'edit_media')], ['Lấy từ kho', path.join(dir, 'work', 'editor_media')], ['File gốc', path.join(dir, 'input')]],
-      image: [['Ảnh của style', asset('el')], ['Ảnh của order', path.join(dir, 'input')], ['Lấy từ kho', path.join(dir, 'work', 'editor_media')]],
+      image: [['Ảnh của style', asset('el')], ['Ảnh của order', path.join(dir, 'input')], ['Logo dùng chung', path.join(SHARED_ASSETS, 'logos')], ['Sticker dùng chung', path.join(SHARED_ASSETS, 'stickers')], ['Lấy từ kho', path.join(dir, 'work', 'editor_media')]],
       sfx: [['SFX của style', asset('sfx')], ['SFX dùng chung', path.join(SHARED_ASSETS, 'sfx')]],
       music: [['Nhạc của style', asset('music')], ['Nhạc dùng chung', path.join(SHARED_ASSETS, 'music')], ['Lấy từ kho', path.join(dir, 'work', 'editor_media')]],
       font: [['Font của style', asset('fonts')], ['Font dùng chung', path.join(SHARED_ASSETS, 'fonts')]],

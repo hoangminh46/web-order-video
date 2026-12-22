@@ -595,7 +595,7 @@ print(json.dumps({"plan": p, "voice_i": loudness(voice)[0], "target": VOICE_LUFS
   }
 });
 
-test('namkhanh-01 finish() writes a valid plan.json: mastered voice, glass layers, the hidden cut-out copy off in CapCut', (t) => {
+test('layouts/glass finish() writes a valid plan.json: mastered voice, glass layers, the hidden cut-out copy off in CapCut', (t) => {
   const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
   const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? (process.platform === 'win32' ? 'python' : 'python3');
   const ff = (...args) => spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]);
@@ -611,16 +611,17 @@ test('namkhanh-01 finish() writes a valid plan.json: mastered voice, glass layer
     fs.writeFileSync(path.join(work, 'clips.json'), JSON.stringify([{ name: 'a.mp4', path: aroll, offset: 0, src: 0, dur: 4 }]));
     const code = `import sys
 sys.path.insert(0, sys.argv[1])
-from planlib import *
+from layouts.glass import *
 set_aroll([(0.0, 4.0, [(0, 1.0), (0.3, 1.2), (6.0, 1.0)])])
 BROLL.append(dict(f=sys.argv[2], src=0.5, a=2.0, b=3.5, push=(1.0, 1.1)))
-product(EL + "logo.png", "iPhone 15", 0, 1.5)
+cover(1.0, LOGO, "Có đáng mua?", "iPhone 15")
+product(LOGO, "iPhone 15", 0, 1.5)
 sub(0.2, 1.8, "cầm 14 triệu trong tay")
 pill("15 PLUS", 2.0, 3.8, 540, 400)
 add_sfx(1.0, sys.argv[3])
 music(0, total())
 finish()`;
-    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'skills', 'namkhanh-01', 'scripts'), broll, sfx],
+    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'scripts', 'skillkit'), broll, sfx],
       { cwd: work, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
     assert.equal(res.status, 0, res.stderr);
     const plan = JSON.parse(fs.readFileSync(path.join(tmp, 'capcut', 'plan.json'), 'utf8'));
@@ -632,6 +633,8 @@ finish()`;
     assert.ok(byName['Đồ hoạ'].items.some((it) => it.keyframes?.y?.length > 2), 'the glass pill floats');
     assert.ok(byName['Phụ đề'].items[0].bg, 'subtitles keep the caption box');
     assert.equal(byName['Tách nền'].hidden, true);
+    // The cover moves the copy to 0.10 s, a third of the way into the 1.0 -> 1.2 zoom of the speaker below it.
+    assert.deepEqual(byName['Tách nền'].items[0].keyframes.scale.map((k) => k.map((v) => Math.round(v * 1000) / 1000)), [[0, 1.067], [0.2, 1.2], [1.4, 1.158]]);
     assert.deepEqual(validatePlan(forCapcut(plan).plan), []);
     const draft = buildDraft(forCapcut(plan).plan);
     const cutout = draft.tracks.find((tr) => tr.name === 'Tách nền');
@@ -764,6 +767,44 @@ test('buildDraft uses one shared Adjustment track for plan.grade, snaps to 30fps
   }
 });
 
+test('one plan can mix pieces of several layout libraries, whoever closes it', () => {
+  const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? (process.platform === 'win32' ? 'python' : 'python3');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mix-plan-'));
+  try {
+    const code = `import sys, json
+sys.path.insert(0, sys.argv[1])
+from plancore import *
+from layouts import editorial, glass
+CLIPS.append(dict(name="a", path="a.mp4", offset=0, src=0, dur=6))
+set_aroll([(0.0, 6.0)])
+p = Plan(template=SHARED_TPL, grade=False)
+p.text("RIÊNG", 0, 1)
+editorial.stack("GIÁ TẠI KHO", "4 TRIỆU", 1, 3)
+glass.pill("PIN", 3, 5, 540, 600)
+plan = p.to_plan()
+glass.music(0, 6)
+try:
+    p.to_plan()
+    sys.exit("music() of a library that does not close the plan must be refused, not dropped")
+except SystemExit as e:
+    assert "own finish()" in str(e), e
+print(json.dumps(plan))`;
+    const res = spawnSync(py, ['-c', code, path.join(appRoot, 'scripts', 'skillkit')], { cwd: tmp, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(res.status, 0, res.stderr);
+    const plan = JSON.parse(res.stdout);
+    const texts = plan.tracks.filter((t) => t.type === 'text').flatMap((t) => t.items).map((i) => i.text ?? i.runs.map((r) => r.text).join(''));
+    assert.deepEqual(texts.sort(), ['4 TRIỆU', 'GIÁ TẠI KHO', 'PIN', 'RIÊNG'].sort());
+    assert.equal(plan.tracks.filter((t) => t.type === 'image').flatMap((t) => t.items).length, 1, 'the glass behind the pill');
+    assert.equal(plan.tracks.filter((t) => t.name.startsWith('SFX')).flatMap((t) => t.items).length, 2, 'one sound from each library');
+    const known = JSON.parse(fs.readFileSync(plan.template, 'utf8')).anim;
+    assert.ok('Tiếng nhảy lên xuống' in known && 'Fade In' in known, 'the shared template knows the animations of both');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// Through the old module name: orders made before the move import it when they are revised.
 test('bltk01lib finish() follows Type A (A-roll main with face() cuts, B-roll overlay only, max 2 SFX lanes)', (t) => {
   const appRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
   const py = [path.join(appRoot, '.venv', 'Scripts', 'python.exe'), path.join(appRoot, '.venv', 'bin', 'python')].find((p) => fs.existsSync(p)) ?? (process.platform === 'win32' ? 'python' : 'python3');

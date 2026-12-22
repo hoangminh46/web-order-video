@@ -15,18 +15,16 @@ Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md`
 
 ## Tài nguyên
 
-Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md này** (`<SKILL_DIR>`):
+`<SKILLKIT>` và `SHARED_ASSETS_DIR` in trong `work/prep_summary.md`.
 
-- `scripts/planlib.py`: thư viện phong cách Nam Khánh (chữ, phụ đề, kính, sticker, SFX, nhạc) dựng trên `plancore.py` dùng chung; `cover()` dựng bìa 3 frame đầu video; `finish()` ghi `work/model.json` và `capcut/plan.json`. Màu chữ (`TEXT_COLOR`) và màu nền phụ đề (`SUB_BG`) lấy từ order, đã tự áp dụng; KHÔNG ghi mã màu hex trong `plan.py`.
+- `<SKILLKIT>/layouts/glass.py`: thư viện bố cục (chữ, phụ đề, kính, sticker, SFX, nhạc) dựng trên `plancore.py` dùng chung; `cover()` dựng bìa 3 frame đầu video; `finish()` ghi `work/model.json` và `capcut/plan.json`. Màu chữ (`TEXT_COLOR`) và màu nền phụ đề (`SUB_BG`) lấy từ order, đã tự áp dụng; KHÔNG ghi mã màu hex trong `plan.py`.
 - `scripts/plan_template.py`: bản dựng mẫu. Bước tiền xử lý tự chép thành `work/plan.py`.
-- `scripts/glass.py`: vẽ PNG viên kính / thẻ kính (planlib tự gọi).
-- `scripts/thumbnail.py`: chỉ khi người dùng cần thêm ảnh bìa rời: cùng bố cục với `cover()`, ghi `work/thumbnail.jpg` và `draft_cover.jpg` của project CapCut nếu đã có.
-- `scripts/ccdraft.py`: hàm tìm project CapCut và kiểm tra CapCut đã đóng, cho `thumbnail.py`.
-- Dùng chung của hệ thống (`<SKILLKIT>`): `plancore.py`, `audit.py`, `onset.py`, `preview.py`, `fetch_asset.py` (tải ảnh sản phẩm/sticker qua `https` vào `work/assets/web/`), `extract_motion.py --tpl <SKILL_DIR>/assets/tpl.json` (bổ sung animation/transition từ CapCut khi người dùng yêu cầu) — xem `PIPELINE.md`.
-- `assets/tpl.json`: cấu trúc CapCut nhân bản từ video mẫu (animation, transition, grade, SFX).
-- `assets/el/`: `logo.png` (logo Nam Khánh), `money_bag.webp`, `magnifier.webp`, `red_line.png`.
-- `assets/stickers/`: `fire`, `sparkles`, `camera`, `gift`, `check`, `phone` (`planlib.STICKERS['tên']`).
-- `assets/sfx/`: 16 SFX theo khoá trong `planlib.S`; `assets/music/bgm.mp3`: nhạc nền mặc định của `music()`.
+- `<SKILLKIT>/layouts/glass_png.py`: vẽ PNG viên kính / thẻ kính (thư viện tự gọi).
+- `<SKILLKIT>/layouts/thumbnail.py`: chỉ khi người dùng cần thêm ảnh bìa rời: cùng bố cục với `cover()`, ghi `work/thumbnail.jpg` và `draft_cover.jpg` của project CapCut nếu đã có.
+- Dùng chung của hệ thống (`<SKILLKIT>`): `plancore.py`, `audit.py`, `onset.py`, `preview.py`, `fetch_asset.py` (tải ảnh sản phẩm/sticker qua `https` vào `work/assets/web/`), `extract_motion.py --tpl <SHARED_ASSETS_DIR>/capcut/tpl.json` (bổ sung animation/transition từ CapCut khi người dùng yêu cầu) — xem `PIPELINE.md`.
+- `SHARED_ASSETS_DIR/capcut/tpl.json` (thư viện tự khai báo): animation, transition và grade cho CapCut.
+- `SHARED_ASSETS_DIR/logos/namkhanh.png` (`LOGO`); `SHARED_ASSETS_DIR/stickers/`: `money_bag` (`MONEY`), `magnifier` (`LENS`), `red_line`, `fire`, `sparkles`, `camera`, `gift`, `check`, `phone` (`STICKERS['tên']`).
+- `SHARED_ASSETS_DIR/sfx/namkhanh/`: 16 SFX theo khoá trong `S`; `SHARED_ASSETS_DIR/music/namkhanh/bgm.mp3`: nhạc nền mặc định của `music()`.
 - Font tại `SHARED_ASSETS_DIR/fonts/`: `SFUFuturaBold.TTF` (`"F"`), `SVN-Product Sans Bold.otf` (`"P"`), `VL_Aston-Script.otf` (`"S"`).
 
 ---
@@ -43,7 +41,7 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 
 Thay toàn bộ các bảng, dùng `C(clip, giây)` cho thời gian gốc và `T(raw)` để đổi thời gian gốc sang giây trên timeline mà các hàm khác dùng.
 
-**API cốt lõi của `planlib`:**
+**API cốt lõi của `layouts/glass.py`:**
 - `cover(raw, image, small, big, img_w=700)`: **bắt buộc**, bìa tĩnh 3 frame (`0.00–0.10s`) để nền tảng video lấy làm ảnh đại diện: khung người nói ở giây gốc `raw` (chọn khung đang cầm máy, mặt rõ), ảnh sản phẩm ngay dưới logo, câu hỏi của hook (`small`, Product Sans) và tên máy (`big`, SFU Futura). Giọng vẫn chạy dưới bìa; `finish()` tự dời mọi lớp khác bắt đầu trước `0.10s` sang `0.10s`. Thu nhỏ `img_w` nếu ảnh sản phẩm che đầu người nói. Cảnh báo `NO COVER` nghĩa là quên gọi `cover()`.
 - `set_aroll([(raw_a, raw_b, zoom, options), ...])`: cắt sát, bỏ khoảng lặng. Mở thẳng vào câu hook, không mượn câu từ lần quay khác. `zoom=[(giây trong đoạn, scale), ...]` ở các đoạn thấy người nói; `options`: `transition="Sóng cuộn"` ở shot cuối của một phần. Video kết ở CTA: không có đoạn phát lại tắt tiếng ở cuối.
 - `BROLL.append(dict(f=file, src=giây nguồn, a=bắt đầu, b=kết thúc))`: phủ kín thân bài. Ưu tiên clip không gắn `[SHAKY]` (clip `[ĐÃ CHỐNG RUNG]` dùng bình thường) và độ nét >= 800. Chọn shot đúng điều đang nói. Thêm `zoom=2.0, oy=0.32` để đẩy vào chủ thể nhỏ (`oy` dương đưa hình lên), `push=(1.0, 1.1)` để trôi vào/ra.
@@ -55,10 +53,10 @@ Thay toàn bộ các bảng, dùng `C(clip, giây)` cho thời gian gốc và `T
 - `card([dict(text=..., a=..., x=..., y=..., ...), ...], a, b)`: một thẻ kính cho lời hứa chính, các dòng hiện lần lượt.
 - `strike(text, a, b, x, y)`: từ bị loại với vạch đỏ gạch ngang (`over=2.0` cho từ ngắn).
 - `product(image, name, a, b, behind=True)`: ảnh sản phẩm và tên máy; `behind=True` thêm bản sao A-roll ẩn phía trên để người dùng tách nền.
-- `add_sfx(t, KEY)` với khoá trong `planlib.S`; `music(src, total())`; `finish()` (`finish(logo=False)` nếu video không phải của shop Nam Khánh).
+- `add_sfx(t, KEY)` với khoá trong `S`; `music(src, total())`; `finish()` (`finish(logo=False)` nếu video không phải của shop Nam Khánh).
 - Âm thanh theo chuẩn chung (`PIPELINE.md`): giọng A-roll đã xử lý nằm trên track "Giọng A-roll" (tiếng gốc của clip bị tắt); `vol` của `music()` bị thay bằng mức chuẩn, `vol` của SFX chỉ giảm chứ không tăng được.
 
-**Ảnh sản phẩm và sticker từ internet.** Skill này cho phép tìm và tải mà không cần hỏi từng lần. Xem `planlib.STICKERS` trước. Thiếu thì tìm bằng `WebSearch`, rồi tải bằng `python "<SKILLKIT>/fetch_asset.py" URL NAME --note "trang nguồn, giấy phép"` và truyền đường dẫn in ra vào `product()` hoặc `sticker()`.
+**Ảnh sản phẩm và sticker từ internet.** Skill này cho phép tìm và tải mà không cần hỏi từng lần. Xem `STICKERS` trước. Thiếu thì tìm bằng `WebSearch`, rồi tải bằng `python "<SKILLKIT>/fetch_asset.py" URL NAME --note "trang nguồn, giấy phép"` và truyền đường dẫn in ra vào `product()` hoặc `sticker()`.
 - Ảnh sản phẩm: đúng model và màu người nói đang bán, nét, nền trắng hoặc trong suốt. Sai model trong quảng cáo điện thoại là lỗi thông tin, nên so với footage.
 - Sticker: emoji iOS cho từ đó (người dùng chỉ muốn icon iOS, không dùng bộ 3D khác): `https://em-content.zobj.net/thumbs/240/apple/391/<name>_<code>.png` (ví dụ `fire_1f525`, `money-bag_1f4b0`) với `--min 160 --upscale 480`, hiển thị khoảng 210 px. Bỏ ảnh mà script báo `SOLID BACKGROUND`.
 - Xem kỹ mọi ảnh trước khi dùng, kể cả ảnh của người dùng. Loại logo, watermark, giá hay chữ khuyến mãi của shop khác, hoặc cắt bỏ nếu phần còn lại dùng được.

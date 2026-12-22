@@ -327,7 +327,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <li><b>9</b><div><h4>Dựng <span class="who wa">Agent</span></h4>
 <p>Agent viết <code>plan.py</code> bằng các hàm có sẵn của skill: cắt giọng theo mốc onset, đặt B-roll theo kịch bản, chữ, SFX, nhạc, chuyển cảnh, keyframe. Kiểu chữ, màu, âm thanh lấy từ skill hoặc phong cách cơ bản nên các video cùng style giống nhau. Ghép cảnh và thêm hiệu ứng nằm chung trong bước này.</p>
 <p>Nếu bật motion graphics, agent được làm thêm tối đa 3–4 clip đồ hoạ bằng HyperFrames cho đoạn thiếu B-roll hoặc đoạn số liệu, so sánh; clip xuất ra mp4 (kín màn hình) hoặc webm nền trong (đè lên hình) rồi chèn vào plan như một clip thường.</p>
-<p class="src">Nguồn: <code>app/scripts/skillkit/PIPELINE.md</code> (bước 1), thư viện của từng skill trong <code>app/skills/</code>, <code>app/src/claude.js</code> (<code>motionRule</code>)</p></div></li>
+<p class="src">Nguồn: <code>app/scripts/skillkit/PIPELINE.md</code> (bước 1), thư viện bố cục chung <code>app/scripts/skillkit/layouts/</code>, <code>app/src/claude.js</code> (<code>motionRule</code>)</p></div></li>
 
 <li><b>10</b><div><h4>Ghi plan và kiểm tra tự động <span class="who wc">Code</span></h4>
 <p>Cuối <code>plan.py</code>, hàm <code>write_plan()</code> chạy:</p>
@@ -510,7 +510,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <dt>B-roll</dt><dd>Cảnh chèn: sản phẩm, thao tác, không gian, phủ lên trong lúc người dẫn nói.</dd>
 <dt>Giọng đọc</dt><dd>File ghi âm lời đọc riêng (voiceover). Khi giọng đọc chạy, hình là B-roll và tiếng A-roll tắt.</dd>
 <dt>Phong cách cơ bản</dt><dd>Phong cách trung tính nằm trong lõi (<code>app/scripts/skillkit/basic/</code>): font Montserrat Bold, chữ trắng, phụ đề nền tối, cắt thẳng, nhạc và SFX tiết chế, không logo. Dùng khi không chọn skill hoặc không skill nào hợp.</dd>
-<dt>Style, skill</dt><dd>Skill là một bộ quy tắc phong cách của một editor, kênh hoặc khách (thư mục trong <code>app/skills/</code>): <code>SKILL.md</code> hướng dẫn, <code>style.md</code> mô tả phong cách, font, SFX, nhạc, logo và thư viện hàm Python để đặt chữ, hình, âm thanh đúng kiểu đó.</dd>
+<dt>Style, skill</dt><dd>Skill là một bộ quy tắc phong cách của một editor, kênh hoặc khách (thư mục trong <code>app/skills/</code>): <code>SKILL.md</code> hướng dẫn, <code>style.md</code> mô tả phong cách. Font, SFX, nhạc, logo nằm trong kho chung <code>app/assets/shared/</code>; các hàm đặt chữ, hình nằm trong thư viện bố cục chung <code>app/scripts/skillkit/layouts/</code>, skill nào cũng dùng được.</dd>
 <dt>Glossary</dt><dd>Danh sách tên riêng, mã sản phẩm, giá phải viết đúng. Whisper có thể nghe sai nên agent dùng danh sách này khi viết chữ.</dd>
 <dt>Agent</dt><dd>Claude Code hoặc Gemini chạy trên máy chủ, tự đọc file, chạy lệnh Python, Node, ffmpeg. Mỗi order có một phiên (session) riêng; lượt sửa tiếp đúng phiên đó nên agent nhớ những gì đã làm.</dd>
 <dt>Worker</dt><dd>Phần của server lấy order từ hàng chờ, chạy tiền xử lý, gọi agent, rồi kiểm tra kết quả (<code>app/src/worker.js</code>).</dd>

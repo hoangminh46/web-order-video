@@ -9,29 +9,29 @@ Skill dựng video ngắn showroom theo phong cách **Editorial Đỏ–Trắng�
 
 Làm theo **quy trình chung của hệ thống** tại `<SKILLKIT>/PIPELINE.md` (đường dẫn in trong `work/prep_summary.md`): đọc dữ liệu tiền xử lý, chạy `plan.py`, `preview.py`, `capcut.mjs build`, `render.mjs --draft`, tự duyệt, bàn giao. File này chỉ ghi phần riêng của BLTK-01.
 
-Đọc [references/style.md](references/style.md) và xem `references/reference_sheet.jpg` trước khi viết `work/plan.py`. File `style.md` phân rõ phần **Cố định** (font UTM-Bebas, bảng 3 màu, hộp đỏ góc vuông, bìa tĩnh 3 frame, nhịp cắt, Light Leak, SFX sạch) và phần **Linh hoạt** (6 mẫu bố cục chữ theo nội dung).
+Đọc [references/style.md](references/style.md) và xem `<SKILLKIT>/layouts/editorial_sheet.jpg` trước khi viết `work/plan.py`. File `style.md` phân rõ phần **Cố định** (font UTM-Bebas, bảng 3 màu, hộp đỏ góc vuông, bìa tĩnh 3 frame, nhịp cắt, Light Leak, SFX sạch) và phần **Linh hoạt** (6 mẫu bố cục chữ theo nội dung).
 
 ---
 
 ## Tài nguyên
 
-Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md này** (`<SKILL_DIR>`):
+`<SKILLKIT>` và `SHARED_ASSETS_DIR` in trong `work/prep_summary.md`.
 
-- `scripts/bltk01lib.py`: thư viện dựng `capcut/plan.json` chuẩn BLTK-01 — có sẵn `cover()` 3 frame, tự khử ký tự lỗi bảng mã của UTM-Bebas (`²`→`2`, `₫`→`Đ`, `°`→` DO`), tự đổi màu chữ đen/trắng theo độ sáng nền (`tone="auto"`), tự chia track và tự kiểm tra phong cách (`WARN`).
+- `<SKILLKIT>/layouts/editorial.py`: thư viện bố cục dựng `capcut/plan.json` — có sẵn `cover()` 3 frame, tự khử ký tự lỗi bảng mã của UTM-Bebas (`²`→`2`, `₫`→`Đ`, `°`→` DO`), tự đổi màu chữ đen/trắng theo độ sáng nền (`tone="auto"`), tự chia track và tự kiểm tra phong cách (`WARN`).
 - `scripts/plan_template.py`: khung `plan.py` mẫu. Bước tiền xử lý tự chép thành `work/plan.py`.
 - Dùng chung của hệ thống (`<SKILLKIT>`): `plancore.py`, `audit.py` (kiểm tra Safe-Zone, va chạm, tương phản, đè người, khoảng đen, SFX chồng), `onset.py`, `preview.py` (luôn chụp `t=0.05s` để kiểm tra bìa), `scan_zones.py` (`tone="auto"`, `best_y()`) — xem `PIPELINE.md`.
-- `assets/tpl.json`: animation chữ, transition (`Blissful Flare`, `Glare II`), color grade cho CapCut.
+- `SHARED_ASSETS_DIR/capcut/tpl.json` (thư viện tự khai báo): animation chữ, transition (`Blissful Flare`, `Glare II`), color grade cho CapCut.
 - `SHARED_ASSETS_DIR/logos/bltk_cover.png`: logo ngang trong suốt (xe đẩy đỏ `#FF3000` + chữ trắng `BANLETAIKHO.vn`) cho bìa tĩnh 3 frame đầu.
 - Font chính tại `SHARED_ASSETS_DIR/fonts/UTM-Bebas.ttf` (đứng thẳng, ALL-CAPS).
 - Nhạc nền: mặc định `"reveal"` = "Product reveal" của editor (tìm ở `SHARED_ASSETS_DIR/music/bltk/product_reveal.mp3` hoặc cache nhạc CapCut trên máy); dự phòng tại `SHARED_ASSETS_DIR/music/bltk/`: `"corporate"`, `"fashion"`, `"happy"`, `"sunshine"`.
-- Bộ SFX sạch tại `SHARED_ASSETS_DIR/sfx/bltk/`: chỉ dùng 8 khóa trong `bltk01lib.S` (`TAP`, `CLICK`, `TING`, `DING`, `CASH`, `KIRARIN`, `TWINKLE`, `SWIPE`).
+- Bộ SFX sạch tại `SHARED_ASSETS_DIR/sfx/bltk/`: chỉ dùng 8 khóa trong `editorial.S` (`TAP`, `CLICK`, `TING`, `DING`, `CASH`, `KIRARIN`, `TWINKLE`, `SWIPE`).
 
 ---
 
 ## Quy trình
 
 ### Bước 0: Chọn chất liệu & lọc take thoại
-1. Sau bước 0 của `PIPELINE.md`, đọc thêm `references/reference_sheet.jpg` và nghe kỹ `work/audio.wav` (đối chiếu `work/words.txt`). Chọn ra:
+1. Sau bước 0 của `PIPELINE.md`, đọc thêm `<SKILLKIT>/layouts/editorial_sheet.jpg` và nghe kỹ `work/audio.wav` (đối chiếu `work/words.txt`). Chọn ra:
    - **1 khung hình đẹp, sáng, rõ chủ thể/showroom nhất** làm ảnh nền cho `cover()`.
    - **2–3 shot mặt tiền / biển hiệu / toàn cảnh showroom** (nếu có trong B-roll) dành cho `outro_shots()` — **bắt buộc chọn đoạn đường thoáng, né xe máy chạy ngang và né biển số xe** (dịch điểm `src` sang đoạn sạch hoặc crop nhẹ).
    - Các góc rộng/trung/cận sạch nét để cắt nhịp nhanh thân bài.
@@ -42,7 +42,7 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 
 ### Bước 1: Viết `work/plan.py`
 
-**API cốt lõi của `bltk01lib`:**
+**API cốt lõi của `editorial`:**
 - `C(name, sec)`, `T(raw)`, `total()`, `set_aroll([(raw_a, raw_b), ...])`: đồng hồ thời gian và cắt giọng gọn.
 - **Lớp hình (phủ kín từ `0.0` tới `total()`, không hở, không chồng):**
   - `cover(file, src, top_line, red_line, show_logo=True, dark_top=False)`: **Bắt buộc** ở đầu video (`0.00–0.10s`, đúng 3 frame). `finish()` tự động đẩy shot đầu tiên và chữ Hook bắt đầu từ `0.10s` để không va chạm bìa.
@@ -67,7 +67,7 @@ Mọi đường dẫn dưới đây tính từ **thư mục chứa file SKILL.md
 **Nguyên tắc biên tập cốt lõi:**
 1. **Bìa tĩnh 3 frame + Hook đánh thẳng giây 0.1:** Mọi video đều mở bằng `cover()` 0.10s rồi vào thẳng câu hỏi / con số / giá sốc ngay `0.10s`.
 2. **Nhịp cắt sắc, chữ đi theo Ý:** Cắt B-roll nhanh `0.85–1.25s/shot` (xen kẽ rộng → cận → trung, bỏ cảnh mờ/bẩn/lặp góc liền kề). Mỗi cụm chữ chỉ **2–6 từ** và **giữ bền xuyên qua 2–4 shot (2–4s)** cho đến khi dứt ý; không nhồi phụ đề chạy từng câu.
-3. **Kỷ luật 1 font, 3 màu, 1 kiểu hộp vuông:** Chỉ UTM-Bebas đứng thẳng (không nghiêng), chỉ 3 màu của order (`WHITE`, `BLACK`, `RED` trong `bltk01lib`, mặc định `#FFFFFF`, `#000000`, `#FF3000`; người order có thể đổi trên form), hộp đỏ góc vuông `radius=0`. KHÔNG ghi mã hex trực tiếp trong `plan.py`: luôn dùng 3 hằng số này. Ưu tiên `tone="auto"` (hoặc `tone="dark"` trên gạch trắng sạch) để chữ luôn nổi sắc nét.
+3. **Kỷ luật 1 font, 3 màu, 1 kiểu hộp vuông:** Chỉ UTM-Bebas đứng thẳng (không nghiêng), chỉ 3 màu của order (`WHITE`, `BLACK`, `RED` trong `editorial`, mặc định `#FFFFFF`, `#000000`, `#FF3000`; người order có thể đổi trên form), hộp đỏ góc vuông `radius=0`. KHÔNG ghi mã hex trực tiếp trong `plan.py`: luôn dùng 3 hằng số này. Ưu tiên `tone="auto"` (hoặc `tone="dark"` trên gạch trắng sạch) để chữ luôn nổi sắc nét.
 4. **Transition & SFX tối giản, hiện đại:** ~90% cắt thẳng; chỉ đặt `transition="light-leak"` ở **3–4 mốc chuyển hồi** (`Hook → Body`, 1–2 lần chuyển mục lớn trong Body, và **bắt buộc ở `CTA → Outro`**). SFX khoảng 1 tiếng mỗi `2.5–3.5s`, chỉ đặt lúc đổi cụm chữ và chuyển hồi — không dùng âm thanh hoạt hình/boxing/glitch; `FIRE_WHOOSH` tối đa 1 lần.
 5. **Outro mặt tiền sạch chữ, sạch xe & riêng tư:** Phần đọc tên thương hiệu + địa chỉ cuối bài dùng `outro_shots()` với 2–3 cảnh mặt tiền/biển hiệu/showroom, **không chèn chữ đè lên**, và chủ động chọn `src` né xe máy chạy ngang lẫn biển số xe.
 6. **Cảnh báo riêng của BLTK-01** khi chạy `plan.py` (sửa hết): `NO COVER`, `LONG SHOT`, `TEXT ON OUTRO`, `NO TRANSITION`, `TOO MANY TRANSITIONS`, `FEW SFX`, `TOO MANY SFX`, `OFF-STYLE ...`, cùng bộ kiểm tra chung của hệ thống (`audit.py` + `PAUSE`/`OFF-BEAT`).

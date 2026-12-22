@@ -341,7 +341,7 @@ export function buildPrompt(order, files, outputDir, options = {}) {
     : '';
   const hasPlanTemplate = skill && fs.existsSync(path.join(skill.dir, 'scripts', 'plan_template.py'));
   const skillFiles = hasPlanTemplate
-    ? '`SKILL.md`, `references/style.md`, `scripts/plan_template.py` và chữ ký hàm của thư viện trong `scripts/` của skill'
+    ? '`SKILL.md`, `references/style.md`, `scripts/plan_template.py` và chữ ký hàm của thư viện bố cục mà khung đó import (`layouts/` trong thư mục của quy trình chung)'
     : skill ? '`SKILL.md`, `references/style.md` và `references/draft_analysis.json`'
       : '`SKILL.md`, `references/style.md` và `scripts/plan_template.py` của style bạn chọn (chép khung này thành `work/plan.py`, đổi `__SCRIPTS__` thành đường dẫn thư mục `scripts` của style đó)';
   const motionDoc = order?.motion_graphics ? `, chuẩn hoạt họa \`${MOTION_GUIDE}\`` : '';

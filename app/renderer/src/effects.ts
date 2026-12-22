@@ -282,7 +282,7 @@ export const overlayAnim = (item: Item, lt: number, tpl: TplMeta): AnimState => 
 export const resolveGrade = (spec: boolean | Grade | undefined, tplGrade: Grade): Grade | null => {
   if (!spec) return null;
   if (spec === true) return Object.keys(tplGrade).length ? { ...tplGrade } : null;
-  return { ...tplGrade, ...spec };
+  return { ...spec }; // only what the plan says, as capcut.js builds it
 };
 
 // Values are CapCut's slider units (about -1..1). brightness/contrast/saturation/temperature map as in

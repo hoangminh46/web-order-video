@@ -7,11 +7,8 @@ Provides everything identical across skills:
   - Track lane splitting, SFX/BGM/B-roll/image item builders, lightweight Plan builder
   - Shared pause audit, plan.json visual/layout audit, audio mastering & warning report
 
-A skill's own lib starts with:
-    sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or <app>/scripts/skillkit)
-    from plancore import *
-and adds only its style identity (fonts, palette, SFX/BGM map, layout helpers, style rules).
-Simple / learned skills can use Plan(...) directly without a custom library.
+Ready-made layouts (red bars, poster words, glass pills, stickers...) are in layouts/, for any skill to use.
+Simple / learned skills use Plan(...) directly.
 """
 import json
 import os
@@ -34,6 +31,7 @@ _REPO_SHARED = os.path.abspath(os.path.join(KIT_DIR, "..", "..", "assets", "shar
 _ENV_SHARED = os.environ.get("SHARED_ASSETS_DIR", "").replace("\\", "/")
 SHARED_DIRS = list(dict.fromkeys(r for r in (_ENV_SHARED, _REPO_SHARED) if r and os.path.isdir(r)))
 SHARED_ASSETS = SHARED_DIRS[0] if SHARED_DIRS else _REPO_SHARED
+SHARED_TPL = f"{SHARED_ASSETS}/capcut/tpl.json"  # CapCut animations, transitions and grade every style can use
 
 def order_color(key, default):
     """Colour picked on the order form (ORDER_COLORS env JSON, set by the worker), else the skill's default."""
@@ -467,6 +465,20 @@ def run_plan_audit(plan, check_frames=True, skip_cover=True):
     return issues
 
 
+LAYOUTS = {}  # layout library (skillkit/layouts) -> fn(shots) returning its (tracks, sfx items)
+
+
+def other_layouts(owner, shots=()):
+    """What the layout libraries that do not close this plan have placed, so one video can mix their pieces."""
+    tracks, sfx = [], []
+    for name, layers in LAYOUTS.items():
+        if name != owner:
+            t, s = layers(list(shots))
+            tracks += t
+            sfx += s
+    return tracks, sfx
+
+
 def write_plan(plan, out_plan="../capcut/plan.json", audit=True, audit_opts=None):
     """Audit plan.json (if audit=True), master audio to the system standard, and write capcut/plan.json."""
     if audit:
@@ -633,7 +645,9 @@ class Plan:
             tracks.append({"type": "audio", "name": "Giọng đọc", "items": voice_a})
         tracks += lanes([clean_item(i) for i in self.images], "Đồ hoạ", "image")
         tracks += lanes([clean_item(t) for t in self.texts], "Chữ", "text")
-        tracks += sfx_lanes([clean_item(s) for s in self.sfxs], "SFX")
+        more, more_sfx = other_layouts(None, self.brolls)
+        tracks += more
+        tracks += sfx_lanes([clean_item(s) for s in self.sfxs] + more_sfx, "SFX")
         if self.bgm:
             tracks.append({"type": "audio", "name": "BGM", "music": True, "items": [self.bgm]})
 

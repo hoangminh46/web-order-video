@@ -12,10 +12,11 @@ import sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from ccdraft import capcut_closed, project_dir
-from planlib import FONTS
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from layouts.glass import FONTS, LOGO  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")
-HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument("--project", default="order")
 ap.add_argument("--raw", type=float, required=True, help="raw time of the frame, on the clock of audio.wav")
@@ -39,7 +40,7 @@ def paste(path, w, cx, cy):
     bg.alpha_composite(im, (cx - im.width // 2, cy - im.height // 2))
 
 
-paste(os.path.join(HERE, "..", "assets", "el", "logo.png"), 441, 540, 133)
+paste(LOGO, 441, 540, 133)
 paste(args.image, args.img_w, 540, args.img_y)
 
 

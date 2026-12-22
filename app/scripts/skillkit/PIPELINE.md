@@ -11,7 +11,7 @@ Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ
 ## Công cụ dùng chung (trong `<SKILLKIT>`)
 - `plancore.py`: phần chung mà mọi skill nhập vào (`from plancore import *`). Gồm:
   - đồng hồ thời gian: `C(clip, giây)` đổi sang giây gốc, `T(raw)` đổi giây gốc sang giây timeline, `total()`, `set_aroll(rows)`, `source_of()`, `is_voice()`;
-  - tìm tài nguyên và font: trước tiên trong `assets/` của skill, sau đó trong kho dùng chung `SHARED_ASSETS_DIR` (`fonts/`, `music/`, `sfx/`, `models/`);
+  - tìm tài nguyên và font: trong kho dùng chung `SHARED_ASSETS_DIR` (`fonts/`, `music/`, `sfx/`, `logos/`, `stickers/`, `overlays/`, `capcut/tpl.json`); skill học từ project mẫu có thêm `assets/` riêng, được tìm trước;
   - đo cỡ chữ & hộp chữ chuẩn CapCut: `capcut_font_scale()`, `capcut_font()`, `text_width()`, `fit_text_size()`, `text_box()`, `image_box()`, `image_size()`;
   - `probe()` dùng ffprobe, `lanes()` tách các item chồng giờ ra nhiều track, cùng helper dựng item chung (`make_broll_item()`, `make_image_item()`, `make_sfx_item()`, `make_music_item()`, `push_keyframes()`);
   - lớp `Plan`: khung dựng gọn cho skill mới hoặc skill học từ CapCut (không cần tự viết thư viện riêng);
@@ -21,7 +21,12 @@ Mọi skill đều đi theo quy trình này. `SKILL.md` của từng skill chỉ
 - `preview.py`: vẽ ảnh tĩnh `preview_*.jpg` của `capcut/plan.json` trên khung hình thật, kèm vạch Safe-Zone (`y=285..1620`, cột nút bấm bên phải `x>945`). Vì đọc `plan.json`, ảnh này cũng thấy các chỗ người dùng đã sửa trên web.
 - `scan_zones.py`: đo độ sáng, vùng trống và vị trí người nói trên khung hình thật, để chọn chỗ đặt chữ và kiểm tra độ tương phản.
 - `fetch_asset.py`: tải ảnh sản phẩm / sticker từ internet qua `https` vào `work/assets/web/` và ghi nguồn vào `sources.csv` (dùng cho skill bật `allowWebImages: true`).
-- `extract_motion.py`: bổ sung animation chữ và transition từ các project CapCut trên máy vào `assets/tpl.json` của một skill (`--tpl <skill_dir>/assets/tpl.json`). Chỉ chạy khi người dùng yêu cầu.
+- `layouts/`: thư viện bố cục dùng chung, style nào cũng gọi được. Đọc chữ ký hàm trong file trước khi dùng.
+  - `editorial.py` (ảnh mẫu: `editorial_sheet.jpg`): hộp đỏ góc vuông `bar`, hai tầng `stack`, một hàng `inline`, chữ trần tự đổi đen/trắng `clean`, con số mở đầu `hook_number`, chữ kiểu poster `poster_words` / `poster_stat` / `poster_spec`, bìa 3 frame `cover`, `montage`, `outro_shots`.
+  - `glass.py`: phụ đề `sub`, từ khoá `title`, `sticker`, viên kính `pill`, thẻ kính `card`, gạch bỏ `strike`, ảnh sản phẩm `product`, bìa có người nói `cover`.
+  - Dùng một bộ: `from layouts.editorial import *` và kết thúc bằng `finish()` của bộ đó.
+  - Trộn: giữ `finish()` của bộ chính (hoặc của `Plan`), thêm `from layouts import glass` rồi gọi `glass.pill(...)`. Từ bộ phụ chỉ lấy các mảnh chữ, sticker, kính và SFX; bìa, B-roll, nhạc dùng của bộ chính. Bộ phụ cần template chung (`SHARED_TPL`).
+- `extract_motion.py`: bổ sung animation chữ và transition từ các project CapCut trên máy vào mẫu hiệu ứng chung (`--tpl <SHARED_ASSETS_DIR>/capcut/tpl.json`). Chỉ chạy khi người dùng yêu cầu.
 
 ## Bước 0: Đọc dữ liệu tiền xử lý
 Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip nối liền, là đồng hồ gốc của cả bản dựng), `transcript.json` (Whisper, kèm `onset_s → onset_e` ở ngưỡng -35 dB), `sheet_*.jpg`, `broll/catalog.json`, `broll/quality.json`, `broll/sheet_*.jpg` và `broll/strip_*.jpg`. Nếu skill có `scripts/plan_template.py` thì hệ thống cũng đã chép nó thành `work/plan.py`.
@@ -74,13 +79,6 @@ Báo cáo theo mẫu trong prompt. Nêu:
   - `skill.json`;
   - `SKILL.md`: chỉ phần riêng, và trỏ về file này cho quy trình;
   - `references/style.md`: phần Cố định và phần Linh hoạt của phong cách;
-  - `assets/`: `tpl.json`, logo, SFX và nhạc riêng. Tài nguyên dùng chung để trong kho dùng chung, không chép vào skill;
-  - `scripts/plan_template.py` (dùng thẳng `plancore.Plan` nếu skill đơn giản, hoặc thêm `scripts/<thư viện>.py` chỉ khi skill có bố cục/hiệu ứng riêng).
-- Thư viện của skill mở đầu bằng:
-  ```python
-  HERE = os.path.dirname(os.path.abspath(__file__))
-  sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or os.path.join(HERE, "..", "..", "..", "scripts", "skillkit"))
-  from plancore import *
-  ```
-  Sau đó thư viện chỉ thêm font, SFX, nhạc, các bố cục chữ/hình đặc trưng và quy tắc kỷ luật riêng của phong cách đó. `finish()` gọi `pause_audit()`, `write_plan()` (tự chạy `audit.py` + `audio_master.py`) và `report()`.
+  - `scripts/plan_template.py`: khung `plan.py`, gọi `plancore.Plan` hoặc một bộ trong `layouts/`.
+- Tài nguyên (logo, sticker, font, nhạc, SFX, mẫu hiệu ứng) để trong `SHARED_ASSETS_DIR`, không để trong skill. Bố cục mới thì thêm vào `layouts/`, không viết thư viện riêng trong skill.
 - Không chép lại vào skill những gì đã có ở đây: đồng hồ thời gian, tìm font, đo cỡ chữ, ffprobe, helper SFX/BGM, `audit.py`, `onset.py`, `preview.py`, `fetch_asset.py`, `extract_motion.py`, chuẩn hoá âm thanh hay các bước tiền xử lý.

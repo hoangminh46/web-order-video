@@ -12,10 +12,11 @@ Shape:
      (stack / inline / bar / clean / poster_stat), warm 'light-leak' at major section breaks
   3) Real-footage Outro (last ~3.5-4.1 s): outro_shots() entering with 'light-leak', NO text overlay
 """
+import os
 import sys
 
-sys.path.insert(0, "__SCRIPTS__")
-from bltk01lib import *  # noqa: E402,F401,F403
+sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or os.path.join("__SCRIPTS__", "..", "..", "..", "scripts", "skillkit"))
+from layouts.editorial import *  # noqa: E402,F401,F403
 
 A = CLIPS[0]["name"]  # voice-over or main audio clip
 BR = "<B-roll folder>/"  # absolute folder of B-roll clips listed in prep_summary.md

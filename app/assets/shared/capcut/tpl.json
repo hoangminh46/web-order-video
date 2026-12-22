@@ -1,0 +1,2069 @@
+{
+ "anim": {
+  "Showing Right": {
+   "id": "18F989C3-A253-49f8-84B3-6EF606EDF4E0",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7149113362096329217",
+     "type": "in",
+     "start": 0,
+     "duration": 1966666,
+     "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7149113362096329217/6f8e0a5cd98c44b79f9ec09b0b913059",
+     "platform": "all",
+     "resource_id": "7149113362096329217",
+     "third_resource_id": "7149113362096329217",
+     "source_platform": 1,
+     "name": "Showing Right",
+     "category_id": "ruchang",
+     "category_name": "In",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202508141008567D7288F98F1BB5184E67"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Mini Zoom": {
+   "id": "6578357B-7139-4948-B1F0-43D758F39788",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6763469998330483213",
+     "type": "in",
+     "start": 0,
+     "duration": 800000,
+     "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/6763469998330483213/6f5ec0bb82bfd24a72706e2006c0e806",
+     "platform": "all",
+     "resource_id": "6763469998330483213",
+     "third_resource_id": "6763469998330483213",
+     "source_platform": 1,
+     "name": "Mini Zoom",
+     "category_id": "ruchang_fav",
+     "category_name": "Favorites",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20251202091610EE9693255554EB92846D"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Fade In": {
+   "id": "356D4BCD-7E01-47b1-A8F0-03C242CAEC56",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6724916044072227332",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/6724916044072227332/3ed092e2c06abae5644f5f12014e3020",
+     "platform": "all",
+     "resource_id": "6724916044072227332",
+     "third_resource_id": "6724916044072227332",
+     "source_platform": 1,
+     "name": "Fade In",
+     "category_id": "ruchang",
+     "category_name": "In",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202508141008567D7288F98F1BB5184E67"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Showing Up": {
+   "id": "0D444441-EC4C-4e60-A76B-A4AFF9465F3F",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7149113228788765186",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7149113228788765186/8c4b711fc99437b6b4aebf575ca3e552",
+     "platform": "all",
+     "resource_id": "7149113228788765186",
+     "third_resource_id": "7149113228788765186",
+     "source_platform": 1,
+     "name": "Showing Up",
+     "category_id": "ruchang_fav",
+     "category_name": "Favorites",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Glitch": {
+   "id": "EFB4E832-9D32-4acb-AFF7-0AD6889B3F75",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7077812383946641921",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7077812383946641921/de64c5a073e2517b8d5a07244034fc62",
+     "platform": "all",
+     "resource_id": "7077812383946641921",
+     "third_resource_id": "7077812383946641921",
+     "source_platform": 1,
+     "name": "Glitch",
+     "category_id": "ruchang_fav",
+     "category_name": "Favorites",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": {
+      "direction": "",
+      "anim_mode": "all"
+     },
+     "request_id": "20251012094408E893040E70380E8AFD37"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Enlarge Letters": {
+   "id": "F1EA0BF3-980B-435e-952D-AC6C275F66D3",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6909707735827223042",
+     "type": "loop",
+     "start": 0,
+     "duration": 1433333,
+     "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/6909707735827223042/ccd09fe5c4969b5f195099a8ec2ff418",
+     "platform": "all",
+     "resource_id": "6909707735827223042",
+     "third_resource_id": "6909707735827223042",
+     "source_platform": 1,
+     "name": "Enlarge Letters",
+     "category_id": "xunhuan",
+     "category_name": "Loop",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202510201236105159AEEAFEC667552CA7"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Rõ dần": {
+   "id": "4D9C9F75-6DD2-425f-8D1A-67EFE3584A14",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6798320778182922760",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6798320778182922760/883ad04bd79b502aaa55b5d9b87175ea",
+     "platform": "all",
+     "resource_id": "6798320778182922760",
+     "third_resource_id": "6798320778182922760",
+     "source_platform": 1,
+     "name": "Rõ dần",
+     "category_id": "2037708273",
+     "category_name": "Trending-1",
+     "panel": "video",
+     "material_type": "video",
+     "anim_adjust_params": null,
+     "request_id": "20261104092321DC2F9D6364001075C652"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Thu nhỏ": {
+   "id": "0AE17329-8192-44fe-8258-D72BBABAA3B0",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6798332584276267527",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6798332584276267527/0c736f993d36a7b1ef00cc73d2ba656f",
+     "platform": "all",
+     "resource_id": "6798332584276267527",
+     "third_resource_id": "6798332584276267527",
+     "source_platform": 1,
+     "name": "Thu nhỏ",
+     "category_id": "2037708275",
+     "category_name": "Basic-1",
+     "panel": "video",
+     "material_type": "video",
+     "anim_adjust_params": null,
+     "request_id": "20261104092323A3BC2140BD35FA7BF2A5"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Mờ hiện ra": {
+   "id": "6BD5D02C-9CEF-4434-89A5-4AF1CB700C16",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7646371244257955092",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7646371244257955092/e6884981e7717e8d2951063ad1eadbdb",
+     "platform": "all",
+     "resource_id": "7646371244257955092",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Mờ hiện ra",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261104015315000000000000852803A"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Hiện sang phải": {
+   "id": "0AE1A747-71D5-456a-80F0-10CACAF76046",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7095603601355051521",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7095603601355051521/f83eb09e4eebd66587abf023688739a5",
+     "platform": "all",
+     "resource_id": "7095603601355051521",
+     "third_resource_id": "7095603601355051521",
+     "source_platform": 1,
+     "name": "Hiện sang phải",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202611040329480000000000007398F29"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Rung": {
+   "id": "AB5FDA0E-5A4A-4b9e-B7C9-77894224A336",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6790246693674684942",
+     "type": "loop",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6790246693674684942/383dabd75d7fe7985d990ebb34d63732",
+     "platform": "all",
+     "resource_id": "6790246693674684942",
+     "third_resource_id": "6790246693674684942",
+     "source_platform": 1,
+     "name": "Rung",
+     "category_id": "xunhuan",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202611040331550000000000007627F6E"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Chân trời hy vọng": {
+   "id": "4ACB1742-B60C-4bfd-A38C-2785CEC027BE",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7545755686286658832",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7545755686286658832/31eb90411262f667bd56a9e08497ed1b",
+     "platform": "all",
+     "resource_id": "7545755686286658832",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Chân trời hy vọng",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261104015315000000000000852803A"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Gõ con trỏ": {
+   "id": "E48F10F7-F37C-4d69-A0A4-FD4BB3079FA3",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7208392434831593985",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7208392434831593985/12196518b89652860631d196d19b6f45",
+     "platform": "all",
+     "resource_id": "7208392434831593985",
+     "third_resource_id": "7208392434831593985",
+     "source_platform": 1,
+     "name": "Gõ con trỏ",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202611040325540000000000005792E32"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Tiếng nhảy lên xuống": {
+   "id": "BB53F3B5-90B9-4b3f-9530-72C29F77D69F",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6873386210002211330",
+     "type": "in",
+     "start": 0,
+     "duration": 499999,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6873386210002211330/cbc371fed78af934a95433cef2923b96",
+     "platform": "all",
+     "resource_id": "6873386210002211330",
+     "third_resource_id": "6873386210002211330",
+     "source_platform": 1,
+     "name": "Tiếng nhảy lên xuống",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261104015315000000000000852803A"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Tiếp xúc bên phải": {
+   "id": "EC4F8F6E-9C16-4d24-8027-DF259DB773FA",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7149113362096329217",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7149113362096329217/6f8e0a5cd98c44b79f9ec09b0b913059",
+     "platform": "all",
+     "resource_id": "7149113362096329217",
+     "third_resource_id": "7149113362096329217",
+     "source_platform": 1,
+     "name": "Tiếp xúc bên phải",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261104015315000000000000852803A"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Trượt lên": {
+   "id": "3699AA08-99AB-4815-AAB1-B33E7BA57585",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6763470111253729803",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6763470111253729803/7369b47c2bd5267948b0422f69f686c0",
+     "platform": "all",
+     "resource_id": "6763470111253729803",
+     "third_resource_id": "6763470111253729803",
+     "source_platform": 1,
+     "name": "Trượt lên",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261104015315000000000000852803A"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Rơi hiện ra": {
+   "id": "10DF2D49-3386-445e-98C5-2E2D125CF909",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7641262377048050965",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7641262377048050965/34403b2f2392f78d04c6aadd0c4f82ab",
+     "platform": "all",
+     "resource_id": "7641262377048050965",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Rơi hiện ra",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261104015315000000000000852803A"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Chữ rõ dần": {
+   "id": "7361AD45-5FEE-4083-86B2-EF5C0ECBCE33",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7646374401700678932",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7646374401700678932/845082fbd478ca0927e81cd9b4052bba",
+     "platform": "all",
+     "resource_id": "7646374401700678932",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Chữ rõ dần",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202608290724190000000000003469242"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Bật lên": {
+   "id": "9B91C778-E4B2-409e-A12F-55409760BF64",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7145435451946439170",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7145435451946439170/28d9145ead32c23742082a37e511370e",
+     "platform": "all",
+     "resource_id": "7145435451946439170",
+     "third_resource_id": "7145435451946439170",
+     "source_platform": 1,
+     "name": "Bật lên",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Mờ dâng hiện ra": {
+   "id": "E194E680-371C-484b-A278-511FEAF2DD0B",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7629344963611872528",
+     "type": "in",
+     "start": 0,
+     "duration": 300000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7629344963611872528/e890c356eb0cbe2263ea43d827b57fc1",
+     "platform": "all",
+     "resource_id": "7629344963611872528",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Mờ dâng hiện ra",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Thu nhỏ 2": {
+   "id": "B970D0BF-29FE-4c20-B6D7-807390A5AD1B",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7054480742507614722",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7054480742507614722/d57145a34871f239c1512d7c748e3131",
+     "platform": "all",
+     "resource_id": "7054480742507614722",
+     "third_resource_id": "7054480742507614722",
+     "source_platform": 1,
+     "name": "Thu nhỏ 2",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": {
+      "direction": "",
+      "anim_mode": "all"
+     },
+     "request_id": "202609050840000000000000001690BF4"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Hiện ra": {
+   "id": "D39AC429-9BAC-47bd-BA33-066439DB581A",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7646374527571725576",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7646374527571725576/1eb977d0ddf386418fe415f5bd1d2af5",
+     "platform": "all",
+     "resource_id": "7646374527571725576",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Hiện ra",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Phóng to": {
+   "id": "30929997-807D-44e5-A2CB-B78EBEC7520A",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6724919499042066958",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6724919499042066958/43a8026720374e330daf7b70a91ac7ce",
+     "platform": "all",
+     "resource_id": "6724919499042066958",
+     "third_resource_id": "6724919499042066958",
+     "source_platform": 1,
+     "name": "Phóng to",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Con trỏ tia sáng": {
+   "id": "53EDCF94-FDBB-4bef-9E06-85D42BE6555D",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7605320190288465169",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7605320190288465169/d842b7c8ca599e22f87d293cdea2a4af",
+     "platform": "all",
+     "resource_id": "7605320190288465169",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Con trỏ tia sáng",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20260831044303000000000000306E5DA"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Ánh sao": {
+   "id": "14CA5955-3DB9-42fb-9A26-F013130514AC",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7309782178110378498",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7309782178110378498/c439b2807afc07fb93dbdbd927e9470f",
+     "platform": "all",
+     "resource_id": "7309782178110378498",
+     "third_resource_id": "7309782178110378498",
+     "source_platform": 1,
+     "name": "Ánh sao",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202609050840000000000000001690BF4"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Lấp lánh nảy": {
+   "id": "0EEEC99D-D54E-4c92-9962-D2289FB251C0",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7532804323454094609",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7532804323454094609/dd020aa5fac2403242394fc473fbc3e4",
+     "platform": "all",
+     "resource_id": "7532804323454094609",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Lấp lánh nảy",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202609050840000000000000001690BF4"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Lật!": {
+   "id": "D01DE66F-A13A-4ef7-808C-F78EAE918D8B",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7221379732166676993",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7221379732166676993/c863f3afe0d73cccc19188d6313b1dae",
+     "platform": "all",
+     "resource_id": "7221379732166676993",
+     "third_resource_id": "7221379732166676993",
+     "source_platform": 1,
+     "name": "Lật!",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Chữ bật vào": {
+   "id": "6A9473E1-7459-4825-8C93-16FA636C4B96",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7648939575590538516",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7648939575590538516/7ada33a606f05da622f5d1e928bcbab9",
+     "platform": "all",
+     "resource_id": "7648939575590538516",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Chữ bật vào",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202609050840000000000000001690BF4"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Hé lộ hiện dần": {
+   "id": "5DCFEC46-60A8-417f-81b0-2e017dc1a425",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7594977265352576272",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7594977265352576272/9534972dc6cc04bdc170990a9dbac9d2",
+     "platform": "all",
+     "resource_id": "7594977265352576272",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Hé lộ hiện dần",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202609220920120000000000002301068"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Bật ra": {
+   "id": "5E80C957-083E-40fc-9927-3CE59E2FAD15",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7648937452383587604",
+     "type": "in",
+     "start": 0,
+     "duration": 499999,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7648937452383587604/aff3f6955e998dd31c5bb34051675df3",
+     "platform": "all",
+     "resource_id": "7648937452383587604",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Bật ra",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Nhảy nhẹ": {
+   "id": "B56F0AC8-CF8E-46e9-9877-59859E880589",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7563492361758690577",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7563492361758690577/de0c512c1d5b2b33eacdb1761686af35",
+     "platform": "all",
+     "resource_id": "7563492361758690577",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Nhảy nhẹ",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202609050840000000000000001690BF4"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Vuốt để nhập": {
+   "id": "26D3B05B-B111-4403-B594-9D6843C9699E",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7545724207062076673",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7545724207062076673/b3416ddb3a46e4ab5949302e5d892838",
+     "platform": "all",
+     "resource_id": "7545724207062076673",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Vuốt để nhập",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20260831044303000000000000306E5DA"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Tiếp xúc xuống": {
+   "id": "96EC0248-95D9-4f08-8F69-6C7F13A97F6A",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7149113292747706881",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7149113292747706881/a7b05a11c6bdc7010cc4dc7f1d276407",
+     "platform": "all",
+     "resource_id": "7149113292747706881",
+     "third_resource_id": "7149113292747706881",
+     "source_platform": 1,
+     "name": "Tiếp xúc xuống",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Lắc lư": {
+   "id": "D358591B-3A87-4155-8533-29B136A5528B",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7095603439912096258",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7095603439912096258/d9099a94194f6a60366a2115ecca7646",
+     "platform": "all",
+     "resource_id": "7095603439912096258",
+     "third_resource_id": "7095603439912096258",
+     "source_platform": 1,
+     "name": "Lắc lư",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "2026100813463000000000000019900C0"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Cuộn vào": {
+   "id": "32EC2220-A6E2-4df4-9FEE-FC88C2B4E07A",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7037027812351414786",
+     "type": "in",
+     "start": 0,
+     "duration": 1000000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7037027812351414786/c877f5d0bb23720b302244e7e9b9f0bc",
+     "platform": "all",
+     "resource_id": "7037027812351414786",
+     "third_resource_id": "7037027812351414786",
+     "source_platform": 1,
+     "name": "Cuộn vào",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "2026100603525000000000000010607F2"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Hình chiếu đập thẳng": {
+   "id": "4D46DA13-469E-450e-97F6-11E0F9CE9A26",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7537613697506708737",
+     "type": "in",
+     "start": 0,
+     "duration": 450000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7537613697506708737/3d4754c4ae81e6e2e326fd0bc64e0364",
+     "platform": "all",
+     "resource_id": "7537613697506708737",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Hình chiếu đập thẳng",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202610061147349A10E196AD2E718A97D3"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Cú bắn sao trời": {
+   "id": "89F52346-CA2D-4f88-A705-6F123EC00528",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7642399824804842773",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7642399824804842773/6821123ed4fc1231b233a327cccba2c3",
+     "platform": "all",
+     "resource_id": "7642399824804842773",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Cú bắn sao trời",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "2026100813463000000000000019900C0"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Tiếp xúc bên trái": {
+   "id": "57001873-37C2-4abe-87D8-902C80512549",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7149113444279521793",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7149113444279521793/b4119cf3405c71bc556e1c5562e22d01",
+     "platform": "all",
+     "resource_id": "7149113444279521793",
+     "third_resource_id": "7149113444279521793",
+     "source_platform": 1,
+     "name": "Tiếp xúc bên trái",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20260831045319000000000000174AB40"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Nhảy ra bất ngờ": {
+   "id": "035B4125-3EBD-4487-86E2-2184283CE1B6",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7591555724346412305",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7591555724346412305/143d7c91338be1097a4f96af508d11d0",
+     "platform": "all",
+     "resource_id": "7591555724346412305",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Nhảy ra bất ngờ",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202610080910310000000000006761D4F"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Trồi lên và sát lại gần nhau": {
+   "id": "C63F06A9-1FAF-493e-8E2C-81D0CA08AFDB",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7513832991924276497",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7513832991924276497/a4cfe91e8c2645e06dd3ccba15030e62",
+     "platform": "all",
+     "resource_id": "7513832991924276497",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Trồi lên và sát lại gần nhau",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Lên trên": {
+   "id": "23B4FF6E-3A5F-472f-BCE5-782CBA99C2B1",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7149113228788765186",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7149113228788765186/8c4b711fc99437b6b4aebf575ca3e552",
+     "platform": "all",
+     "resource_id": "7149113228788765186",
+     "third_resource_id": "7149113228788765186",
+     "source_platform": 1,
+     "name": "Lên trên",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Lật nguyên văn": {
+   "id": "A1FAE342-41E3-4d33-B38B-FA51BEB0C336",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7131932337893282306",
+     "type": "in",
+     "start": 0,
+     "duration": 650000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7131932337893282306/cdf2df541dea807f4bcb29ede73dd766",
+     "platform": "all",
+     "resource_id": "7131932337893282306",
+     "third_resource_id": "7131932337893282306",
+     "source_platform": 1,
+     "name": "Lật nguyên văn",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202610060354010000000000003279CE4"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Máy chữ": {
+   "id": "2DF5222E-BB9F-4649-8B59-0E8D314B367D",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7210980292243231233",
+     "type": "in",
+     "start": 0,
+     "duration": 1133333,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7210980292243231233/6828d67634e66ace1e76c4eb7cc2f8e6",
+     "platform": "all",
+     "resource_id": "7210980292243231233",
+     "third_resource_id": "7210980292243231233",
+     "source_platform": 1,
+     "name": "Máy chữ",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261009140935000000000000591836F"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Gộp bên phải": {
+   "id": "856882B2-F14F-483f-96F2-A773805A8ECB",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7145435431297880577",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7145435431297880577/5a78f1024ecdc9a6b69220eac58a0963",
+     "platform": "all",
+     "resource_id": "7145435431297880577",
+     "third_resource_id": "7145435431297880577",
+     "source_platform": 1,
+     "name": "Gộp bên phải",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261102052127000000000000229C73A"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Sóng âm": {
+   "id": "56282480-F37C-4364-ACB7-DE566E863AB4",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7287805011394826754",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7287805011394826754/021eff18cacc32cf4d5624691d45a2ad",
+     "platform": "all",
+     "resource_id": "7287805011394826754",
+     "third_resource_id": "7287805011394826754",
+     "source_platform": 1,
+     "name": "Sóng âm",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261008135808000000000000197C784"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Nhấn mạnh ngôi sao": {
+   "id": "381D6D0F-EC1A-4da6-A66C-847A7FFA3CBC",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7642630139913735432",
+     "type": "in",
+     "start": 0,
+     "duration": 400000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7642630139913735432/32d83c72522fa4cc28ff9b06407d6468",
+     "platform": "all",
+     "resource_id": "7642630139913735432",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Nhấn mạnh ngôi sao",
+     "category_id": "ruchang_fav",
+     "category_name": "Yêu thích",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Tuyết rung": {
+   "id": "AEA4FAE5-C3E7-4acc-876D-6D79C910053B",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7314643432931070466",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7314643432931070466/97143588ed12379ba6f84fa96f796e1e",
+     "platform": "all",
+     "resource_id": "7314643432931070466",
+     "third_resource_id": "7314643432931070466",
+     "source_platform": 1,
+     "name": "Tuyết rung",
+     "category_id": "ruchang_fav",
+     "category_name": "Yêu thích",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Đèn điện": {
+   "id": "C5E65BF6-F9E2-462c-BED8-5DD4CBE7B27B",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7298602064530117122",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7298602064530117122/04055d0e0520eb74c7047073e98fcf9a",
+     "platform": "all",
+     "resource_id": "7298602064530117122",
+     "third_resource_id": "7298602064530117122",
+     "source_platform": 1,
+     "name": "Đèn điện",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261102052733000000000000680B225"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Mở bung hiện vào": {
+   "id": "660B6C15-2ED8-43d9-83B7-07553916B32F",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7646374531367521557",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7646374531367521557/062f174366bb7e5a118b40ae3d3489cc",
+     "platform": "all",
+     "resource_id": "7646374531367521557",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Mở bung hiện vào",
+     "category_id": "ruchang_fav",
+     "category_name": "Yêu thích",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202611020521540000000000008781F54"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Nút mũi tên": {
+   "id": "A33CA765-0F4D-4071-A9D1-2F7990C6D254",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7672619116187897106",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7672619116187897106/9006444b19e5d6baf4bff818c3e58804",
+     "platform": "all",
+     "resource_id": "7672619116187897106",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Nút mũi tên",
+     "category_id": "ruchang_fav",
+     "category_name": "Yêu thích",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Kéo để chọn": {
+   "id": "A76169BE-6795-4092-ADC1-3ECC466CDCD7",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7698597459722816775",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7698597459722816775/a29cea64ec9bcef8fc0cd5ecb93efee0",
+     "platform": "all",
+     "resource_id": "7698597459722816775",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Kéo để chọn",
+     "category_id": "ruchang_fav",
+     "category_name": "Yêu thích",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Căn tỷ lệ xoay hộp": {
+   "id": "BB6C14AD-38DD-44f1-B09A-85C3DEB7E568",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7680448969079573773",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7680448969079573773/38c42c15e25505b972dd6cbfb614432a",
+     "platform": "all",
+     "resource_id": "7680448969079573773",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Căn tỷ lệ xoay hộp",
+     "category_id": "ruchang_fav",
+     "category_name": "Yêu thích",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Trượt xuống": {
+   "id": "ABD2A411-1908-40ec-95ED-8327EABAA263",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "6724921985282871816",
+     "type": "in",
+     "start": 0,
+     "duration": 750000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6724921985282871816/4ef6c5a0fc93b203e40cb38c8bbdd7bb",
+     "platform": "all",
+     "resource_id": "6724921985282871816",
+     "third_resource_id": "6724921985282871816",
+     "source_platform": 1,
+     "name": "Trượt xuống",
+     "category_id": "ruchang",
+     "category_name": "text",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "20261102052120000000000000271F99E"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Phóng to hộp văn bản": {
+   "id": "445BFB30-E822-46e6-A86D-A5883A51D6FC",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7663017577299414286",
+     "type": "in",
+     "start": 0,
+     "duration": 500000,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7663017577299414286/96f59eb8f431b4dd6366a1eecb4a15a2",
+     "platform": "all",
+     "resource_id": "7663017577299414286",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Phóng to hộp văn bản",
+     "category_id": "ruchang_fav",
+     "category_name": "Yêu thích",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": "202611021036379037A39723305B86AF9A"
+    }
+   ],
+   "multi_language_current": "none"
+  },
+  "Trượt sao": {
+   "id": "1F82AF01-A709-4e79-9C5D-4EF8348F17CB",
+   "type": "sticker_animation",
+   "animations": [
+    {
+     "id": "7641229042426924289",
+     "type": "in",
+     "start": 0,
+     "duration": 499999,
+     "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7641229042426924289/cc42ad4f3aaab3a95d330388c4c1decd",
+     "platform": "all",
+     "resource_id": "7641229042426924289",
+     "third_resource_id": "0",
+     "source_platform": 1,
+     "name": "Trượt sao",
+     "category_id": "ruchang_fav",
+     "category_name": "Yêu thích",
+     "panel": "",
+     "material_type": "sticker",
+     "anim_adjust_params": null,
+     "request_id": ""
+    }
+   ],
+   "multi_language_current": "none"
+  }
+ },
+ "trans": {
+  "Glare II": {
+   "id": "788B2779-FF19-46ae-8728-2CD6ACD524B2",
+   "type": "transition",
+   "name": "Glare II",
+   "effect_id": "6952697917563998722",
+   "resource_id": "6952697917563998722",
+   "third_resource_id": "6952697917563998722",
+   "source_platform": 1,
+   "sub_type": 0,
+   "adjust_params": [],
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/6952697917563998722/aafb556352016d087cddd1939ada20f8",
+   "duration": 466666,
+   "is_overlap": false,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Delay Zoom": {
+   "id": "35A2BAE2-2396-4750-B63C-3B7F60B05AA2",
+   "type": "transition",
+   "name": "Delay Zoom",
+   "effect_id": "7488094700159782145",
+   "resource_id": "7488094700159782145",
+   "third_resource_id": "0",
+   "source_platform": 1,
+   "sub_type": 0,
+   "adjust_params": [],
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7488094700159782145/8f3ae25af421f026ede897c2e469449c",
+   "duration": 400000,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Corner Tear": {
+   "id": "5F88F9AD-478D-4c21-8F08-EBB1F3A8CD88",
+   "type": "transition",
+   "name": "Corner Tear",
+   "effect_id": "7548348919240019261",
+   "resource_id": "7548348919240019261",
+   "third_resource_id": "0",
+   "source_platform": 1,
+   "sub_type": 0,
+   "adjust_params": [],
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7548348919240019261/962f3aceb7f93c00429af00a80d46ecc",
+   "duration": 733333,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Snapshot": {
+   "id": "A8706659-D36C-4dda-97DC-926908F7BB72",
+   "type": "transition",
+   "name": "Snapshot",
+   "effect_id": "7351356201088586241",
+   "resource_id": "7351356201088586241",
+   "third_resource_id": "7351356201088586241",
+   "source_platform": 1,
+   "sub_type": 0,
+   "adjust_params": [],
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7351356201088586241/f2b536b7d3f17bc58e0e4957f517ece0",
+   "duration": 800000,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "20251022102758705A85059ED227292647",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Blissful Flare": {
+   "id": "816743DF-5CA1-4d52-81E2-42C225678F79",
+   "type": "transition",
+   "name": "Blissful Flare",
+   "effect_id": "7548129971328290101",
+   "resource_id": "7548129971328290101",
+   "third_resource_id": "0",
+   "source_platform": 1,
+   "sub_type": 0,
+   "adjust_params": [],
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7548129971328290101/c4f17ad4dd72af2c56bf96ffc2f0d3d3",
+   "duration": 800000,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "202510251031083D8B11F1849F4543F128",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Comparison II": {
+   "id": "E0AF696C-0860-461f-84E0-924B2E12E062",
+   "type": "transition",
+   "name": "Comparison II",
+   "effect_id": "7299460949180682754",
+   "resource_id": "7299460949180682754",
+   "third_resource_id": "7299460949180682754",
+   "source_platform": 1,
+   "sub_type": 0,
+   "adjust_params": [],
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7299460949180682754/64e8f4a060901fd4349301f97fbdd172",
+   "duration": 800000,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "202510251031083D8B11F1849F4543F128",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Color Glitch": {
+   "id": "85D3EB26-7CC7-4daa-9602-0BF19647F5A0",
+   "type": "transition",
+   "name": "Color Glitch",
+   "effect_id": "6724239785205961228",
+   "resource_id": "6724239785205961228",
+   "third_resource_id": "6724239785205961228",
+   "source_platform": 1,
+   "sub_type": 0,
+   "adjust_params": [],
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/6724239785205961228/9de90519d59e432b81c38423aa0393d7",
+   "duration": 466666,
+   "is_overlap": false,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Blown Smoke": {
+   "id": "07558731-27ED-44f8-B0BD-0D47F1A46CB2",
+   "type": "transition",
+   "name": "Blown Smoke",
+   "effect_id": "7540581074934467893",
+   "resource_id": "7540581074934467893",
+   "third_resource_id": "0",
+   "source_platform": 1,
+   "sub_type": 0,
+   "adjust_params": [],
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7540581074934467893/09be459c172b7fec743ba01206786197",
+   "duration": 866666,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "202510120944084B5565FA387B64986720",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Right Flip": {
+   "id": "D6C10611-0ECF-45eb-B226-427B0CF3CD38",
+   "type": "transition",
+   "name": "Right Flip",
+   "effect_id": "7525323882941762869",
+   "resource_id": "7525323882941762869",
+   "third_resource_id": "0",
+   "source_platform": 1,
+   "sub_type": 0,
+   "adjust_params": [],
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7525323882941762869/923db2f70943b16946c945cfe742e542",
+   "duration": 666666,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Sóng bên trái": {
+   "id": "94F7ADD3-0288-4b76-8EE2-1365CD533751",
+   "type": "transition",
+   "name": "Sóng bên trái",
+   "effect_id": "6858191524312650248",
+   "resource_id": "6858191524312650248",
+   "third_resource_id": "6858191524312650248",
+   "source_platform": 1,
+   "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6858191524312650248/6b6499879310b6d29e9595799829cb15",
+   "duration": 800000,
+   "is_overlap": false,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Sóng cuộn": {
+   "id": "5A5F3FCF-83ED-4ea6-BB3A-3CE497844D7C",
+   "type": "transition",
+   "name": "Sóng cuộn",
+   "effect_id": "6858191497280360973",
+   "resource_id": "6858191497280360973",
+   "third_resource_id": "6858191497280360973",
+   "source_platform": 1,
+   "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6858191497280360973/cf9bac91349a227a6155eca9d94a8af8",
+   "duration": 500000,
+   "is_overlap": false,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Kéo vào": {
+   "id": "CC114188-FB13-4641-8CF9-23991680E92D",
+   "type": "transition",
+   "name": "Kéo vào",
+   "effect_id": "6724226861666144779",
+   "resource_id": "6724226861666144779",
+   "third_resource_id": "6724226861666144779",
+   "source_platform": 1,
+   "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6724226861666144779/4d5a316f2eae582e7d0604b47feb8c32",
+   "duration": 500000,
+   "is_overlap": false,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Camera phải": {
+   "id": "05B80FF6-A593-404f-A816-AE55F5C44BFC",
+   "type": "transition",
+   "name": "Camera phải",
+   "effect_id": "7504170649745739024",
+   "resource_id": "7504170649745739024",
+   "third_resource_id": "0",
+   "source_platform": 1,
+   "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7504170649745739024/8917169aa570c98c9e69bd1e2dea2f26",
+   "duration": 700000,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "123456",
+   "category_name": "heycan_search_transition",
+   "request_id": "20261005074942000000000000995C696",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Slide ảnh": {
+   "id": "EDFA79D3-1343-4758-ACDF-3F99ACAD9197",
+   "type": "transition",
+   "name": "Slide ảnh",
+   "effect_id": "7634435485850504469",
+   "resource_id": "7634435485850504469",
+   "third_resource_id": "0",
+   "source_platform": 1,
+   "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7634435485850504469/a84707e3a5bb9d287e5a19b55f73a186",
+   "duration": 900000,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "2037708126",
+   "category_name": "大热",
+   "request_id": "202610050749580000000000002176DA7",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Kết hợp": {
+   "id": "5559C9EA-3601-4791-A49E-E05C0A3B636D",
+   "type": "transition",
+   "name": "Kết hợp",
+   "effect_id": "6724845717472416269",
+   "resource_id": "6724845717472416269",
+   "third_resource_id": "6724845717472416269",
+   "source_platform": 1,
+   "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/6724845717472416269/7b53f4c008c4c684fccf8c7d4d46cc92",
+   "duration": 500000,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "123456",
+   "category_name": "Chuyển tiếp",
+   "request_id": "202611020601260000000000002628C8D",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Bước sang trái": {
+   "id": "03643FFE-AFE6-405e-BE23-25813B250BD2",
+   "type": "transition",
+   "name": "Bước sang trái",
+   "effect_id": "7314596142363185665",
+   "resource_id": "7314596142363185665",
+   "third_resource_id": "7314596142363185665",
+   "source_platform": 1,
+   "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7314596142363185665/fa3f7df94e7fc6a7dfaee203590aff47",
+   "duration": 800000,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "100000",
+   "category_name": "",
+   "request_id": "",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  },
+  "Hút vào": {
+   "id": "56FA6E29-9BA7-4c4c-A937-317CA799517A",
+   "type": "transition",
+   "name": "Hút vào",
+   "effect_id": "7259950322024452610",
+   "resource_id": "7259950322024452610",
+   "third_resource_id": "7259950322024452610",
+   "source_platform": 1,
+   "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7259950322024452610/476af19d13e50283042b2f2c3d59f651",
+   "duration": 966666,
+   "is_overlap": true,
+   "platform": "all",
+   "category_id": "123456",
+   "category_name": "Chuyển tiếp",
+   "request_id": "2026110703361600000000000056913ED",
+   "is_ai_transition": false,
+   "video_path": "",
+   "task_id": ""
+  }
+ },
+ "grade": {
+  "brightness": {
+   "id": "027FAE40-F9C9-4dfc-8160-E9D22389CBF2",
+   "effect_id": "7501974767453474064",
+   "resource_id": "7501974767453474064",
+   "third_resource_id": "",
+   "name": "",
+   "report_name": "",
+   "type": "brightness",
+   "sub_type": "none",
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395",
+   "value": 0.194,
+   "visible": true,
+   "item_effect_type": 0,
+   "category_id": "",
+   "category_name": "",
+   "category_key": "",
+   "sub_category_id": "",
+   "sub_category_name": "",
+   "platform": "all",
+   "apply_target_type": 0,
+   "source_platform": 1,
+   "version": "v2",
+   "adjust_params": [],
+   "time_range": null,
+   "formula_id": "",
+   "enable_skin_tone_correction": false,
+   "algorithm_artifact_path": "",
+   "intensity_key": "",
+   "face_adjust_params": [],
+   "exclusion_group": [],
+   "panel_id": "",
+   "bloom_params": null,
+   "request_id": "",
+   "color_match_info": {
+    "target_feature_path": "",
+    "source_feature_path": "",
+    "target_image_path": "",
+    "reference_id": "",
+    "reference_name": "",
+    "custom_reference_id": "",
+    "custom_target_image_path": "",
+    "custom_target_feature_path": ""
+   },
+   "multi_language_current": "",
+   "lumi_hub_path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395/lumi_hub_path",
+   "covering_relation_change": 0,
+   "beauty_face_auto_preset_id": "",
+   "beauty_body_auto_preset_id": "",
+   "beauty_face_auto_retouch_info": {
+    "face_id": [],
+    "beauty_face_auto_retouch_id": ""
+   },
+   "smart_color_mode": 0,
+   "is_from_intelligent_quality": false,
+   "transparent_params": "",
+   "is_aigc_filter": false,
+   "aigc_current_artifact_path": ""
+  },
+  "shadow": {
+   "id": "582DF41D-03A8-4c90-BF91-ED4C71E2152B",
+   "effect_id": "7501974767453474064",
+   "resource_id": "7501974767453474064",
+   "third_resource_id": "",
+   "name": "",
+   "report_name": "",
+   "type": "shadow",
+   "sub_type": "none",
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395",
+   "value": 0.076,
+   "visible": true,
+   "item_effect_type": 0,
+   "category_id": "",
+   "category_name": "",
+   "category_key": "",
+   "sub_category_id": "",
+   "sub_category_name": "",
+   "platform": "all",
+   "apply_target_type": 0,
+   "source_platform": 1,
+   "version": "v3",
+   "adjust_params": [],
+   "time_range": null,
+   "formula_id": "",
+   "enable_skin_tone_correction": false,
+   "algorithm_artifact_path": "",
+   "intensity_key": "",
+   "face_adjust_params": [],
+   "exclusion_group": [],
+   "panel_id": "",
+   "bloom_params": null,
+   "request_id": "",
+   "color_match_info": {
+    "target_feature_path": "",
+    "source_feature_path": "",
+    "target_image_path": "",
+    "reference_id": "",
+    "reference_name": "",
+    "custom_reference_id": "",
+    "custom_target_image_path": "",
+    "custom_target_feature_path": ""
+   },
+   "multi_language_current": "",
+   "lumi_hub_path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395/lumi_hub_path",
+   "covering_relation_change": 0,
+   "beauty_face_auto_preset_id": "",
+   "beauty_body_auto_preset_id": "",
+   "beauty_face_auto_retouch_info": {
+    "face_id": [],
+    "beauty_face_auto_retouch_id": ""
+   },
+   "smart_color_mode": 0,
+   "is_from_intelligent_quality": false,
+   "transparent_params": "",
+   "is_aigc_filter": false,
+   "aigc_current_artifact_path": ""
+  },
+  "black": {
+   "id": "85666310-8DA6-41aa-B8F1-AB47699C4E49",
+   "effect_id": "7501974767453474064",
+   "resource_id": "7501974767453474064",
+   "third_resource_id": "",
+   "name": "",
+   "report_name": "",
+   "type": "black",
+   "sub_type": "none",
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395",
+   "value": -0.04,
+   "visible": true,
+   "item_effect_type": 0,
+   "category_id": "",
+   "category_name": "",
+   "category_key": "",
+   "sub_category_id": "",
+   "sub_category_name": "",
+   "platform": "all",
+   "apply_target_type": 0,
+   "source_platform": 1,
+   "version": "",
+   "adjust_params": [],
+   "time_range": null,
+   "formula_id": "",
+   "enable_skin_tone_correction": false,
+   "algorithm_artifact_path": "",
+   "intensity_key": "",
+   "face_adjust_params": [],
+   "exclusion_group": [],
+   "panel_id": "",
+   "bloom_params": null,
+   "request_id": "",
+   "color_match_info": {
+    "target_feature_path": "",
+    "source_feature_path": "",
+    "target_image_path": "",
+    "reference_id": "",
+    "reference_name": "",
+    "custom_reference_id": "",
+    "custom_target_image_path": "",
+    "custom_target_feature_path": ""
+   },
+   "multi_language_current": "",
+   "lumi_hub_path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395/lumi_hub_path",
+   "covering_relation_change": 0,
+   "beauty_face_auto_preset_id": "",
+   "beauty_body_auto_preset_id": "",
+   "beauty_face_auto_retouch_info": {
+    "face_id": [],
+    "beauty_face_auto_retouch_id": ""
+   },
+   "smart_color_mode": 0,
+   "is_from_intelligent_quality": false,
+   "transparent_params": "",
+   "is_aigc_filter": false,
+   "aigc_current_artifact_path": ""
+  },
+  "saturation": {
+   "id": "F0891223-F86B-4a4d-80C5-BB8C39C06172",
+   "effect_id": "7501974767453474064",
+   "resource_id": "7501974767453474064",
+   "third_resource_id": "",
+   "name": "",
+   "report_name": "",
+   "type": "saturation",
+   "sub_type": "none",
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395",
+   "value": 0.163,
+   "visible": true,
+   "item_effect_type": 0,
+   "category_id": "",
+   "category_name": "",
+   "category_key": "",
+   "sub_category_id": "",
+   "sub_category_name": "",
+   "platform": "all",
+   "apply_target_type": 0,
+   "source_platform": 1,
+   "version": "v1",
+   "adjust_params": [],
+   "time_range": null,
+   "formula_id": "",
+   "enable_skin_tone_correction": false,
+   "algorithm_artifact_path": "",
+   "intensity_key": "",
+   "face_adjust_params": [],
+   "exclusion_group": [],
+   "panel_id": "",
+   "bloom_params": null,
+   "request_id": "",
+   "color_match_info": {
+    "target_feature_path": "",
+    "source_feature_path": "",
+    "target_image_path": "",
+    "reference_id": "",
+    "reference_name": "",
+    "custom_reference_id": "",
+    "custom_target_image_path": "",
+    "custom_target_feature_path": ""
+   },
+   "multi_language_current": "",
+   "lumi_hub_path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395/lumi_hub_path",
+   "covering_relation_change": 0,
+   "beauty_face_auto_preset_id": "",
+   "beauty_body_auto_preset_id": "",
+   "beauty_face_auto_retouch_info": {
+    "face_id": [],
+    "beauty_face_auto_retouch_id": ""
+   },
+   "smart_color_mode": 0,
+   "is_from_intelligent_quality": false,
+   "transparent_params": "",
+   "is_aigc_filter": false,
+   "aigc_current_artifact_path": ""
+  },
+  "temperature": {
+   "id": "8BD00B6B-F7A1-486a-A9B7-D2CFDD4FE285",
+   "effect_id": "7501974767453474064",
+   "resource_id": "7501974767453474064",
+   "third_resource_id": "",
+   "name": "",
+   "report_name": "",
+   "type": "temperature",
+   "sub_type": "none",
+   "path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395",
+   "value": -0.092,
+   "visible": true,
+   "item_effect_type": 0,
+   "category_id": "",
+   "category_name": "",
+   "category_key": "",
+   "sub_category_id": "",
+   "sub_category_name": "",
+   "platform": "all",
+   "apply_target_type": 0,
+   "source_platform": 1,
+   "version": "v3",
+   "adjust_params": [],
+   "time_range": null,
+   "formula_id": "",
+   "enable_skin_tone_correction": false,
+   "algorithm_artifact_path": "",
+   "intensity_key": "",
+   "face_adjust_params": [],
+   "exclusion_group": [],
+   "panel_id": "",
+   "bloom_params": null,
+   "request_id": "",
+   "color_match_info": {
+    "target_feature_path": "",
+    "source_feature_path": "",
+    "target_image_path": "",
+    "reference_id": "",
+    "reference_name": "",
+    "custom_reference_id": "",
+    "custom_target_image_path": "",
+    "custom_target_feature_path": ""
+   },
+   "multi_language_current": "",
+   "lumi_hub_path": "C:/Users/Admin/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395/lumi_hub_path",
+   "covering_relation_change": 0,
+   "beauty_face_auto_preset_id": "",
+   "beauty_body_auto_preset_id": "",
+   "beauty_face_auto_retouch_info": {
+    "face_id": [],
+    "beauty_face_auto_retouch_id": ""
+   },
+   "smart_color_mode": 0,
+   "is_from_intelligent_quality": false,
+   "transparent_params": "",
+   "is_aigc_filter": false,
+   "aigc_current_artifact_path": ""
+  },
+  "contrast": {
+   "id": "BF10B6FB-D3E7-42a3-958F-804F2555AD12",
+   "effect_id": "7501974767453474064",
+   "resource_id": "7501974767453474064",
+   "third_resource_id": "",
+   "name": "",
+   "report_name": "",
+   "type": "contrast",
+   "sub_type": "none",
+   "path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395",
+   "value": null,
+   "visible": true,
+   "item_effect_type": 0,
+   "category_id": "",
+   "category_name": "",
+   "category_key": "",
+   "sub_category_id": "",
+   "sub_category_name": "",
+   "platform": "all",
+   "apply_target_type": 0,
+   "source_platform": 1,
+   "version": "v3",
+   "adjust_params": [],
+   "time_range": null,
+   "formula_id": "",
+   "enable_skin_tone_correction": false,
+   "algorithm_artifact_path": "",
+   "intensity_key": "",
+   "face_adjust_params": [],
+   "exclusion_group": [],
+   "panel_id": "",
+   "bloom_params": null,
+   "request_id": "",
+   "color_match_info": {
+    "target_feature_path": "",
+    "source_feature_path": "",
+    "target_image_path": ""
+   },
+   "multi_language_current": "",
+   "lumi_hub_path": "C:/Users/buida/AppData/Local/CapCut/User Data/Cache/effect/7501974767453474064/20cd8db6531c21bf7e4053026d20e395/lumi_hub_path",
+   "covering_relation_change": 0,
+   "beauty_face_auto_preset_id": "",
+   "beauty_body_auto_preset_id": "",
+   "beauty_face_auto_retouch_info": {
+    "face_id": [],
+    "beauty_face_auto_retouch_id": ""
+   },
+   "smart_color_mode": 0
+  }
+ }
+}

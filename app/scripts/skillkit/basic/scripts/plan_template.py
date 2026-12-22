@@ -15,7 +15,7 @@ TEXT = order_color("text", "#FFFFFF")
 SUB_BG = order_color("sub_bg", "#000000")
 
 p = Plan(
-    template=os.path.abspath(os.path.join("__SCRIPTS__", "..", "assets", "tpl.json")),
+    template=SHARED_TPL,
     font=find_font(["Montserrat-Bold.otf"], SHARED_DIRS),
     grade=False,
     sfx_map={

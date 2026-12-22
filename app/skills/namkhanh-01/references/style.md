@@ -2,7 +2,7 @@
 
 Video mẫu: 47.4s, 1080x1920, 60 fps, quảng cáo iPhone 15 Pro Max cho shop điện thoại Nam Khánh ở Hải Phòng, một nhân viên bán hàng nói vào camera. Các con số đo từ draft của video đó. Lý do đi kèm là cách hiểu của skill, người dùng chưa nói ra, nên lý do chỉ là gợi ý còn con số mới là dữ kiện. Một quy tắc thấy ở một video là điểm xuất phát, không phải luật.
 
-Mọi tọa độ trong `planlib` tính theo pixel trên khung `1080x1920`, gốc ở góc trên–trái.
+Mọi tọa độ trong `layouts/glass.py` tính theo pixel trên khung `1080x1920`, gốc ở góc trên–trái.
 
 ---
 
@@ -10,7 +10,7 @@ Mọi tọa độ trong `planlib` tính theo pixel trên khung `1080x1920`, gố
 "Tự phong phú phong cách edit, đừng theo một khuôn mẫu, chỉ cần đúng bộ nhận diện thương hiệu." Người dùng nói câu này đầu tiên với skill GDTT, sau đó yêu cầu áp dụng cho mọi skill edit. Chỉ bộ nhận diện dưới đây là cố định. Phần còn lại của file mô tả các video đã đo: là ví dụ để biến tấu, không phải công thức để lặp lại. Hai video liền nhau không được trông như một template thay chữ. Các chỉnh sửa của chính người dùng (có ghi "của người dùng") vẫn giữ nguyên khi chúng nói về chất lượng chứ không phải bố cục của một video.
 
 **Cố định — bộ nhận diện.** Người dùng chưa liệt kê, đây là cách hiểu của skill từ video mẫu. Nếu người dùng sửa, ghi lại ở đây.
-- Logo `assets/el/logo.png` ở trên cùng suốt video (người dùng đặt lại đủ độ dài trên V11.05), và tên shop.
+- Logo `SHARED_ASSETS_DIR/logos/namkhanh.png` ở trên cùng suốt video (người dùng đặt lại đủ độ dài trên V11.05), và tên shop.
 - **SFU Futura Bold** (`font="F"`, mặc định của `title`, `pill`, `strike` và tên máy) cho từ khoá nhấn viết hoa, tên máy, chữ trong viên kính, chữ bị gạch và lời kêu gọi, như video mẫu; **SVN-Product Sans Bold** (`font="P"`) cho phụ đề, chữ mềm, con số và danh sách nhỏ; **VL-Aston-Script-Regular** (`"S"`) làm điểm nhấn. Người dùng dùng lại SFU Futura từ 2026-12-05, sau khi đã bỏ trên V11.05.
 - Giãn chữ -0.05, bóng đen mềm, và nền chữ chỉ dùng cho phụ đề (của người dùng).
 - Sticker là emoji iOS, không dùng bộ icon 3D khác (của người dùng).
@@ -21,7 +21,7 @@ Mọi tọa độ trong `planlib` tính theo pixel trên khung `1080x1920`, gố
 - Bố cục: hook sản phẩm → câu hỏi → lý do → giá là một mạch. Mở cách khác khi lời thoại gợi ý.
 - Bố cục và cỡ tiêu đề. Cặp "nhẹ rồi nặng" là một lựa chọn. Lựa chọn khác: một từ khổng lồ, chữ đặt cạnh người nói hoặc chủ thể, nửa dưới khung, cột chữ căn trái, hai từ đặt xa nhau để so sánh, một nhịp không có chữ.
 - Thiết bị đồ hoạ: viên kính, thẻ kính, vạch gạch, sticker và ảnh sản phẩm đều có thể đổi hoặc bỏ.
-- Kiểu zoom, transition và animation chữ: bất kỳ thứ gì trong `assets/tpl.json`. `<SKILLKIT>/extract_motion.py --tpl <SKILL_DIR>/assets/tpl.json` bổ sung những gì người dùng đã dùng trong các project khác. `push=(1.0, 1.1)` trên một dòng `BROLL` cho shot trôi vào hoặc ra.
+- Kiểu zoom, transition và animation chữ: bất kỳ thứ gì trong `SHARED_ASSETS_DIR/capcut/tpl.json`. `<SKILLKIT>/extract_motion.py --tpl <SHARED_ASSETS_DIR>/capcut/tpl.json` bổ sung những gì người dùng đã dùng trong các project khác. `push=(1.0, 1.1)` trên một dòng `BROLL` cho shot trôi vào hoặc ra.
 - Độ dài shot và lượng thời gian người nói xuất hiện.
 
 `finish()` in `SAME LOOK AGAIN`, `MOULD`, `ONE ANIMATION`, `FEW ANIMATIONS` và `NO MOVEMENT` khi plan rơi vào một khuôn. Ngưỡng là ước đoán, nên coi mỗi cảnh báo là lời nhắc xem lại.
@@ -83,11 +83,11 @@ Mạch là câu hỏi, lý do, bằng chứng, lời hứa, giá, inbox.
 - Grade trên mọi clip: tương phản 0.12, bão hoà 0.04.
 - Zoom người nói: scale 1.0 lên 1.2 trong 0.22–0.38s như một cú snap ở câu mở một phần, giữ, rồi lùi ra trong khoảng 0.3s. Với câu dài, đẩy chậm: 1.0 lên 1.2 trong 2.15s, hoặc từ 1.2 xuống 1.0 trong 3.5s, 1.0 lên 1.1 trong 3.6s.
 - Transition chỉ giữa các phần, gắn vào shot trước chỗ nối: "Sóng bên trái" 0.8s ra khỏi hook, "Sóng cuộn" 0.5s ra khỏi thân bài.
-- Logo: `assets/el/logo.png` giữa phía trên suốt video, y 0.862, scale 0.409 (rộng 441 px).
+- Logo: `SHARED_ASSETS_DIR/logos/namkhanh.png` giữa phía trên suốt video, y 0.862, scale 0.409 (rộng 441 px).
 
 ## 6. Chữ
 Mọi chữ giãn -0.05 và có bóng đen mềm từ template, alpha 0.45 (0.9 ở dòng kết).
-- **Safe-Zone chữ bắt buộc:** Toàn bộ hộp chữ — kể cả **chữ trên bìa 3 frame (`cover`)** — phải nằm gọn trong **`y = 285..1620px`** (mép trên khớp khung feed 4:5 `1080x1350`, mép dưới giữ `1620px`; riêng logo `assets/el/logo.png` vẫn đặt trên cùng).
+- **Safe-Zone chữ bắt buộc:** Toàn bộ hộp chữ — kể cả **chữ trên bìa 3 frame (`cover`)** — phải nằm gọn trong **`y = 285..1620px`** (mép trên khớp khung feed 4:5 `1080x1350`, mép dưới giữ `1620px`; riêng logo `SHARED_ASSETS_DIR/logos/namkhanh.png` vẫn đặt trên cùng).
 - **Nền chữ:** chỉ phụ đề có nền chữ CapCut (đen, alpha 0.4). Tiêu đề, viên kính và dòng trong thẻ tắt nền (người dùng sửa trên V10.06), dù giá trị lưu trong video mẫu đang bật.
 - **Phụ đề:** SVN-Product Sans Bold, cỡ 10, scale 1, trắng, y -0.46 (cách trên 1402 px), một dòng, tối đa 10 từ, chỉ lời đã nói. Câu mà tiêu đề đã nói trên màn hình thì không có phụ đề, như các từ trong danh sách và "INBOX NGAY".
 - **Từ khoá nhấn:** SFU Futura Bold viết hoa (người dùng dùng lại từ 2026-12-05), scale 2–3, ở nửa trên: y 0.4–0.5. "CẢ TRIỆU", "TRƯỚC KHI LÊN KỆ", "INBOX NGAY!!!".
@@ -120,7 +120,7 @@ Cặp chữ là dấu ấn: một từ nhẹ trước, rồi một từ nặng k
 - Giọng: video mẫu tách giọng trong CapCut ("Giọng hát") và tắt tiếng gốc. Skill giờ làm thay bước này: `finish()` lọc ồn, làm đều giọng thành track "Giọng A-roll" ở -14.5 LUFS và tắt tiếng gốc; nhạc và SFX cũng được đưa về mức chuẩn chung (xem SKILL.md).
 - SFX ở 0.56, gần như mọi lần xuất hiện, chọn theo nghĩa:
 
-| Khoá trong `planlib.S` | Dùng cho |
+| Khoá trong `S` | Dùng cho |
 |---|---|
 | BALL | Cú mở sản phẩm |
 | WOOSH | Chuyển phần và lần xuất hiện lớn |
@@ -145,7 +145,7 @@ Cặp chữ là dấu ấn: một từ nhẹ trước, rồi một từ nặng k
 Mọi chữ trên màn hình lấy từ lời người nói, cộng tên máy, giá và lời kêu gọi mà người nói nêu. Đây là quảng cáo có giá và lời hứa bảo hành, nên một con số sai là lỗi thật. Không bao giờ bịa số, và báo lại mọi giá và điều kiện bảo hành đã dùng.
 
 ## 11. Animation chữ lấy từ editappleui (thêm 2026-11-11)
-Chép từ `editappleui/assets/tpl.json` vào thư viện của skill. Dùng theo tên trong `anim=` như trước. Chỉ là animation vào. Cách dùng là gợi ý từ appleui và từ tên gọi, chưa thử trong phong cách này, nên kiểm tra trong CapCut. Bảy animation của appleui (Mây gió, Tia sao lấp lánh, Vũ điệu thần tiên, Đập nhịp, Độ mờ thấp, Văn bản hình tròn, Rõ dần từ giữa) bị bỏ vì file hiệu ứng không có trong cache CapCut lúc trích xuất.
+Chép từ `editappleui/assets/tpl.json` vào mẫu hiệu ứng chung. Dùng theo tên trong `anim=` như trước. Chỉ là animation vào. Cách dùng là gợi ý từ appleui và từ tên gọi, chưa thử trong phong cách này, nên kiểm tra trong CapCut. Bảy animation của appleui (Mây gió, Tia sao lấp lánh, Vũ điệu thần tiên, Đập nhịp, Độ mờ thấp, Văn bản hình tròn, Rõ dần từ giữa) bị bỏ vì file hiệu ứng không có trong cache CapCut lúc trích xuất.
 
 | Animation | Dùng cho |
 |---|---|

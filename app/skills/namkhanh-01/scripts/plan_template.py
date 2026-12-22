@@ -6,9 +6,10 @@ then run inside work/ and fix what it prints:
 Learn the calls from it; do not copy its layout, order or rhythm. The video opens on a 3-frame cover() and ends on the CTA.
 Fonts (references/style.md): title/pill/strike/product name default to SFU Futura Bold ("F"); font="P" is SVN-Product Sans Bold.
 """
+import os
 import sys
-sys.path.insert(0, "__SCRIPTS__")
-from planlib import *
+sys.path.insert(0, os.environ.get("SKILLKIT_DIR") or os.path.join("__SCRIPTS__", "..", "..", "..", "scripts", "skillkit"))
+from layouts.glass import *
 
 A, B, D = "IMG_0109.MOV", "IMG_0113.MOV", "IMG_0118.MOV"   # names from clips.json, in shooting order
 BR = "<B-roll folder>/"                                    # or full paths from broll/catalog.json

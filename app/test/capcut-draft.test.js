@@ -705,7 +705,10 @@ test('add CLI accepts images from app/assets/shared by default but still refuses
     assert.equal(ok.status, 0, ok.stderr);
     assert.match(spawnSync(process.execPath, [CLI, 'timeline', dir], { encoding: 'utf8' }).stdout, /bltk_cover\.png/);
 
-    const skillLogo = path.join(APP, 'skills', 'bltk-01', 'assets', 'el', 'logo_cover.png');
+    // Any file outside the project and the shared assets; it only has to exist.
+    const skillLogo = path.join(root, 'skills', 'x', 'assets', 'el', 'logo.png');
+    fs.mkdirSync(path.dirname(skillLogo), { recursive: true });
+    fs.copyFileSync(sharedLogo, skillLogo);
     const skillPlan = path.join(root, 'skill-plan.json');
     fs.writeFileSync(skillPlan, JSON.stringify({
       tracks: [{ type: 'image', name: 'Logo', items: [{ file: skillLogo, at: 0, dur: 0.1, x: 540, y: 130, width: 320 }] }],
@@ -769,7 +772,7 @@ test('add maps registry and project transitions/animations directly without need
   }, probe), /không có animation/);
 });
 
-test('bltk01lib resolves shared cover logo, bans BOXING_BELL, and keeps white text on dark/busy backgrounds', () => {
+test('layouts/editorial resolves shared cover logo, bans BOXING_BELL, and keeps white text on dark/busy backgrounds', () => {
   const py = fs.existsSync(path.join(APP, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python'))
     ? path.join(APP, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python')
     : (process.platform === 'win32' ? 'python' : 'python3');
@@ -777,7 +780,7 @@ test('bltk01lib resolves shared cover logo, bans BOXING_BELL, and keeps white te
   const checkCode = `
 import os, sys
 sys.path.insert(0, sys.argv[1])
-import bltk01lib as b
+import layouts.editorial as b
 
 assert b.LOGO_COVER.replace('\\\\', '/').endswith('assets/shared/logos/bltk_cover.png'), b.LOGO_COVER
 assert 'BOXING_BELL' not in b.S
@@ -822,7 +825,7 @@ assert t_clean['color']   == b.BLACK and not t_clean.get('stroke') and not t_cle
 assert t_mixed['color']   == b.WHITE and t_mixed.get('stroke'),   t_mixed
 print('OK')
 `;
-  const res = spawnSync(py, ['-c', checkCode, path.join(APP, 'skills', 'bltk-01', 'scripts')], {
+  const res = spawnSync(py, ['-c', checkCode, path.join(APP, 'scripts', 'skillkit')], {
     encoding: 'utf8',
     env: { ...process.env, PYTHONUTF8: '1', SHARED_ASSETS_DIR: path.join(APP, 'assets', 'shared') },
   });
@@ -924,12 +927,12 @@ test('apply builds a whole plan into an empty project like an order, keeps made 
     fs.writeFileSync(planFile, JSON.stringify({
       canvas: [1080, 1920],
       font: FONT,
-      template: path.join(APP, 'skills', 'bltk-01', 'assets', 'tpl.json'),
+      template: path.join(APP, 'assets', 'shared', 'capcut', 'tpl.json'),
       grade: true,
       tracks: [
         { type: 'video', name: 'A-roll', items: [{ file: clip, at: 0, dur: 2 }] },
         { type: 'image', name: 'Bìa', items: [{ file: made, at: 0, dur: 2, x: 540, y: 960, width: 1080 }] },
-        { type: 'image', name: 'Logo', items: [{ file: path.join(APP, 'skills', 'bltk-01', 'assets', 'el', 'logo_cover.png'), at: 0, dur: 2, x: 540, y: 400, width: 320 }] },
+        { type: 'image', name: 'Logo', items: [{ file: path.join(APP, 'assets', 'shared', 'logos', 'bltk_cover.png'), at: 0, dur: 2, x: 540, y: 400, width: 320 }] },
         { type: 'text', name: 'Chữ', items: [{ text: 'TIÊU ĐỀ', at: 0, dur: 2, x: 540, y: 700 }] },
       ],
     }));

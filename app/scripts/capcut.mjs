@@ -22,7 +22,7 @@ function helpText(tplPath = null) {
 plan.json (thời gian tính bằng giây, x y và size tính bằng px trên khung hình, gốc (0,0) ở góc trên-trái):
 {
   "canvas": [1080, 1920],
-  "template": "(tuỳ chọn) đường dẫn tuyệt đối tới assets/tpl.json của skill",
+  "template": "(tuỳ chọn) đường dẫn tuyệt đối tới tpl.json (chung: assets/shared/capcut/tpl.json)",
   "grade": "(tuỳ chọn) true hoặc { \"contrast\": 0.12, \"saturation\": 0.04 } (cần template)",
   "font": "đường dẫn .ttf hoặc .otf dùng cho mọi chữ, bắt buộc nếu item chữ không tự có font",
   "tracks": [ ... xếp từ lớp dưới lên lớp trên ... ]

@@ -1244,7 +1244,7 @@ export function runBatch(data, rawOps, { projectDir = null, probe = probeMedia }
 }
 
 // The system's own CapCut transitions and text animations, so the core works with no skill installed.
-const DEFAULT_EFFECT_TEMPLATE = path.join(APP_ROOT, 'scripts', 'skillkit', 'basic', 'assets', 'tpl.json');
+const DEFAULT_EFFECT_TEMPLATE = path.join(APP_ROOT, 'assets', 'shared', 'capcut', 'tpl.json');
 
 // Collect reusable transitions and text animations already present in the target draft (matched case-insensitively by name).
 function draftEffectCatalog(data) {
@@ -1322,6 +1322,7 @@ export function addTracks(data, plan, probe = probeMedia, { withFx = false } = {
   const full = { ...plan, canvas: [cc.width, cc.height], tracks: preparedTracks };
   if (!full.template && needsTransitionTpl && fs.existsSync(DEFAULT_EFFECT_TEMPLATE)) {
     full.template = DEFAULT_EFFECT_TEMPLATE;
+    if (full.grade === true) full.grade = false; // its grade values are one style's own look
   }
   const { plan: mapped } = forCapcut(full);
   const errors = validatePlan(mapped, probe);

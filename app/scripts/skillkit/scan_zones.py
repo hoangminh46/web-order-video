@@ -3,7 +3,7 @@
 Can be run standalone inside an order's `work/` folder:
     python scan_zones.py
 
-Or imported by a skill lib (bltk01lib.py) for automated contrast, person-overlap, and smart `best_y()` placement.
+Or imported by layouts/editorial.py for automated contrast, person-overlap, and smart `best_y()` placement.
 
 Speaker detection uses OpenCV face detection (head + body region below the face). Skin colour alone is only a
 fallback together with motion, because wood, cotto/terracotta tiles and beige marble sit inside the skin range
