@@ -503,7 +503,7 @@ export function createApp(config) {
     if (body.rev) patch.rev = String(body.rev);
     const updated = found(saveSkill(skillsDir, req.params.id, patch, req.user.name));
     if (updated.conflict) {
-      throw new HttpError(409, `${updated.conflict.by || 'Hệ thống hoặc người khác'} vừa sửa skill này sau khi bạn mở. Hãy chép lại phần bạn đang viết, đóng form rồi mở lại để sửa trên bản mới.`);
+      throw new HttpError(409, `${updated.conflict.by || 'Hệ thống hoặc người khác'} vừa sửa skill này sau khi bạn mở. Hãy chép lại phần bạn đang viết, bấm "Bỏ thay đổi" để tải bản mới rồi sửa tiếp.`);
     }
     syncHomes();
     res.json(updated);

@@ -1650,6 +1650,7 @@ function colorPicker(initial) {
   let active = null;
   let presets = [];
   let font = null;
+  let wantedFont = null;
   const box = h('div', { class: 'color-picker' });
   const controls = h('div', { class: 'color-controls' });
   const preview = h('div', { class: 'color-preview', 'aria-hidden': 'true' });
@@ -1682,7 +1683,9 @@ function colorPicker(initial) {
     const swatch = h('input', { type: 'color', value: value().toLowerCase(), 'aria-label': slot.label });
     const hex = h('input', { class: 'color-hex', value: value(), maxLength: 7, spellcheck: false, 'aria-label': `Mã màu ${slot.label}` });
     const set = (v) => {
+      const changed = v !== value();
       picked[slot.key] = v;
+      if (changed) box.dispatchEvent(new Event('change', { bubbles: true }));
       swatch.value = v.toLowerCase();
       hex.value = v;
       hex.classList.remove('bad');
@@ -1726,17 +1729,23 @@ function colorPicker(initial) {
     box.replaceChildren(controls, preview);
   }
   api('/color-presets').then((list) => { presets = list; render(); }).catch(() => {});
-  box.setStyle = (style) => {
-    const info = state.styleColors[style];
-    slots = info?.slots ?? [];
+  box.setSlots = (nextSlots, fontFile) => {
+    slots = nextSlots;
     font = null;
-    if (info?.font) {
-      const family = `preview-${style}`;
-      const face = new FontFace(family, `url(${API_BASE}/preview-font/${encodeURIComponent(info.font)})`);
-      face.load().then(() => { document.fonts.add(face); font = family; paint(); }).catch(() => {});
+    const family = fontFile ? `preview-${fontFile.replace(/\W+/g, '-')}` : null;
+    wantedFont = family;
+    if (family) {
+      const face = new FontFace(family, `url(${API_BASE}/preview-font/${encodeURIComponent(fontFile)})`);
+      face.load().then(() => {
+        document.fonts.add(face);
+        if (wantedFont !== family) return;
+        font = family;
+        paint();
+      }).catch(() => {});
     }
     render();
   };
+  box.setStyle = (style) => box.setSlots(state.styleColors[style]?.slots ?? [], state.styleColors[style]?.font);
   // Only colours that differ from the skill default; the rest follow the skill.
   Object.defineProperty(box, 'value', {
     get: () => Object.fromEntries(slots.filter((s) => picked[s.key] && picked[s.key] !== s.default).map((s) => [s.key, picked[s.key]])),
@@ -3557,11 +3566,10 @@ async function refreshStyleCache() {
 }
 
 // The form keeps its own state, so the list around it can be redrawn while someone is typing.
-function renderSkillEditor(detail, { layouts, fonts }, onSaved, onCancel) {
+function renderSkillEditor(detail, { layouts, fonts }, onSaved, onDiscard) {
   const errBox = errorBox();
   const input = (value, props = {}) => h('input', { value: value ?? '', ...props });
   const set = detail.settings ?? {};
-  const enabled = h('input', { type: 'checkbox', checked: detail.enabled });
   const adminLabel = input(detail.adminLabel, { required: true, maxLength: 120 });
   const hint = h('textarea', { rows: 2, maxLength: 500 }, detail.hint ?? '');
   const promptNote = h('textarea', { rows: 2, maxLength: 2000 }, detail.promptNote ?? '');
@@ -3576,12 +3584,24 @@ function renderSkillEditor(detail, { layouts, fonts }, onSaved, onCancel) {
   const bannedSfx = input(set.banned_sfx, { maxLength: 300, placeholder: 'boxing, bonk, cartoon' });
   const cover = h('input', { type: 'checkbox', checked: String(set.cover).toLowerCase() !== 'false' });
   const body = h('textarea', { rows: 24, class: 'code-editor', maxLength: 90_000 }, detail.body ?? '');
-  const saveBtn = h('button', { type: 'submit', class: 'primary small' }, 'Lưu thay đổi');
+  const saveBtn = h('button', { type: 'submit', class: 'primary' }, 'Lưu thay đổi');
+  const discardBtn = h('button', { type: 'button', onclick: onDiscard }, 'Bỏ thay đổi');
+  const saveState = h('span', { class: 'skill-save-state', role: 'status' });
+  const setUnsaved = (unsaved) => {
+    form.unsaved = unsaved;
+    saveBtn.disabled = discardBtn.disabled = !unsaved;
+    saveState.textContent = unsaved ? 'Có thay đổi chưa lưu' : 'Chưa có thay đổi nào';
+    saveState.classList.toggle('is-unsaved', unsaved);
+  };
+  const section = (title, note, ...children) => h('section', { class: 'card skill-section' },
+    h('h2', {}, title), h('p', { class: 'muted small' }, note), children);
   const field = (label, control, note) => h('label', { class: 'field' }, h('span', {}, label), control, note ? h('span', { class: 'muted small' }, note) : null);
 
   // Each layout has its own colour slots; colours already chosen stay when the layout changes back and forth.
-  const picked = Object.fromEntries((detail.colors ?? []).map((c) => [c.key, c]));
-  const colorRow = h('div', { class: 'row skill-colors' });
+  const own = Object.fromEntries((detail.colors ?? []).map((c) => [c.key, c]));
+  const colors = colorPicker(Object.fromEntries(Object.values(own).map((c) => [c.key, c.default])));
+  const slots = () => ((detail.learnedLayout ? detail.colors : layouts.find((l) => l.id === layout.value)?.colors) ?? [])
+    .map((c) => ({ ...c, label: own[c.key]?.label ?? c.label }));
   const editorialOnly = h('div', { class: 'skill-editor-grid' },
     field('Một cảnh dài nhất (giây)', maxShot),
     field('Hiệu ứng chữ hiện', textAnim, 'Tên hiệu ứng trong CapCut, ví dụ Mini Zoom.'),
@@ -3590,25 +3610,22 @@ function renderSkillEditor(detail, { layouts, fonts }, onSaved, onCancel) {
     field('Âm thanh cấm dùng', bannedSfx, 'Một phần tên file, cách nhau bằng dấu phẩy.'),
     h('label', { class: 'check-row' }, cover, h('span', {}, 'Mở bằng bìa tĩnh')));
   const fontField = field('Font chữ', font);
-  const slots = () => {
-    const own = (detail.learnedLayout ? detail.colors : layouts.find((l) => l.id === layout.value)?.colors) ?? [];
-    return own.map((c) => picked[c.key] ?? c);
-  };
+  const colorField = h('div', { class: 'field' }, h('span', {}, 'Màu chữ'), colors);
   const syncLayout = () => {
     const free = !detail.learnedLayout;
     editorialOnly.hidden = !free || layout.value !== 'editorial';
     fontField.hidden = !free || layout.value === 'glass';
-    colorRow.replaceChildren(...slots().map((c) => h('label', { class: 'check-row' },
-      h('input', { type: 'color', value: c.default.toLowerCase(), oninput: (e) => { picked[c.key] = { ...c, default: e.target.value.toUpperCase() }; } }),
-      h('span', {}, c.label))));
+    colorField.hidden = !slots().length;
+    colors.setSlots(slots(), free ? !fontField.hidden && font.value : detail.previewFont);
   };
   layout.addEventListener('change', syncLayout);
-  syncLayout();
+  font.addEventListener('change', syncLayout);
+  if (!detail.common) syncLayout();
 
   const form = h('form', {
     class: 'skill-editor',
-    oninput: () => { form.unsaved = true; },
-    onchange: () => { form.unsaved = true; },
+    oninput: () => setUnsaved(true),
+    onchange: () => setUnsaved(true),
     onsubmit: async (e) => {
       e.preventDefault();
       errBox.hidden = true;
@@ -3618,13 +3635,12 @@ function renderSkillEditor(detail, { layouts, fonts }, onSaved, onCancel) {
           method: 'PATCH',
           body: detail.common ? { rev: detail.rev, skillMd: body.value } : {
             rev: detail.rev,
-            enabled: enabled.checked,
             adminLabel: adminLabel.value,
             hint: hint.value,
             promptNote: promptNote.value,
             allowWebImages: allowWebImages.checked,
             skillMd: body.value,
-            colors: slots(),
+            colors: slots().map((c) => ({ ...c, default: colors.value[c.key] ?? c.default })),
             ...(detail.learnedLayout ? {} : {
               settings: {
                 layout: layout.value,
@@ -3639,7 +3655,7 @@ function renderSkillEditor(detail, { layouts, fonts }, onSaved, onCancel) {
             }),
           },
         });
-        form.unsaved = false;
+        setUnsaved(false);
         await onSaved();
       } catch (err) {
         showError(errBox, err);
@@ -3650,26 +3666,26 @@ function renderSkillEditor(detail, { layouts, fonts }, onSaved, onCancel) {
   },
   errBox,
   detail.common ? null : [
-    h('div', { class: 'skill-editor-grid' },
+    section('Nhận diện', 'AI đọc phần này để nhận ra khách và tự chọn đúng skill.',
       field('Tên skill', adminLabel),
-      detail.learnedLayout
-        ? field('Bố cục', input('Học từ mẫu', { disabled: true }))
-        : field('Bố cục', layout)),
-    field('Mô tả: khách nào, video nào thì dùng', hint, 'AI đọc câu này để tự chọn skill và nhận ra khách.'),
-    h('div', { class: 'row skill-checks' },
-      h('label', { class: 'check-row' }, enabled, h('span', {}, 'Bật (hiện trên form order, AI được tự chọn)')),
+      field('Khách nào, video nào thì dùng', hint),
       h('label', { class: 'check-row' }, allowWebImages, h('span', {}, 'Cho phép tìm ảnh, sticker trên internet'))),
-    h('div', { class: 'field' }, h('span', {}, 'Màu'), colorRow),
-    h('details', { class: 'skill-adv' },
-      h('summary', {}, 'Thông số dựng'),
-      h('div', { class: 'skill-editor-grid' }, fontField),
-      editorialOnly,
-      field('Lưu ý thêm cho AI', promptNote)),
+    section('Chữ và màu', 'Màu mặc định của skill. Khi gửi order vẫn đổi riêng được.',
+      h('div', { class: 'skill-editor-grid' },
+        detail.learnedLayout
+          ? field('Bố cục', input('Học từ mẫu', { disabled: true }))
+          : field('Bố cục', layout),
+        fontField),
+      colorField,
+      h('details', { class: 'skill-adv' },
+        h('summary', {}, 'Thông số nâng cao'),
+        editorialOnly,
+        field('Lưu ý thêm cho AI', promptNote))),
   ],
-  field(detail.common ? 'Quy tắc cho mọi khách' : 'Phong cách edit', body, 'Viết bằng lời thường. Mục "Thói quen đã học" nên để ở cuối, trợ lý AI ghi thêm vào đó khi bạn đồng ý.'),
-  h('div', { class: 'row end' },
-    h('button', { type: 'button', class: 'small', onclick: onCancel }, 'Đóng'),
-    saveBtn));
+  section(detail.common ? 'Quy tắc cho mọi khách' : 'Phong cách edit', 'Viết bằng lời thường. Mục "Thói quen đã học" nên để ở cuối, trợ lý AI ghi thêm vào đó khi bạn đồng ý.',
+    h('label', { class: 'field' }, h('span', { class: 'visually-hidden' }, 'Nội dung'), body)),
+  h('div', { class: 'skill-save-bar' }, saveState, discardBtn, saveBtn));
+  setUnsaved(false);
   return form;
 }
 
@@ -3836,7 +3852,7 @@ function sampleVideoInput() {
   };
 }
 
-function renderLearnCard(projectsData, onLearned) {
+function renderLearnCard(projectsData, onLearned, onClose) {
   const errBox = errorBox();
   const okBox = h('p', { class: 'ok-msg', hidden: true });
   const uploadProgress = h('progress', { max: 1, value: 0, hidden: true });
@@ -3935,25 +3951,25 @@ function renderLearnCard(projectsData, onLearned) {
       h('div', { class: 'skill-editor-grid' },
         h('label', { class: 'field' }, h('span', {}, 'Điểm cố định (Fixed)'), fixedRules),
         h('label', { class: 'field' }, h('span', {}, 'Ghi chú phong cách (Free)'), notes))),
-    h('div', { class: 'row end' }, submitBtn)));
+    h('div', { class: 'row end' }, h('button', { type: 'button', onclick: onClose }, 'Đóng'), submitBtn)));
 }
 
+// Left: every skill, searchable. Right: the chosen one, ready to edit, or the form that makes a new one.
 async function showSkills() {
   const [first, projectsData] = await Promise.all([api('/skills'), api('/capcut/projects')]);
   let data = first;
-  let editor = null; // { id, el }: the open form
-  const listSlot = h('div', {});
+  let editor = null; // { id, detail, el }: the skill on the right
+  let wanted = null; // the last skill clicked, so a slower answer for an earlier click is dropped
+  const listSlot = h('div', { class: 'skill-list' });
   const jobsSlot = h('div', {});
+  const headSlot = h('div', {});
+  const formSlot = h('div', {});
+  const detailSlot = h('div', {}, headSlot, formSlot);
   const count = h('span', { class: 'count' });
   const errBox = errorBox();
   const skillUrl = (id) => `/skills/${encodeURIComponent(id)}`;
+  const infoOf = (id) => [data.common, ...data.skills].find((s) => s.id === id);
 
-  const reload = async () => {
-    const [next] = await Promise.all([api('/skills'), refreshStyleCache()]);
-    if (page?.kind !== 'skills') return;
-    data = next;
-    render();
-  };
   const run = async (fn) => {
     errBox.hidden = true;
     try {
@@ -3964,80 +3980,165 @@ async function showSkills() {
     }
   };
   const canLeave = async () => !editor?.el.unsaved || ask('Phần đang sửa chưa được lưu. Bỏ thay đổi này?', 'Bỏ thay đổi');
-  const closeEditor = async () => {
-    if (!await canLeave()) return false;
-    editor = null;
+  const mount = (detail) => {
+    const { id } = detail;
+    editor = {
+      id,
+      detail,
+      el: renderSkillEditor(detail, data, async () => {
+        await reload();
+        showToast({ title: 'Đã lưu skill', body: infoOf(id)?.adminLabel ?? '' });
+      }, () => run(async () => { if (await canLeave()) mount(await api(skillUrl(id))); })),
+    };
+    formSlot.replaceChildren(editor.el);
     render();
-    return true;
   };
-  const openEditor = (id) => run(async () => {
-    if (editor && !await closeEditor()) return;
+  // Opens without asking: callers have dealt with unsaved text.
+  const open = async (id) => {
+    wanted = id;
     const detail = await api(skillUrl(id));
-    editor = { id, el: renderSkillEditor(detail, data, async () => { editor = null; await reload(); showToast({ title: 'Đã lưu skill', body: detail.adminLabel }); }, closeEditor) };
-    render();
-    editor.el.closest('.skill-card').scrollIntoView({ block: 'start' });
+    if (wanted !== id || page?.kind !== 'skills') return;
+    showPane(detailSlot);
+    mount(detail);
+  };
+  const select = (id) => run(async () => {
+    if (editor?.id !== id) {
+      if (!await canLeave()) return;
+      await open(id);
+    }
+    showPane(detailSlot);
+    // Narrow screens have the list above the skill.
+    if (matchMedia('(max-width: 1080px)').matches) detailSlot.scrollIntoView({ block: 'start' });
   });
+  // Text being typed is never replaced; saving it over a newer version is refused by the server.
+  async function reload() {
+    const [next] = await Promise.all([api('/skills'), refreshStyleCache()]);
+    if (page?.kind !== 'skills') return;
+    data = next;
+    render();
+    const current = editor;
+    if (!current || current.el.unsaved) return;
+    if (!infoOf(current.id)) {
+      await open(data.common.id);
+      return;
+    }
+    const detail = await api(skillUrl(current.id));
+    if (editor === current && !current.el.unsaved && detail.rev !== current.detail.rev) mount(detail);
+  }
   const add = (body) => run(async () => {
     if (!await canLeave()) return;
     const made = await api('/skills', { method: 'POST', body });
-    editor = null;
+    if (editor) editor.el.unsaved = false;
+    search.value = '';
     await reload();
-    await openEditor(made.id);
+    await open(made.id);
+    window.scrollTo(0, 0);
   });
 
-  const button = (label, onclick, cls = '') => h('button', { type: 'button', class: `small ${cls}`, onclick }, label);
-  const card = (skill, ...actions) => h('article', { class: 'card skill-card' },
-    h('div', { class: 'session-head' },
-      h('div', { class: 'session-title' },
-        h('strong', {}, skill.adminLabel),
-        h('p', { class: 'muted small' }, skill.common ? 'Order và trợ lý AI luôn đọc, dùng cho mọi khách.' : skill.hint || 'Chưa có mô tả.'),
-        h('span', { class: 'muted small' },
-          skill.edited?.by ? `Sửa gần nhất: ${skill.edited.by}, ${formatWhen(skill.edited.at)}` : 'Bản gốc, chưa ai sửa trên web',
-          skill.learnedFrom ? ` · Học từ: ${skill.learnedFrom}` : '')),
-      skill.common ? null : statusPill(skill.enabled ? 'done' : 'cancelled', skill.enabled ? 'Đang bật' : 'Đang tắt')),
-    h('div', { class: 'row skill-actions' },
-      editor?.id === skill.id ? button('Đóng', closeEditor) : button('Sửa', () => openEditor(skill.id)),
-      button('Lịch sử', () => run(async () => {
-        if (editor?.id === skill.id && !await closeEditor()) return;
-        await openSkillHistory(skill, reload);
-      })),
-      button('Tải file .md', () => run(async () => downloadText(`${skill.id}.md`, (await api(skillUrl(skill.id))).skillMd))),
-      actions),
-    editor?.id === skill.id ? editor.el : null);
+  const button = (iconName, label, onclick, cls = '') => h('button', { type: 'button', class: `small ${cls}`, onclick }, icon(iconName), label);
+  const plain = (value) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
+
+  const listItem = (skill) => h('button', {
+    type: 'button',
+    class: `skill-item${skill.common || skill.enabled ? '' : ' is-off'}`,
+    'data-id': skill.id,
+    'aria-current': editor?.id === skill.id ? 'true' : null,
+    onclick: () => select(skill.id),
+  },
+  h('span', { class: 'skill-item-name' }, skill.adminLabel),
+  h('span', { class: 'skill-item-hint' }, skill.common ? 'Luôn áp dụng cho mọi khách' : skill.hint || 'Chưa có mô tả'),
+  skill.colors?.length ? h('span', { class: 'skill-dots', 'aria-hidden': 'true' },
+    skill.colors.map((c) => h('i', { style: `background:${c.default}` }))) : null);
+
+  function renderList() {
+    const { skills, common, deleted } = data;
+    const words = plain(search.value).split(/\s+/).filter(Boolean);
+    const shown = skills.filter((s) => words.every((w) => plain(`${s.adminLabel} ${s.hint} ${s.id}`).includes(w)));
+    const group = (title, items) => (items.length ? [h('h3', {}, `${title} (${items.length})`), items.map(listItem)] : []);
+    const deletedOpen = listSlot.querySelector('details')?.open ?? false;
+    const focused = listSlot.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    listSlot.replaceChildren(...[
+      words.length ? [] : listItem(common),
+      group('Đang bật', shown.filter((s) => s.enabled)),
+      group('Đang tắt', shown.filter((s) => !s.enabled)),
+      words.length && !shown.length ? h('p', { class: 'muted small skill-none' }, 'Không có skill nào khớp.') : [],
+      !words.length && deleted.length ? h('details', { class: 'skill-adv', open: deletedOpen },
+        h('summary', {}, `Đã xoá (${deleted.length})`),
+        deleted.map((s) => h('div', { class: 'file-row' },
+          h('span', { class: 'file-name' }, s.adminLabel, h('span', { class: 'muted small' }, ` · ${s.by ? `${s.by} xoá ` : ''}${formatWhen(s.at)}`)),
+          button('undo', 'Khôi phục', () => run(async () => {
+            if (!await canLeave()) return;
+            await api(`${skillUrl(s.id)}/restore`, { method: 'POST', body: { file: s.file } });
+            if (editor) editor.el.unsaved = false;
+            await reload();
+            await open(s.id);
+          }))))) : [],
+    ].flat(Infinity));
+    if (focused) [...listSlot.children].find((el) => el.dataset.id === focused)?.focus({ preventScroll: true });
+  }
+
+  function renderHead() {
+    const skill = editor && infoOf(editor.id);
+    if (!skill) return;
+    patch(headSlot, JSON.stringify([skill.id, skill.adminLabel, skill.enabled, skill.edited, skill.learnedFrom]), () => h('div', { class: 'card skill-head' },
+      h('div', { class: 'skill-head-top' },
+        h('div', { class: 'skill-head-title' },
+          h('h1', {}, skill.adminLabel),
+          h('span', { class: 'muted small' },
+            skill.edited?.by ? `Sửa gần nhất: ${skill.edited.by}, ${formatWhen(skill.edited.at)}` : 'Bản gốc, chưa ai sửa trên web',
+            skill.learnedFrom ? ` · Học từ: ${skill.learnedFrom}` : '')),
+        skill.common ? null : h('label', { class: 'skill-switch', title: 'Bật: hiện trên form order và AI được tự chọn' },
+          h('span', {}, skill.enabled ? 'Đang bật' : 'Đang tắt'),
+          h('input', {
+            type: 'checkbox',
+            role: 'switch',
+            'aria-label': 'Bật skill',
+            checked: skill.enabled,
+            onchange: async (e) => {
+              const { checked } = e.target;
+              const target = editor;
+              e.target.disabled = true;
+              await run(async () => {
+                const saved = await api(skillUrl(target.id), { method: 'PATCH', body: { enabled: checked, rev: target.detail.rev } });
+                // The form stays based on the version it now sits on, so text being typed can still be saved.
+                target.detail.rev = saved.rev;
+                await reload();
+              });
+              e.target.disabled = false;
+              e.target.checked = infoOf(target.id)?.enabled ?? false;
+            },
+          }))),
+      h('div', { class: 'row' },
+        button('refresh', 'Lịch sử', () => run(async () => {
+          if (!await canLeave()) return;
+          await openSkillHistory(skill, async () => {
+            if (editor) editor.el.unsaved = false;
+            await reload();
+          });
+        })),
+        skill.common ? null : button('copy', 'Nhân bản', () => add({ from: skill.id })),
+        button('download', 'Tải file .md', () => run(async () => downloadText(`${skill.id}.md`, (await api(skillUrl(skill.id))).skillMd))),
+        skill.common ? null : button('trash', 'Xoá', () => run(async () => {
+          if (!await ask(`Xoá skill "${skill.adminLabel}"? Bạn có thể khôi phục ở cuối danh sách skill.`, 'Xoá skill', true)) return;
+          await api(skillUrl(skill.id), { method: 'DELETE' });
+          if (editor) editor.el.unsaved = false;
+          await reload();
+        }), 'danger skill-delete'))));
+  }
 
   function render() {
-    const { skills, common, deleted, jobs } = data;
+    const { skills, jobs } = data;
     count.textContent = `${skills.length} skill (${skills.filter((s) => s.enabled).length} đang bật)`;
     patch(jobsSlot, JSON.stringify(jobs), () => (jobs.length ? h('div', { class: 'card skill-jobs' },
       h('h3', { style: 'margin-top:0' }, 'Tiến trình AI viết skill'),
       jobs.slice(0, 5).map((job) => h('div', { class: 'file-row' },
         h('span', { class: 'file-name' }, `${job.skillId} (${runnerName(job.runner)})`, job.error ? ` — ${job.error}` : ''),
         statusPill(job.status, RUN_STATUS[job.status] ?? job.status)))) : null));
-    listSlot.replaceChildren(
-      card(common),
-      ...skills.map((skill) => card(skill,
-        button('Nhân bản', () => add({ from: skill.id })),
-        button(skill.enabled ? 'Tắt' : 'Bật', () => run(async () => {
-          // Saved apart from the form, which would then be based on an older version.
-          if (editor?.id === skill.id && !await closeEditor()) return;
-          await api(skillUrl(skill.id), { method: 'PATCH', body: { enabled: !skill.enabled } });
-          await reload();
-        })),
-        button('Xoá', () => run(async () => {
-          if (!await ask(`Xoá skill "${skill.adminLabel}"? Bạn có thể khôi phục ở cuối trang này.`, 'Xoá skill', true)) return;
-          await api(skillUrl(skill.id), { method: 'DELETE' });
-          if (editor?.id === skill.id) editor = null;
-          await reload();
-        }), 'danger'))),
-      ...(deleted.length ? [h('details', { class: 'skill-adv' },
-        h('summary', {}, `Skill đã xoá (${deleted.length})`),
-        deleted.map((s) => h('div', { class: 'file-row' },
-          h('span', { class: 'file-name' }, s.adminLabel, h('span', { class: 'muted small' }, ` · ${s.by ? `${s.by} xoá ` : ''}${formatWhen(s.at)}`)),
-          button('Khôi phục', () => run(async () => {
-            await api(`${skillUrl(s.id)}/restore`, { method: 'POST', body: { file: s.file } });
-            await reload();
-          })))))] : []));
+    renderList();
+    renderHead();
   }
+
+  const search = h('input', { type: 'search', class: 'sheet-search', placeholder: 'Tìm skill…', 'aria-label': 'Tìm skill', oninput: () => renderList() });
 
   page = { kind: 'skills', reload, running: () => data.jobs.some((j) => j.status === 'running'), hash: '#/skills', unsaved: () => Boolean(editor?.el.unsaved) };
 
@@ -4050,15 +4151,16 @@ async function showSkills() {
     onsubmit: async (e) => {
       e.preventDefault();
       await add({ label: newLabel.value, hint: newHint.value });
-      if (!errBox.hidden) return;
-      newLabel.value = '';
-      newHint.value = '';
-      newCard.hidden = true;
+      if (newCard.hidden) newCard.reset();
     },
   },
+  h('h2', {}, 'Tạo skill mới'),
+  h('p', { class: 'muted small' }, 'Skill mới ở trạng thái tắt, viết xong phong cách thì bật lên.'),
   h('label', { class: 'field' }, h('span', {}, 'Tên skill'), newLabel),
-  h('label', { class: 'field' }, h('span', {}, 'Mô tả: khách nào, video nào thì dùng'), newHint),
-  h('div', { class: 'row end' }, h('button', { type: 'submit', class: 'primary small' }, 'Tạo skill')));
+  h('label', { class: 'field' }, h('span', {}, 'Khách nào, video nào thì dùng'), newHint),
+  h('div', { class: 'row end' },
+    h('button', { type: 'button', onclick: () => showPane(detailSlot) }, 'Đóng'),
+    h('button', { type: 'submit', class: 'primary' }, 'Tạo skill')));
 
   const fileInput = h('input', {
     type: 'file',
@@ -4071,26 +4173,33 @@ async function showSkills() {
       if (file) await add({ skillMd: await file.text() });
     },
   });
-  const learnCard = renderLearnCard(projectsData, reload);
-  const toggleCard = (shown, other) => () => {
-    shown.hidden = !shown.hidden;
-    other.hidden = true;
+  const learnCard = renderLearnCard(projectsData, reload, () => showPane(detailSlot));
+  function showPane(pane) {
+    for (const el of [detailSlot, newCard, learnCard]) el.hidden = el !== pane;
+  }
+  const openPane = (pane) => () => {
+    showPane(pane);
+    pane.scrollIntoView({ block: 'nearest' });
+    pane.querySelector('input, select')?.focus({ preventScroll: true });
   };
 
   shell(h('div', { class: 'skills-wrap' },
     h('div', { class: 'session-page-bar' },
       h('p', { class: 'muted small' }, 'Mỗi skill là phong cách edit của một khách hoặc một loại video. Order và trợ lý AI cùng làm theo các skill này.'),
       h('div', { class: 'row' }, count,
-        button('+ Tạo skill', toggleCard(newCard, learnCard), 'primary'),
-        button('Nhập file .md', () => fileInput.click()),
+        button('upload', 'Nhập file .md', () => fileInput.click()),
         fileInput,
-        button('Học từ mẫu', toggleCard(learnCard, newCard)))),
+        button('film', 'Học từ mẫu', openPane(learnCard)),
+        button('plus', 'Tạo skill', openPane(newCard), 'primary'))),
     errBox,
-    newCard,
-    learnCard,
     jobsSlot,
-    listSlot), { title: 'Skill', navKey: 'skills' });
+    h('div', { class: 'skills-layout' },
+      h('aside', { class: 'card skill-side' },
+        h('div', { class: 'sheet-search-wrap' }, icon('search'), search),
+        listSlot),
+      h('div', { class: 'skill-main' }, newCard, learnCard, detailSlot))), { title: 'Skill', navKey: 'skills' });
   render();
+  await run(() => open((data.skills.find((s) => s.enabled) ?? data.skills[0] ?? data.common).id));
 }
 
 // Sessions
