@@ -1,8 +1,7 @@
 // Commands shared by the toolbar, keyboard shortcuts, library and inspector.
-import { TRANSITIONS } from '../../src/registry.ts';
 import { api, baseName } from './api.ts';
 import {
-  addItem, arollIndex, deleteItem, duplicateItem, endOf, type EItem, type ETrack, findItem, MIN_DUR, newId, planEnd, type Plan,
+  addItem, arollIndex, deleteItem, duplicateItem, endOf, type EItem, type ETrack, findItem, MIN_DUR, planEnd, type Plan,
   type Palette, recolor, splitItem, updateItem, voiceIndexes, withIds, withoutIds,
 } from './ops.ts';
 import { edit, get, type LibItem, set } from './store.ts';

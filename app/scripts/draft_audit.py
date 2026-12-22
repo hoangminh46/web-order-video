@@ -79,7 +79,7 @@ def video_tracks(d, project_dir):
 
 def to_plan(d, project_dir):
     """plan.json form of a draft, enough for audit_plan(). Times in timeline seconds."""
-    events, total, (cw, ch) = draft_events(d, project_dir)
+    events, total, (cw, ch) = draft_events(d)
     texts, sfx, music, voice = [], [], [], []
     for e in events:
         k = e["k"]

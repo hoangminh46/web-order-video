@@ -268,7 +268,7 @@ def composite_layer(canvas, layer, clip, canvas_w, canvas_h):
     canvas.alpha_composite(layer, (x0, y0))
 
 
-def draw_text_segment(canvas, seg, mat, project_dir, orig_w, canvas_w, canvas_h):
+def draw_text_segment(canvas, seg, mat, project_dir, canvas_w, canvas_h):
     try:
         content = json.loads(mat.get("content") or "{}")
     except Exception:
@@ -381,7 +381,7 @@ def render_frame(data, index, project_dir, t_sec, fw, fh, safe_zone=True, label=
                 if layer is not None:
                     composite_layer(canvas, layer, seg.get("clip"), fw, fh)
             elif key == "texts":
-                draw_text_segment(canvas, seg, mat, project_dir, orig_w, fw, fh)
+                draw_text_segment(canvas, seg, mat, project_dir, fw, fh)
 
     out = canvas.convert("RGB")
     draw = ImageDraw.Draw(out)

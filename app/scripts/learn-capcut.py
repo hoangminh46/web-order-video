@@ -513,7 +513,7 @@ def learn_project(project_dirs, out_dir, skill_id, label="", hint="", video_path
 
     for _, project_dir, d in drafts:
         # Voice-over, music and SFX all come as "extract_music"/"sound"; their use on the timeline tells them apart.
-        audio_roles = {(e.get("file") or e.get("name")): e["k"] for e in draft_events(d, project_dir)[0] if e["k"] in ("voice", "music", "sfx")}
+        audio_roles = {(e.get("file") or e.get("name")): e["k"] for e in draft_events(d)[0] if e["k"] in ("voice", "music", "sfx")}
         for t in d.get("materials", {}).get("transitions", []):
             name = t.get("name")
             if name:

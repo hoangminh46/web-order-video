@@ -5,7 +5,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { capcutRunning, sha256File } from './capcut.js';
 import { checkDraft, findDraftFile, footageSegments, isEncryptedDraft, syncCopies } from './capcut-draft.js';
-import { formatRunnerInput, normalizeRunner, quoteShellArgs, resolveRunnerBin } from './claude.js';
+import { formatRunnerInput, MOTION_GUIDE, normalizeRunner, quoteShellArgs, resolveRunnerBin, SKILLKIT_DIR } from './claude.js';
 import { BASIC_STYLE, basicStyle, COMMON_RULES, loadSkills, skillFile } from './skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -15,8 +15,6 @@ const SCRIPTS = path.join(APP_ROOT, 'scripts');
 const DRAFT_TOOL = path.join(SCRIPTS, 'capcut-draft.mjs');
 const BUILD_TOOL = path.join(SCRIPTS, 'capcut.mjs');
 const HYPERFRAMES_RENDER = path.join(SCRIPTS, 'hyperframes-render.mjs');
-const SKILLKIT_DIR = path.join(SCRIPTS, 'skillkit');
-const MOTION_GUIDE = path.join(SKILLKIT_DIR, 'MOTION.md');
 const PIPELINE_GUIDE = path.join(SKILLKIT_DIR, 'PIPELINE.md');
 const STORYBOARD_TOOL = path.join(SCRIPTS, 'storyboard.py');
 const STYLE_TOOL = path.join(SCRIPTS, 'style_profile.py');

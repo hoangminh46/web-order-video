@@ -2,11 +2,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addItem, arollDelete, arollIndex, arollMove, arollSourceAt, arollSpeed, arollSplit, arollTrim, deleteItem,
+  addItem, arollDelete, arollIndex, arollMove, arollSpeed, arollSplit, arollTrim, deleteItem,
   duplicateItem, endOf, findItem, moveItem, PALETTES, type Plan, recolor, setTrack, sliceKeyframes, splitItem, trimItem, updateItem, voiceIndexes, withIds, withoutIds,
 } from '../web/editor/ops.ts';
 
 const near = (a: number, b: number, msg = '') => assert.ok(Math.abs(a - b) < 2e-3, `${msg} ${a} != ${b}`);
+
+/** Where the storyline's source sits at timeline time t: which A-roll clip file and source second. */
+function arollSourceAt(plan: Plan, t: number): { file: string; src: number } | null {
+  const a = arollIndex(plan);
+  if (a < 0) return null;
+  const s = plan.tracks[a].items.find((it) => it.at - 1e-6 <= t && t < endOf(it) - 1e-6);
+  return s?.file ? { file: s.file, src: (s.from ?? 0) + (t - s.at) * (s.speed ?? 1) } : null;
+}
 
 function sample(): Plan {
   return withIds({

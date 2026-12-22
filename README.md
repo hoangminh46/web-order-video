@@ -117,7 +117,6 @@ node scripts/create-client.mjs <ten-dang-nhap> "<Tên hiển thị>"
 | `APP_PASSWORD` | `123456` | Mật khẩu mặc định của tài khoản `admin` (khi chưa đổi trên web) |
 | `KHO_SOURCE` | *(Trống)* | Thư mục kho source mặc định (có thể chọn/đổi trực tiếp trên web) |
 | `CLAUDE_BIN` | *(Tự tìm)* | Đường dẫn đến file thực thi `claude.exe` |
-| `CLAUDE_ALLOWED_TOOLS` | Xem `src/config.js` | Danh sách công cụ cho phép Claude thực thi |
 | `ORDER_TIMEOUT_MIN` | `240` | Thời gian timeout tối đa cho một order (phút) |
 | `MAX_UPLOAD_MB` | `20480` | Dung lượng upload tối đa cho mỗi file (MB) |
 | `ZALO_PHONE` | *(Trống)* | Số điện thoại hoặc link Zalo cho nút hỗ trợ |

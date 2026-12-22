@@ -1,5 +1,4 @@
 // The web editor page (/editor.html#<order id>), bundled by the app server as /editor.js and /editor.css.
-import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from './editor/api.ts';
 import { Editor } from './editor/Editor.tsx';

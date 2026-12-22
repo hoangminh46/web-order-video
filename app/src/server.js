@@ -4,7 +4,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
-import { SHARED_ASSETS } from './editor.js';
 import { seedSkills } from './skills.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');

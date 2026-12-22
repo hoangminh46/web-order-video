@@ -22,7 +22,6 @@ def _resolve_asset(*rels):
 
 
 LOGO_COVER = _resolve_asset("logos/bltk_cover.png")
-LOGO_BADGE = _resolve_asset("logos/bltk_badge.png")
 
 BGM = {
     "corporate": _resolve_asset("music/upbeat_corporate_funk.mp3"),
@@ -125,7 +124,7 @@ def cover(file, src, top_line, red_line, show_logo=True, logo_path=None, dark_to
         logo(lp, 0.0, COVER_DUR, x=540, y=130, width=320, fade=False, kind="cover_logo")
     tl, rl = _sanitize_utm(top_line), _sanitize_utm(red_line)
     ts, rs = fit(tl, "B", 86, 920), fit(rl, "B", 86, 880)
-    y_red = y_top + gap("B", ts, "B", rs, 24)
+    y_red = y_top + gap(ts, rs, 24)
     title(tl, 0.0, COVER_DUR, x=540, y=y_top, font="B", size=ts, color=WHITE,
           stroke={"color": BLACK, "width": 0.025}, shadow=0.55, anim=None, kind="cover_text")
     red_bar(rl, 0.0, COVER_DUR, x=540, y=y_red, size=rs, anim=None, kind="cover_text")
@@ -224,16 +223,12 @@ def _fp(f):
     return FONTS.get(f, f).replace("\\", "/")
 
 
-def lh(font):
-    return CAPCUT_LINE
-
-
 def text_w(text, font="B", size=88):
     return text_width(text, _fp(font), size)
 
 
-def gap(font1, size1, font2, size2, pad=18):
-    return 0.5 * lh(font1) * size1 + 0.5 * lh(font2) * size2 + pad
+def gap(size1, size2, pad):
+    return 0.5 * CAPCUT_LINE * (size1 + size2) + pad
 
 
 def maxw(y):
@@ -313,7 +308,7 @@ def stack(top, red_text, a, b, x=540, y=370, top_size=90, red_size=88, tone="aut
     tl, rl = _sanitize_utm(top), _sanitize_utm(red_text)
     ts = fit(tl, "B", top_size, maxw(y))
     rs = fit(rl, "B", red_size, maxw(y + 100) - 60)
-    y_red = y + gap("B", ts, "B", rs, 24)
+    y_red = y + gap(ts, rs, 24)
     t1 = clean(tl, a, b, x=x, y=y, size=ts, tone=tone, anim=anim, sfx=None)
     a_red = min(b - 0.15, a + max(0.0, float(stagger)))
     t2 = red_bar(rl, a_red, b, x=x, y=y_red, size=rs, anim=(anim if red_anim is None else red_anim), sfx=None)
@@ -352,8 +347,8 @@ def hook_number(num, top_line, red_line, end, a=0.0, y=470, anim="fade", sfx="DI
     left_edge = 540 - (num_w + sep + right_w) / 2
     x_num = left_edge + num_w / 2
     x_right = left_edge + num_w + sep + right_w / 2
-    y_top = y - gap("B", ts, "B", rs, 22) * 0.45
-    y_red = y_top + gap("B", ts, "B", rs, 22)
+    y_top = y - gap(ts, rs, 22) * 0.45
+    y_red = y_top + gap(ts, rs, 22)
     t_num = title(ns_txt, a, end, x=x_num, y=y + 8, font="B", size=num_size, color=WHITE,
                   stroke={"color": BLACK, "width": 0.035}, shadow=0.55, anim=anim)
     t_top = title(tl, a, end, x=x_right, y=y_top, font="B", size=ts, color=WHITE,
@@ -375,8 +370,8 @@ def poster_stat(lead, big_num, unit, a, b, x=260, y=960, tone="dark", anim="type
     """Editorial vertical stat stack (e.g. '1 VIÊN KHOẢNG / 46 / KG')."""
     l_txt, n_txt, u_txt = _sanitize_utm(lead), _sanitize_utm(big_num), _sanitize_utm(unit)
     ls, ns, us = fit(l_txt, "B", 68, 420), fit(n_txt, "B", 230, 420), fit(u_txt, "B", 185, 420)
-    y_lead = y - gap("B", ls, "B", ns, 12)
-    y_unit = y + gap("B", ns, "B", us, 6)
+    y_lead = y - gap(ls, ns, 12)
+    y_unit = y + gap(ns, us, 6)
     a_num = a if impact_at is None else max(a, float(impact_at))
     t1 = clean(l_txt, a, b, x=x, y=y_lead, size=ls, tone=tone, anim=anim, sfx=sfx)
     t2 = clean(n_txt, a_num, b, x=x, y=y, size=ns, tone=tone, anim="pop", sfx="DING")
@@ -391,7 +386,7 @@ def poster_spec(main_spec, sub_unit, a, b, x=540, y=620, size=200, tone="dark", 
     us = round(ms * 0.42, 1)
     mw, uw = text_w(m_txt, "B", ms), text_w(u_txt, "B", us)
     t1 = clean(m_txt, a, b, x=x, y=y, size=ms, tone=tone, anim=anim, sfx=sfx)
-    t2 = clean(u_txt, a, b, x=x + mw / 2 - uw / 2, y=y + gap("B", ms, "B", us, 4), size=us, tone=tone, anim=anim)
+    t2 = clean(u_txt, a, b, x=x + mw / 2 - uw / 2, y=y + gap(ms, us, 4), size=us, tone=tone, anim=anim)
     return t1, t2
 
 

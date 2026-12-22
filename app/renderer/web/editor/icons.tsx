@@ -1,5 +1,4 @@
 // Small line icons (24px grid, drawn with currentColor) for the CapCut-like toolbars.
-import React from 'react';
 
 const PATHS = {
   video: 'M3 6h12v12H3z M15 10l6-3v10l-6-3',

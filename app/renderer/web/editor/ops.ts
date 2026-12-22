@@ -470,14 +470,6 @@ export function setTrack(plan: Plan, ti: number, patch: Partial<Pick<ETrack, 'na
   return next;
 }
 
-/** Where the storyline's source sits at timeline time t: which A-roll clip file and source second. */
-export function arollSourceAt(plan: Plan, t: number): { file: string; src: number } | null {
-  const a = arollIndex(plan);
-  if (a < 0) return null;
-  const s = plan.tracks[a].items.find((it) => it.at - 1e-6 <= t && t < endOf(it) - 1e-6);
-  return s?.file ? { file: s.file, src: (s.from ?? 0) + (t - s.at) * (s.speed ?? 1) } : null;
-}
-
 // ---------- 1-click colour palettes (independent of the skills' styles) ----------
 
 /** pill: coloured text backgrounds; pillText: text on them; title: coloured text with no box; highlight: caption keywords. */

@@ -253,7 +253,7 @@ def sound_key(path_or_name):
     return os.path.splitext(os.path.basename(str(path_or_name or "").replace("\\", "/")))[0].lower()
 
 
-def draft_events(d, project_dir="", rename=None):
+def draft_events(d, rename=None):
     """Events of a CapCut draft, compound clips expanded, times in seconds on the main timeline.
 
     rename: {draft audio path: name} so an SFX is called by the file the learned skill copied it to.
@@ -492,7 +492,7 @@ def _near(t, times, tol=0.25):
     return any(abs(t - x) <= tol for x in times)
 
 
-def measure(events, total, canvas, words=None):
+def measure(events, total, words=None):
     """Flat {metric: value} for one edit. words=None measures without speech (text roles collapse to 'text')."""
     T = max(float(total or 0), 0.1)
     per10 = lambda n: round(n * 10 / T, 2)
@@ -702,7 +702,7 @@ def build_profile(samples, whisper_model=None, cache_dir=None, rename=None):
     measured = []
     all_events = []
     for name, project_dir, d, *window in samples:
-        events, total, canvas = draft_events(d, project_dir, rename)
+        events, total, canvas = draft_events(d, rename)
         events, total = window_events(events, total, window[0] if window else None)
         all_events.append(events)
         words = subtitle_words(events)
@@ -710,14 +710,14 @@ def build_profile(samples, whisper_model=None, cache_dir=None, rename=None):
         if not words and whisper_model:
             words = whisper_words(events, project_dir, whisper_model, cache_dir)
             source = "Whisper" if words else ""
-        measured.append({"name": name, "canvas": list(canvas), "speechSource": source or "không có", "metrics": measure(events, total, canvas, words or None)})
+        measured.append({"name": name, "canvas": list(canvas), "speechSource": source or "không có", "metrics": measure(events, total, words or None)})
     # Text roles only line up when every sample was measured with speech; otherwise all are measured without it.
     if not all(s["metrics"]["speech"] for s in measured):
         for (name, project_dir, d, *window), s in zip(samples, measured):
             if s["metrics"]["speech"]:
-                events, total, canvas = draft_events(d, project_dir, rename)
+                events, total, canvas = draft_events(d, rename)
                 events, total = window_events(events, total, window[0] if window else None)
-                s["metrics"] = measure(events, total, canvas, None)
+                s["metrics"] = measure(events, total, None)
     rules = combine([s["metrics"] for s in measured])
     for s in measured:
         s["score"], s["misses"] = compare(rules, s["metrics"])
@@ -738,8 +738,8 @@ def _fmt(v):
 def rules_markdown(profile):
     rules = profile["rules"]
     n = len(profile["samples"])
-    fixed = [f"- {r['label']}: **{_fmt(r['value'])}**" for k, r in rules.items() if r["fixed"]]
-    free = [f"- {r['label']}: thường {_fmt(r['value'])} (các mẫu: {', '.join(_fmt(v) for v in r['values'])})" for k, r in rules.items() if not r["fixed"]]
+    fixed = [f"- {r['label']}: **{_fmt(r['value'])}**" for r in rules.values() if r["fixed"]]
+    free = [f"- {r['label']}: thường {_fmt(r['value'])} (các mẫu: {', '.join(_fmt(v) for v in r['values'])})" for r in rules.values() if not r["fixed"]]
     samples = "\n".join(f"- `{s['name']}`: lời nói lấy từ {s['speechSource']}; khớp luật chung {s['score']}/100" for s in profile["samples"])
     note = ("Chỉ có 1 project mẫu nên mọi luật được coi là cố định; thêm project cùng style để tách phần cố định và phần tuỳ nội dung."
             if n == 1 else f"Luật **cố định** là luật mà cả {n} project mẫu đều giống nhau (trong sai số); còn lại là **tuỳ nội dung**.")
@@ -783,13 +783,13 @@ def check(profile_path, plan_path, work_dir, draft_spec=None):
     if draft_spec:
         folder, window = parse_spec(draft_spec)
         folder, d = read_draft(folder)
-        events, total, canvas = draft_events(d, folder)
+        events, total, _ = draft_events(d)
         events, total = window_events(events, total, window)
     else:
         with open(plan_path, encoding="utf-8") as f:
-            events, total, canvas = plan_events(json.load(f))
+            events, total, _ = plan_events(json.load(f))
     words = plan_words(events, work_dir) if profile.get("speech") else []
-    m = measure(events, total, canvas, words or None)
+    m = measure(events, total, words or None)
     score, misses = compare(profile["rules"], m)
     return {"score": score, "misses": misses, "metrics": m, "samples": len(profile["samples"])}
 

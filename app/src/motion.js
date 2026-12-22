@@ -8,7 +8,6 @@ import { SHARED_ASSETS } from './editor.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HYPERFRAMES_RENDER_SCRIPT = path.join(APP_ROOT, 'scripts', 'hyperframes-render.mjs');
-export const MOTION_GUIDE = path.join(APP_ROOT, 'scripts', 'skillkit', 'MOTION.md');
 const ACTIVE = ['queued', 'running'];
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 

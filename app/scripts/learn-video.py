@@ -197,7 +197,7 @@ def analyse(video, refs_dir, k):
     cuts = [round(f / fps, 3) for f in find_cuts(frames)]
     starts = [0.0] + cuts
     events = [{"k": "main", "at": a, "dur": b - a, "zoom": False} for a, b in zip(starts, starts[1:] + [dur])]
-    metrics = {key: v for key, v in measure(events, dur, (spec["width"], spec["height"]), None).items() if key in VIDEO_METRICS}
+    metrics = {key: v for key, v in measure(events, dur).items() if key in VIDEO_METRICS}
 
     frames_dir = os.path.join(refs_dir, "frames")
     os.makedirs(frames_dir, exist_ok=True)

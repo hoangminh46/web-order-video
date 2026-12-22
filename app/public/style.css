@@ -10,7 +10,6 @@
 :root {
   color-scheme: light;
   --navy: #172B42;
-  --navy-2: #20395A;
   --teal: #0D9488;
   --teal-dark: #0F766E;
   --teal-dark-2: #115E59;
@@ -2028,7 +2027,6 @@ button.tl-time:hover { background: none; text-decoration: underline; }
 button.tl-icon-button { width: 32px; min-height: 32px; padding: 0; }
 .tl-icon-button .icon { width: 15px; height: 15px; }
 .tl-footer { margin: 8px 0 0; }
-.is-disabled { opacity: .5; pointer-events: none; }
 
 /* Skills */
 
@@ -2206,15 +2204,6 @@ button.skill-item[aria-current="true"] { background: var(--teal-bg); border-colo
 .storyboard-head { position: sticky; top: -24px; z-index: 2; background: var(--card); padding: 12px 0 8px; margin-top: -12px; }
 .storyboard .sb-summary { background: var(--plain-bg); border-radius: var(--r-sm); padding: 10px 14px; }
 .storyboard .sb-summary p { margin: 0 0 6px; }
-.storyboard .beat-strip { display: flex; gap: 3px; margin-top: 8px; }
-.storyboard .beat-seg { min-width: 28px; min-height: 0; height: 26px; padding: 0; border-radius: 4px; border: 0; font-size: 12px; font-weight: 700; color: #fff; background: var(--teal); cursor: pointer; }
-.storyboard .beat-seg:hover { filter: brightness(1.12); }
-.storyboard .role-hook { background: #d9480f; }
-.storyboard .role-problem { background: #c92a2a; }
-.storyboard .role-solution, .storyboard .role-detail { background: #1c7ed6; }
-.storyboard .role-proof { background: #5f3dc4; }
-.storyboard .role-offer { background: #e67700; }
-.storyboard .role-cta { background: #2b8a3e; }
 .storyboard .beats { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 12px; }
 .storyboard .beat { display: flex; gap: 14px; align-items: flex-start; padding: 12px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--card); scroll-margin-top: 56px; }
 .storyboard .beat img, .storyboard .beat-thumb-empty { width: 84px; height: 150px; object-fit: cover; border-radius: 6px; background: var(--plain-bg); flex: none; }

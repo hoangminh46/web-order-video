@@ -51,7 +51,7 @@ def _apart(a, b):
     return max(a, b) / min(a, b) >= RATIO
 
 
-def _edge(db, pitch, order):
+def _edge(db, order):
     """Walk the frames in `order` (forward for the start, backward for the end): the first sound, then a pause of
     MIN_GAP or more within EDGE_MAX. Returns (frame indexes of that sound, index of the first frame after the pause)."""
     gap_steps = int(round(MIN_GAP / STEP))
@@ -104,7 +104,7 @@ def foreign_edges(x, sr, a=0.0, b=None, usual=None):
         return None, None
     out = []
     for order in (range(m), range(m - 1, -1, -1)):
-        hit = _edge(db, pitch, list(order))
+        hit = _edge(db, list(order))
         if not hit:
             out.append(None)
             continue

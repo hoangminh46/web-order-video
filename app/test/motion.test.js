@@ -5,10 +5,10 @@ import path from 'node:path';
 import { afterEach, test } from 'node:test';
 import { resolveGrade } from '../renderer/src/effects.ts';
 import { createApp } from '../src/app.js';
-import { buildPrompt } from '../src/claude.js';
+import { buildPrompt, MOTION_GUIDE } from '../src/claude.js';
 import { openDb } from '../src/db.js';
 import { createEditor } from '../src/editor.js';
-import { buildMotionPrompt, createMotionQueue, MOTION_GUIDE } from '../src/motion.js';
+import { buildMotionPrompt, createMotionQueue } from '../src/motion.js';
 
 const temps = [];
 const mkTmp = () => {
