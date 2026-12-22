@@ -194,7 +194,6 @@ export function createWorker(db, config, { renders } = {}) {
   }
   const finish = db.prepare(`UPDATE orders SET status = ?, result_text = ?, error = ?, denials = ?, finished_at = datetime('now') WHERE id = ?`);
   const filesOf = db.prepare('SELECT * FROM order_files WHERE order_id = ?');
-  const updateFileStored = db.prepare('UPDATE order_files SET stored_path = ?, size = ? WHERE id = ?');
   const saveSession = db.prepare('UPDATE orders SET session_id = ? WHERE id = ?');
   const addRun = db.prepare('INSERT INTO order_runs (order_id, kind, request, session_id, runner) VALUES (?, ?, ?, ?, ?)');
   const describeRun = db.prepare('UPDATE order_runs SET session_id = COALESCE(?, session_id), model = COALESCE(?, model) WHERE id = ?');
@@ -322,7 +321,7 @@ export function createWorker(db, config, { renders } = {}) {
     fs.mkdirSync(outputDir, { recursive: true });
     fs.mkdirSync(path.join(dir, 'capcut'), { recursive: true });
     const log = fs.createWriteStream(path.join(dir, 'run.log'), { flags: isRevision ? 'a' : 'w' });
-    let files = filesOf.all(order.id);
+    const files = filesOf.all(order.id);
 
     const state = { id: order.id, cancelled: false, timedOut: false, sessionId: order.session_id, tokens: null, costUsd: null, resultText: null, resultError: null, denials: [] };
     running.set(order.id, state);
@@ -626,7 +625,6 @@ export function createWorker(db, config, { renders } = {}) {
           glossary: order.glossary || '',
           whisper_model: config.whisperModel || 'large-v3',
           whisper_device: config.whisperDevice || 'auto',
-          edit_proxy: Boolean(order.edit_proxy),
         }, null, 2), 'utf8');
 
         log.write('[Hệ thống] Đang tiền xử lý media (seed, audio, Whisper, B-roll)...\n');
@@ -658,28 +656,20 @@ export function createWorker(db, config, { renders } = {}) {
           if (code !== 0 && !state.cancelled && !state.timedOut) {
             log.write(`[prep] Tiền xử lý kết thúc với mã ${code}, chuyển cho AI xử lý tiếp.\n`);
           }
-          const replacedPath = path.join(workDir, 'replaced_uploads.json');
-          if (fs.existsSync(replacedPath)) {
-            try {
-              const replaced = JSON.parse(fs.readFileSync(replacedPath, 'utf8'));
-              const byPath = new Map(Object.entries(replaced).map(([k, v]) => [path.resolve(k).toLowerCase(), v]));
-              for (const file of files) {
-                const nextPath = byPath.get(path.resolve(file.stored_path).toLowerCase());
-                if (nextPath && fs.existsSync(nextPath)) {
-                  updateFileStored.run(nextPath, fs.statSync(nextPath).size, file.id);
-                }
-              }
-              files = filesOf.all(order.id);
-            } catch (err) {
-              log.write(`[prep] Không cập nhật được đường dẫn file sau nén: ${err.message}\n`);
-            }
-          }
           launchAgent();
         });
       } else {
         launchAgent();
       }
     };
+
+    // Footage is used where the editor keeps it, so it can have been moved, or its drive unplugged.
+    const gone = files.filter((f) => !fs.existsSync(f.stored_path));
+    if (gone.length) {
+      state.resultError = `Không thấy ${gone.length} file footage gốc: ${gone.slice(0, 3).map((f) => f.stored_path).join('; ')}${gone.length > 3 ? '…' : ''}. Hãy để file về chỗ cũ (hoặc cắm lại ổ đĩa) rồi chạy lại.`;
+      process.nextTick(done, null, 1);
+      return;
+    }
 
     // An order on style "learn" first learns its style from the picked CapCut projects or sample videos, once; later runs reuse it.
     const learn = learnedStyleOf(order);

@@ -117,7 +117,7 @@ test('editor.validate accepts boolean transparent on video items and rejects inv
   const clipPath = path.join(dataDir, 'orders', '1', 'work', 'motion_media', 'motion_1.webm');
   fs.mkdirSync(path.dirname(clipPath), { recursive: true });
   fs.writeFileSync(clipPath, 'x');
-  const ed = createEditor({ config: { dataDir, skillsDir: dataDir }, skillDirOf: () => null, libraryRoot: () => '' });
+  const ed = createEditor({ config: { dataDir, skillsDir: dataDir }, skillDirOf: () => null, libraryRoot: () => '', linked: () => ({ order: [], kho: [] }) });
   const base = { canvas: [1080, 1920], tracks: [] };
 
   const ok = ed.validate(order, base, { tracks: [{ type: 'video', items: [{ at: 1, dur: 3, file: clipPath, transparent: true }] }] });

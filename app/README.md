@@ -41,11 +41,13 @@ Khi tác vụ đang chạy, `pnpm start` chỉ báo server đã chạy sẵn r�
 
 ## Nguồn video
 
-Mỗi order có nguồn A-roll (bắt buộc) và B-roll (có thể bỏ trống). Nguồn được tải lên qua web, tối đa 20 GB mỗi file và 50 file mỗi lần, hoặc chọn từ kho source. File được lưu trong `data` cho đến khi xoá order.
+Mỗi order có nguồn A-roll (bắt buộc) và B-roll (có thể bỏ trống). Mở web trên chính máy chạy server thì order dùng thẳng footage gốc, không chép: bấm vào ô nguồn để chọn file, hoặc kéo thả để hệ thống tự dò file gốc theo tên, dung lượng và ngày sửa (không dò ra mới chép vào order). Đừng di chuyển, đổi tên hay xoá footage khi order còn dùng; xoá order không đụng tới file gốc. Mở web từ máy khác thì file được tải lên và lưu trong `data` cho đến khi xoá order, tối đa 20 GB mỗi file và 50 file mỗi lần.
+
+Footage nặng hoặc trình duyệt không phát được (4K, 60fps, HEVC, HDR) có bản xem 1080p tạm trong `data/orders/<id>/work/render_cache`. Bản này tự xoá sau khi xuất MP4, hoặc sau 7 ngày không dùng; cần thì hệ thống tạo lại.
 
 ### Kho source
 
-Kho là một thư mục trên máy chủ, thường là thư mục Google Drive đã đồng bộ bằng Google Drive for desktop. Người đặt order bấm **Chọn từ kho** ở ô A-roll, B-roll hoặc giọng đọc, duyệt thư mục và tick file, không phải tải về rồi tải lên lại. Khi gửi order, máy chủ chép file từ kho vào thư mục order. File còn nằm trên mây thì Drive tự kéo về máy chủ trước.
+Kho là một thư mục trên máy chủ, thường là thư mục Google Drive đã đồng bộ bằng Google Drive for desktop. Người đặt order bấm **Chọn từ kho** ở ô A-roll, B-roll hoặc giọng đọc, duyệt thư mục và tick file, không phải tải về rồi tải lên lại. Order dùng thẳng file trong kho, không chép. File còn nằm trên mây thì Drive tự kéo về máy khi đọc.
 
 - Cài kho: thêm dòng `KHO_SOURCE=<đường dẫn đầy đủ tới thư mục kho>` vào `.env` rồi khởi động lại server. Không có dòng này, hoặc thư mục không tồn tại, thì nút **Chọn từ kho** không hiện.
 - Web chỉ đọc kho, không bao giờ ghi, xoá hay đổi tên gì trong đó. Chỉ duyệt được bên trong thư mục kho: thư mục ẩn, `..` và đường tắt trỏ ra ngoài kho đều bị chặn.
@@ -116,7 +118,7 @@ Trang **Sessions** cho biết Claude đang làm gì ở từng order: lượt đ
 
 ## Tài khoản
 
-Mọi tài khoản có quyền như nhau: thấy và sửa toàn bộ order, trang Sessions và Skills. Order ghi lại người tạo. Nguồn video chỉ vào được bằng upload hoặc chọn từ kho source, không dán được đường dẫn trên máy.
+Mọi tài khoản có quyền như nhau: thấy và sửa toàn bộ order, trang Sessions và Skills. Order ghi lại người tạo. Nguồn video vào bằng chọn file trên máy chạy server, upload hoặc chọn từ kho source.
 
 - Tài khoản có sẵn: tên đăng nhập `admin`, mật khẩu là `APP_PASSWORD` trong `.env`.
 - Thêm tài khoản (mật khẩu được in ra một lần):
@@ -130,7 +132,7 @@ Chữ của người dùng được chuyển thẳng cho agent, mà agent chạy
 ## Dữ liệu
 
 - `data/app.db`: order. Công việc tạo trước đây vẫn nằm ở đây dù web không còn hiện mục này.
-- `data/orders/<id>/input`: file upload.
+- `data/orders/<id>/input`: file upload (footage dùng tại chỗ không nằm ở đây).
 - `data/orders/<id>/output`: sản phẩm Claude tạo ra.
 - `data/orders/<id>/run.log`: nhật ký chạy, không hiện trên web, chỉ mở khi cần tìm lỗi.
 

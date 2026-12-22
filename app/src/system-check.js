@@ -40,14 +40,13 @@ async function ffmpegRows() {
   const version = ffmpeg.out.split('\n')[0].replace(/^ffmpeg version\s+/, '').split(' ')[0];
   const missing = [
     !/\bzscale\b/.test(filters.out) && 'zscale (chuyển video HDR iPhone về màu thường: thiếu thì video HDR bị bệt màu)',
-    !/\bvidstabtransform\b/.test(filters.out) && 'vidstab (chống rung: thiếu thì dùng bộ lọc dự phòng, kém hơn)',
   ].filter(Boolean);
   return [
     row('ffmpeg / ffprobe', 'ok', `Phiên bản ${version}`),
     missing.length
       ? row('Bộ lọc ffmpeg', 'warn', `Thiếu: ${missing.join('; ')}.`,
         IS_MAC ? 'Cài bản ffmpeg đầy đủ: mở Terminal chạy `brew install ffmpeg-full`.' : 'Cài bản ffmpeg đầy đủ: mở PowerShell chạy `winget install Gyan.FFmpeg`.')
-      : row('Bộ lọc ffmpeg', 'ok', 'Có đủ bộ lọc chuyển màu HDR và chống rung.'),
+      : row('Bộ lọc ffmpeg', 'ok', 'Có đủ bộ lọc chuyển màu HDR.'),
   ];
 }
 

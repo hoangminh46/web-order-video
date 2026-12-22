@@ -167,7 +167,6 @@ export function openDb(dataDir) {
   addColumn('orders', 'capcut_export', 'INTEGER NOT NULL DEFAULT 0');
   if (!hadCapcutExport) db.exec('UPDATE orders SET capcut_export = 1 WHERE capcut_status IS NOT NULL');
   // Off by default: preprocess converts only footage the browser cannot play, not merely 4K/60fps/high-bitrate clips.
-  addColumn('orders', 'edit_proxy', 'INTEGER NOT NULL DEFAULT 0');
   // Off by default: allows the agent to generate HyperFrames motion graphics clips for segments lacking footage.
   addColumn('orders', 'motion_graphics', 'INTEGER NOT NULL DEFAULT 0');
   // JSON { projects, save, label, skillDir } when the order learns its style from CapCut projects (style 'learn').

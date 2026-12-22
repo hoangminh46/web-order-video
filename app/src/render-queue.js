@@ -49,6 +49,21 @@ function killTree(child) {
   }
 }
 
+const DAY = 86_400_000;
+const PREVIEW_DAYS = 7;
+/** Deletes an order's preview copies and mixes not touched for `age` ms; the web makes them again when they are needed. */
+export function clearPreviews(dir, age = 0) {
+  const cache = path.join(dir, 'work', 'render_cache');
+  if (!fs.existsSync(cache)) return;
+  for (const name of fs.readdirSync(cache)) {
+    if (!age && name.includes('.part.')) continue; // being written right now
+    const file = path.join(cache, name);
+    try {
+      if (!age || Date.now() - fs.statSync(file).mtimeMs > age) fs.rmSync(file, { force: true });
+    } catch { /* still playing in a browser (Windows locks it): the sweep takes it later */ }
+  }
+}
+
 export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS renders (
@@ -70,6 +85,13 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
   const running = new Map();
   const openAfter = new Set(); // job ids whose folder opens when done (requests from the server machine itself)
   let stopped = false;
+  const sweep = () => {
+    const orders = path.join(config.dataDir, 'orders');
+    if (fs.existsSync(orders)) for (const id of fs.readdirSync(orders)) clearPreviews(path.join(orders, id), PREVIEW_DAYS * DAY);
+  };
+  sweep();
+  const sweeper = setInterval(sweep, DAY);
+  sweeper.unref();
   const limit = () => Math.max(1, Number(config.maxConcurrentRenders) || 1);
 
   const finish = (id, status, error = null) => db.prepare(
@@ -113,6 +135,8 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
         fs.rmSync(path.join(output, LEGACY_FINAL), { force: true });
         db.prepare(`UPDATE renders SET progress = 100 WHERE id = ?`).run(job.id);
         finish(job.id, 'done');
+        // Not while an agent works on the order: its own demo render may be reading the copies.
+        if (!ACTIVE.includes(db.prepare('SELECT status FROM orders WHERE id = ?').get(job.order_id)?.status)) clearPreviews(dir);
         if (openAfter.delete(job.id)) revealFile(target);
       } else {
         cleanup();
@@ -174,6 +198,7 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
     },
     stop() {
       stopped = true;
+      clearInterval(sweeper);
       for (const state of running.values()) killTree(state.child);
     },
   };

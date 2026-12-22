@@ -465,7 +465,9 @@ export function buildArgs(order, files, config, orderDir, resume = false, runner
   if (skillsDir && fs.existsSync(skillsDir)) extraDirs.push(skillsDir);
   if (fs.existsSync(SKILLKIT_DIR)) extraDirs.push(SKILLKIT_DIR);
 
-  const addDirs = extraDirs;
+  // Footage used in place lies outside the order's folder.
+  const footageDirs = new Set(files.map((f) => path.dirname(f.stored_path)).filter((dir) => path.relative(orderDir, dir).startsWith('..') || path.isAbsolute(path.relative(orderDir, dir))));
+  const addDirs = [...extraDirs, ...footageDirs];
 
   if (runner === 'gemini') {
     return [

@@ -5,9 +5,11 @@ and the skills' C()/T() cover them without a second timeline. Each one is loudne
 """
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -77,23 +79,17 @@ def run_prepare(drafts_dir, project="order", voice=(), voice_only=False):
     video_clips = [c for c in clips if not c.get("voice")]
 
     json.dump(clips, open("clips.json", "w", encoding="utf-8"), ensure_ascii=False, indent=0)
-    with open("list.txt", "w", encoding="utf-8") as f:
-        for c in video_clips:
-            quoted = c["path"].replace("'", "'\\''")
-            f.write(f"file '{quoted}'\ninpoint {c['src']:.6f}\noutpoint {c['src'] + c['dur']:.6f}\n")
 
-    conc = ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt"]
-    if clips and not voice and all(has_audio_stream(c["path"]) for c in clips):
-        subprocess.run(conc + ["-map", "0:a:0", "-ac", "1", "-ar", "16000", "audio.wav"], check=True)
-    elif clips and any(has_audio_stream(c["path"]) for c in clips):
-        # Mixed audio/silent clips or video + voice files: extract per clip with silent fallback
+    if any(has_audio_stream(c["path"]) for c in clips):
+        # Clip by clip, each exactly as long as its place on the raw clock: sources differ in codec and sample rate,
+        # which ffmpeg's concat of the files themselves would drop or shift. A clip without sound is silence.
         parts = []
         os.makedirs("_aparts", exist_ok=True)
         for i, c in enumerate(clips):
             out = f"_aparts/{i:04d}.wav"
             if has_audio_stream(c["path"]):
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{c['src']:.6f}", "-t", f"{c['dur']:.6f}",
-                                "-i", c["path"], "-vn", "-ac", "1", "-ar", "16000", out], check=True)
+                                "-i", c["path"], "-map", "0:a:0", "-af", "apad", "-t", f"{c['dur']:.6f}", "-ac", "1", "-ar", "16000", out], check=True)
             else:
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono",
                                 "-t", f"{c['dur']:.6f}", out], check=True)
@@ -104,8 +100,15 @@ def run_prepare(drafts_dir, project="order", voice=(), voice_only=False):
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", "_alist.txt", "audio.wav"], check=True)
 
     os.makedirs("frames", exist_ok=True)
-    if video_clips:
-        subprocess.run(conc + ["-an", "-vf", "fps=1/2,scale=200:-2", "frames/%04d.jpg"], check=True)
+
+    def frame(k):
+        """The raw clock's frame at 2k seconds, named by k."""
+        c = [c for c in video_clips if c["offset"] <= k * 2][-1]
+        at = c["src"] + min(k * 2 - c["offset"], max(0, c["dur"] - 0.2))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{at:.3f}", "-i", c["path"], "-frames:v", "1", "-vf", "scale=200:-2", f"frames/{k:04d}.jpg"], check=True)
+
+    with ThreadPoolExecutor(6) as ex:
+        list(ex.map(frame, range(math.ceil(sum(c["dur"] for c in video_clips) / 2))))
     fs = sorted(f for f in os.listdir("frames") if f.endswith(".jpg"))
     if fs:
         font = None
@@ -124,13 +127,13 @@ def run_prepare(drafts_dir, project="order", voice=(), voice_only=False):
         per, cols = 60, 12
         for n in range(0, len(fs), per):
             part = fs[n:n + per]
-            w, h = Image.open("frames/" + part[0]).size
+            w, h = 200, max(Image.open("frames/" + f).size[1] for f in part)
             sheet = Image.new("RGB", (cols * w, ((len(part) + cols - 1) // cols) * h))
             for i, fname in enumerate(part):
                 im = Image.open("frames/" + fname)
                 dr = ImageDraw.Draw(im)
                 dr.rectangle((0, 0, 60, 22), fill="black")
-                dr.text((3, 1), f"{(n + i) * 2}s", fill="yellow", font=font)
+                dr.text((3, 1), f"{int(fname[:4]) * 2}s", fill="yellow", font=font)
                 sheet.paste(im, ((i % cols) * w, (i // cols) * h))
             sheet.save(f"sheet_{n // per}.jpg", quality=80)
 

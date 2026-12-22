@@ -121,6 +121,7 @@ export function Preview() {
 // A library file clicked in the library, laid over the video until something else is clicked.
 function Source() {
   const peek = useStore((s) => s.peek);
+  const loaded = useStore((s) => Boolean(s.src));
   useEffect(() => {
     if (!peek) return;
     playerRef.current?.pause();
@@ -148,7 +149,7 @@ function Source() {
     <div className="ed-source">
       {kind === 'video' && <video key={item.url} {...media} playsInline />}
       {kind === 'image' && <img src={item.url} alt={item.name} />}
-      <div className="ed-source-name">{item.name}</div>
+      <div className="ed-source-name">{item.name}{kind === 'video' && !loaded && ' · đang chuẩn bị bản xem…'}</div>
     </div>
   );
 }

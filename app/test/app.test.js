@@ -6,7 +6,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createApp } from '../src/app.js';
+import { createApp, macPickArgs } from '../src/app.js';
+import { locateFiles } from '../src/folder-locate.js';
 import { hashPassword } from '../src/auth.js';
 import { geminiReport } from '../src/worker.js';
 import { buildPrompt, buildRevisionPrompt, REPORT_SEPARATOR } from '../src/claude.js';
@@ -674,7 +675,64 @@ test('saveVersion drops the oldest beyond the limit but never the one being rest
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('the source library lists only media inside it and copies picked files into a pending order', async () => {
+test('the macOS file dialog script prints every chosen path', { skip: process.platform !== 'darwin' }, () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pick-')));
+  try {
+    const files = ['cảnh một.mp4', 'canh hai.mp4'].map((n) => path.join(dir, n));
+    for (const f of files) fs.writeFileSync(f, 'x');
+    // Nobody can click on a test machine: the dialog's answer is given, or its cancel error raised.
+    const run = (answer) => spawnSync('osascript', macPickArgs('T', true).map((l) => l.replace(/\(choose file .*\)$/, answer)), { encoding: 'utf8' });
+    const picked = run(`{${files.map((f) => `(POSIX file "${f}") as alias`).join(', ')}}`);
+    assert.equal(picked.status, 0, picked.stderr);
+    assert.deepEqual(picked.stdout.trim().split('\n').map((f) => f.normalize('NFC')), files.map((f) => f.normalize('NFC')));
+    const cancelled = run('(error number -128)');
+    assert.equal(cancelled.status, 0, cancelled.stderr);
+    assert.equal(cancelled.stdout.trim(), '');
+    for (const real of [true, false]) {
+      const built = spawnSync('osacompile', ['-o', path.join(dir, 'x.scpt'), ...macPickArgs('T', real)], { encoding: 'utf8' });
+      assert.equal(built.status, 0, built.stderr);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('footage on this machine is found by name, size and date, linked without a copy, and outlives the order', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'footage-'));
+  try {
+    const file = path.join(dir, 'sub', 'cảnh 1.mp4');
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, 'goc');
+    fs.writeFileSync(path.join(dir, 'cảnh 1.mp4'), 'khac hon');
+    const mtime = fs.statSync(file).mtimeMs;
+    const roots = [{ dir, depth: 3 }];
+    const wanted = { name: 'cảnh 1.mp4', size: 3, mtime };
+    assert.deepEqual(await locateFiles([wanted, { ...wanted, name: 'x.mp4' }, { ...wanted, mtime: mtime - 60_000 }], roots), [file, null, null]);
+    assert.deepEqual(await locateFiles([wanted], roots, path.dirname(file)), [null], 'the skipped folder is not searched');
+
+    const { data: order } = await call('/api/orders', { method: 'POST', body: { title: 'Tại chỗ' } });
+    const link = (paths) => call(`/api/orders/${order.id}/links`, { method: 'POST', body: { roll: 'a', paths } });
+    assert.equal((await link([file, path.join(dir, 'khong-co.mp4')])).status, 400);
+    assert.equal((await link([dir])).status, 400);
+    const added = await link([file]);
+    assert.equal(added.status, 201);
+    assert.deepEqual(added.data.files.map((f) => [f.original_name, f.roll, f.size]), [['cảnh 1.mp4', 'a', 3]], 'a refused request added nothing');
+    assert.deepEqual(fs.readdirSync(path.join(dataDir, 'orders', String(order.id), 'input')), []);
+
+    // Moved away: the run stops at once and says which file; put back, it runs.
+    fs.renameSync(file, `${file}.x`);
+    await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+    const failed = await waitForStatus(order.id, 'failed');
+    assert.match(failed.error, /Không thấy 1 file footage gốc.*cảnh 1\.mp4/);
+    fs.renameSync(`${file}.x`, file);
+    assert.equal((await call(`/api/orders/${order.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'goc');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the source library lists only media inside it, and picked files are used where they lie', async () => {
   const listing = await call('/api/library');
   assert.equal(listing.status, 200);
   assert.deepEqual(listing.data.items.map((item) => [item.name, item.type]), [['Inax', 'dir'], ['giong.mp3', 'audio']]);
@@ -691,8 +749,7 @@ test('the source library lists only media inside it and copies picked files into
   const added = await call(`/api/orders/${order.id}/library`, { method: 'POST', body: { roll: 'b', paths: ['Inax/cận cảnh.mp4'] } });
   assert.equal(added.status, 201);
   assert.deepEqual(added.data.files.map((file) => [file.original_name, file.roll, file.size]), [['cận cảnh.mp4', 'b', 9]]);
-  const stored = fs.readdirSync(path.join(dataDir, 'orders', String(order.id), 'input'));
-  assert.equal(fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'input', stored[0]), 'utf8'), 'video kho');
+  assert.deepEqual(fs.readdirSync(path.join(dataDir, 'orders', String(order.id), 'input')), [], 'no copy');
   assert.equal(fs.readFileSync(path.join(libraryDir, 'Inax', 'cận cảnh.mp4'), 'utf8'), 'video kho', 'the library is never changed');
 
   await uploadFile(order.id, 'a.mp4');

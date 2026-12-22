@@ -1,7 +1,6 @@
 """Shared style-independent pre-processing orchestrator run before the AI agent starts.
 Works for every skill (installed skills, newly learned skills, and auto style) without imposing style identity.
 """
-import hashlib
 import json
 import os
 import subprocess
@@ -9,17 +8,12 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import speech_slips
-import stabilize_media
 
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
 VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
-MAX_SHORT_SIDE = 1080
-MAX_LONG_SIDE = 1920
-MAX_FPS = 31.0
-HEAVY_BITRATE_BPS = 20_000_000
-_HW_ENCODER = None
+SHAKY_JITTER = 1.0  # quality.json jitter of hand-held shake; smooth pans stay under it
 
 
 def progress(pct, label):
@@ -82,7 +76,7 @@ def probe_video_spec(path):
     res = subprocess.run(
         [
             "ffprobe", "-v", "error",
-            "-show_entries", "format=bit_rate:stream=codec_type,codec_name,pix_fmt,width,height,bit_rate,r_frame_rate,avg_frame_rate,color_transfer:stream_side_data=rotation:stream_tags=rotate",
+            "-show_entries", "format=bit_rate:stream=codec_type,codec_name,pix_fmt,width,height,bit_rate,r_frame_rate,avg_frame_rate:stream_side_data=rotation:stream_tags=rotate",
             "-of", "json", path,
         ],
         capture_output=True, text=True,
@@ -117,219 +111,7 @@ def probe_video_spec(path):
         "fps": fps,
         "bit_rate": bit_rate,
         "has_audio": any(s.get("codec_type") == "audio" for s in streams),
-        "transfer": str(v.get("color_transfer") or "").lower(),
-        "hdr": str(v.get("color_transfer") or "").lower() in HDR_TRANSFERS,
     }
-
-
-# HDR10 / Dolby Vision (PQ) and iPhone HDR (HLG): shown as-is on an SDR screen they look grey and washed out.
-HDR_TRANSFERS = ("smpte2084", "arib-std-b67")
-
-
-def hdr_to_sdr(transfer):
-    """Tone-maps HDR to normal (BT.709) colour; keep in step with hdrToSdr in src/editor.js. Needs ffmpeg's zscale.
-    The input is named outright so a file tagged only with its transfer (no primaries/matrix) still converts."""
-    return (f"zscale=tin={transfer}:pin=bt2020:min=bt2020nc:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
-            "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,")
-_HAS_ZSCALE = None
-
-
-def has_zscale():
-    global _HAS_ZSCALE
-    if _HAS_ZSCALE is None:
-        res = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, errors="replace")
-        _HAS_ZSCALE = " zscale " in (res.stdout or "")
-    return _HAS_ZSCALE
-
-
-# Codecs the browser (web editor, Remotion render) decodes; anything else must be converted.
-BROWSER_CODECS = ("h264", "vp8", "vp9", "av1")
-
-
-def needs_edit_proxy(spec, full=True):
-    """True when footage uses a format the browser cannot play (10-bit, 4:2:2/4:4:4, HEVC, ProRes...),
-    or, with full, also when it merely exceeds 1080p/30fps/20Mbps."""
-    if not spec or spec["width"] <= 0 or spec["height"] <= 0:
-        return False
-    if spec.get("hdr"):
-        return True
-    pix = spec["pix_fmt"]
-    if any(tok in pix for tok in ("422", "444", "10", "12", "16")):
-        return True
-    if spec.get("codec") and spec["codec"] not in BROWSER_CODECS:
-        return True
-    if not full:
-        return False
-    if min(spec["width"], spec["height"]) > MAX_SHORT_SIDE or max(spec["width"], spec["height"]) > MAX_LONG_SIDE:
-        return True
-    if spec.get("fps", 0) > MAX_FPS:
-        return True
-    return spec["bit_rate"] > HEAVY_BITRATE_BPS
-
-
-def detect_hw_encoder():
-    """Probe platform hardware H.264 encoder once per process (VideoToolbox on macOS, NVENC on Windows/Linux)."""
-    global _HW_ENCODER
-    if _HW_ENCODER is None:
-        if sys.platform == "darwin":
-            cand = ("h264_videotoolbox", ["-c:v", "h264_videotoolbox", "-b:v", "8M"])
-        else:
-            cand = ("h264_nvenc", ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"])
-        res = subprocess.run(
-            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=128x128:d=0.1", "-c:v", cand[0], "-pix_fmt", "yuv420p", "-f", "null", "-"],
-            capture_output=True,
-        )
-        _HW_ENCODER = cand[1] if res.returncode == 0 else []
-    return _HW_ENCODER
-
-
-def transcode_to_edit_mp4(src_path, out_path, hw_vcodec, hdr_transfer=""):
-    """Transcode heavy footage to 1080p 30fps 8-bit 4:2:0 H.264/AAC with 1s GOP (no upscaling); HDR is tone-mapped to SDR."""
-    if os.path.isfile(out_path) and probe_valid_media(out_path):
-        return out_path
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    tmp_path = out_path + ".tmp.mp4"
-    cpu_workers = min(6, max(2, (os.cpu_count() or 4) // 2))
-    cpu_threads = max(2, (os.cpu_count() or 4) // cpu_workers + 1)
-    encoders = ([hw_vcodec] if hw_vcodec else []) + [
-        ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-threads", str(cpu_threads)]
-    ]
-    tonemap = ""
-    if hdr_transfer:
-        if has_zscale():
-            tonemap = hdr_to_sdr(hdr_transfer)
-        else:
-            print(f"[CANH_BAO] ffmpeg thiếu bộ lọc zscale: video HDR {os.path.basename(src_path)} sẽ bị bệt màu. "
-                  "Xem mục Kiểm tra hệ thống trong Cài đặt.", flush=True)
-    vf = (
-        f"{tonemap}fps=30,"
-        f"scale='if(gte(ih,iw),min({MAX_SHORT_SIDE},iw),min({MAX_LONG_SIDE},iw))':"
-        f"'if(gte(ih,iw),min({MAX_LONG_SIDE},ih),min({MAX_SHORT_SIDE},ih))':"
-        f"force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1"
-    )
-
-    for vcodec in encoders:
-        cmd = [
-            "ffmpeg", "-v", "error", "-y", "-i", src_path,
-            "-vf", vf,
-            "-pix_fmt", "yuv420p", *vcodec, "-g", "30", "-keyint_min", "30",
-            *(["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"] if tonemap else []),
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-            tmp_path,
-        ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode == 0 and probe_valid_media(tmp_path):
-            os.replace(tmp_path, out_path)
-            return out_path
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-    return src_path
-
-
-def _is_uploaded_input(path, order_dir):
-    if not order_dir:
-        return False
-    input_dir = os.path.abspath(os.path.join(order_dir, "input"))
-    abs_p = os.path.abspath(path)
-    try:
-        return os.path.commonpath([input_dir, abs_p]) == input_dir and abs_p != input_dir
-    except ValueError:
-        return False
-
-
-def normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir=None, full=True):
-    """Transcode heavy clips to 1080p 30fps in work/edit_media and remove heavy uploaded originals in input/."""
-    broll_items = []
-    for p in b_roll:
-        if os.path.isdir(p):
-            dir_videos = [
-                os.path.join(d, fn)
-                for d, _, fs in sorted(os.walk(p))
-                for fn in sorted(fs)
-                if fn.lower().endswith(VIDEO_EXT)
-            ]
-            broll_items.append((p, dir_videos))
-        else:
-            broll_items.append((p, [p] if os.path.isfile(p) else []))
-
-    candidates = list(dict.fromkeys([*a_roll, *(f for _, fs in broll_items for f in fs)]))
-    probe_workers = min(8, max(2, os.cpu_count() or 4))
-    with ThreadPoolExecutor(max_workers=probe_workers) as pool:
-        specs = dict(zip(candidates, pool.map(probe_video_spec, candidates)))
-    heavy = [p for p, sp in specs.items() if needs_edit_proxy(sp, full)]
-    if not heavy:
-        return a_roll, b_roll, 0
-
-    progress(5, f"Chuẩn hoá {len(heavy)} video nặng về 1080p 30fps")
-    edit_dir = os.path.join(work_dir, "edit_media")
-    hw_vcodec = detect_hw_encoder()
-    targets = {}
-    for src in heavy:
-        tag = hashlib.sha1(os.path.abspath(src).encode("utf-8")).hexdigest()[:8]
-        stem = os.path.splitext(os.path.basename(src))[0]
-        targets[src] = os.path.join(edit_dir, f"{tag}-{stem}.mp4")
-
-    mapped = {}
-    workers = 3 if hw_vcodec else min(6, max(2, (os.cpu_count() or 4) // 2))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = {src: pool.submit(transcode_to_edit_mp4, src, dst, hw_vcodec, specs[src]["transfer"] if specs[src]["hdr"] else "") for src, dst in targets.items()}
-        for src, fut in futs.items():
-            mapped[src] = fut.result()
-
-    replaced_uploads = {}
-    for src, dst in mapped.items():
-        if dst != src and probe_valid_media(dst) and _is_uploaded_input(src, order_dir):
-            try:
-                os.remove(src)
-                replaced_uploads[os.path.abspath(src)] = os.path.abspath(dst)
-            except OSError:
-                pass
-    if replaced_uploads:
-        with open(os.path.join(work_dir, "replaced_uploads.json"), "w", encoding="utf-8") as f:
-            json.dump(replaced_uploads, f, ensure_ascii=False, indent=2)
-
-    norm_a = [mapped.get(p, p) for p in a_roll]
-    norm_b = []
-    for orig, files in broll_items:
-        if any(f in mapped for f in files):
-            norm_b.extend(mapped.get(f, f) for f in files)
-        else:
-            norm_b.append(orig)
-    converted = sum(1 for src, dst in mapped.items() if dst != src)
-    return norm_a, norm_b, converted
-
-
-def _key(path):
-    return os.path.normcase(os.path.abspath(path))
-
-
-def remap_sources(roots, mapped):
-    """roots (files or folders) with mapped files swapped in; a folder holding one is listed file by file."""
-    out = []
-    for root in roots:
-        if os.path.isdir(root):
-            files = [os.path.join(d, f) for d, _, fs in sorted(os.walk(root)) for f in sorted(fs) if f.lower().endswith(VIDEO_EXT)]
-            if any(_key(f) in mapped for f in files):
-                out.extend(mapped.get(_key(f), f) for f in files)
-                continue
-        out.append(mapped.get(_key(root), root))
-    return out
-
-
-def stabilize_shaky(qual_path, out_dir):
-    """Stabilize every B-roll clip quality.json rates shaky; its row then points at the copy and keeps the source in orig."""
-    rows = json.load(open(qual_path, encoding="utf-8"))
-    shaky = [q for q in rows if q.get("jitter", 0) >= stabilize_media.SHAKY_JITTER]
-    if not shaky:
-        return
-    progress(30, f"Chống rung {len(shaky)} clip B-roll")
-    vcodec = detect_hw_encoder()
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        done = list(pool.map(lambda q: stabilize_media.stabilize(q["f"], stabilize_media.stable_path(q["f"], out_dir), vcodec), shaky))
-    for q, dst in zip(shaky, done):
-        if _key(dst) != _key(q["f"]):
-            q["orig"], q["f"], q["stabilized"] = q["f"], dst.replace("\\", "/"), True
-    json.dump(rows, open(qual_path, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
 
 
 def main():
@@ -354,7 +136,6 @@ def main():
         print("[SKIP_PREPROCESS] Nguồn không phải file media thực.", flush=True)
         return
 
-    a_roll, b_roll, converted_count = normalize_heavy_sources(a_roll, b_roll, work_dir, order_dir, bool(inp.get("edit_proxy")))
     os.environ["CAPCUT_DRAFTS"] = capcut_dir
 
     # Without A-roll there is no raw draft to seed: the voice files are the clock and plan.json builds the project.
@@ -387,14 +168,11 @@ def main():
         run_cmd([PY, os.path.join(HERE, "transcribe_media.py"), "audio.wav", model_name, "--device", device_pref], cwd=work_dir)
 
     def run_broll_scan():
-        # Shake is measured first so the catalog, grids and plan all point at the stabilized copies.
         qual_path = os.path.join(broll_dir, "quality.json")
         if not os.path.exists(qual_path):
             run_cmd([PY, os.path.join(HERE, "quality_media.py"), *b_roll], cwd=broll_dir)
-            stabilize_shaky(qual_path, os.path.join(broll_dir, "stable"))
         if not os.path.exists(os.path.join(broll_dir, "catalog.json")):
-            stable = {_key(q["orig"]): q["f"] for q in json.load(open(qual_path, encoding="utf-8")) if q.get("orig")}
-            run_cmd([PY, os.path.join(HERE, "catalog_media.py"), *remap_sources(b_roll, stable)], cwd=broll_dir)
+            run_cmd([PY, os.path.join(HERE, "catalog_media.py"), *b_roll], cwd=broll_dir)
         if not os.path.isdir(os.path.join(broll_dir, "grids")):
             run_cmd([PY, os.path.join(HERE, "catalog_media.py"), "--grids"], cwd=broll_dir)
 
@@ -427,7 +205,7 @@ def main():
                 run_cmd([PY, os.path.join(HERE, "catalog_media.py"), "--strips", *(str(i) for i in picks)], cwd=broll_dir)
 
     progress(44, "Tổng hợp dữ liệu tiền xử lý")
-    write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir, converted_count,
+    write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir,
                   apply_cmd=inp.get("apply_cmd") or "")
     print("PREPROCESS_DONE", flush=True)
 
@@ -442,7 +220,7 @@ def list_dir_files(d):
     return out
 
 
-def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir, converted_count=0, apply_cmd=""):
+def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_tool, shared_assets_dir, apply_cmd=""):
     clips = json.load(open(os.path.join(work_dir, "clips.json"), encoding="utf-8"))
     transcript = json.load(open(os.path.join(work_dir, "transcript.json"), encoding="utf-8"))
 
@@ -455,7 +233,6 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
     lines = [
         f"# Tóm tắt tiền xử lý — Style: `{skill_id}`",
         "_(Hệ thống đã tiền xử lý xong: KHÔNG chạy lại seed, prepare, transcribe, catalog, footage_quality)_",
-        *( [f"_(Đã chuẩn hoá {converted_count} video nguồn nặng về chuẩn 1080p 30fps H.264 8-bit trong `work/edit_media/` để CapCut dựng mượt.)_"] if converted_count else [] ),
         "",
         f"**Dạng video: {mode}.**",
         *( ["_File giọng đọc đã chuẩn hoá âm lượng (-14.5 LUFS, lọc ồn + làm đều) vào `work/voice/` và nối SAU A-roll trên cùng trục raw: `audio.wav`, `transcript.json`, `C(tên_file, giây)` dùng chung cho cả hai. Đoạn `[GIỌNG ĐỌC]` không có hình, B-roll phải phủ kín._"] if has_voice else [] ),
@@ -515,9 +292,7 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
             sharp = q.get("sharp", "?")
             shake = q.get("shake", "?")
             flag = "OK"
-            if q.get("stabilized"):
-                flag = f"ĐÃ CHỐNG RUNG, gốc: {q['orig']}"
-            elif q.get("jitter", 0) >= stabilize_media.SHAKY_JITTER or ("jitter" not in q and isinstance(shake, (int, float)) and shake >= 3.0):
+            if q.get("jitter", 0) >= SHAKY_JITTER or ("jitter" not in q and isinstance(shake, (int, float)) and shake >= 3.0):
                 flag = "SHAKY"
             elif isinstance(sharp, (int, float)) and sharp < 800:
                 flag = "SOFT"

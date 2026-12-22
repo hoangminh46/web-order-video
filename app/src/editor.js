@@ -122,75 +122,6 @@ export async function poster(file, cacheDir) {
   return cached(file, cacheDir, '.poster.jpg', (part) => run(['-ss', at, '-i', file, '-an', '-frames:v', '1', '-vf', 'scale=w=320:h=320:force_original_aspect_ratio=decrease', '-q:v', '4', part]));
 }
 
-// The same limits preprocess uses for "heavy" footage (scripts/preprocess/run.py: needs_edit_proxy); keep them in step.
-const MAX_SHORT_SIDE = 1080;
-const MAX_LONG_SIDE = 1920;
-const MAX_FPS = 31;
-const HEAVY_BITRATE_BPS = 20_000_000;
-
-// HDR10 / Dolby Vision (PQ) and iPhone HDR (HLG) look grey on SDR screens; keep in step with run.py HDR_TRANSFERS / hdr_to_sdr.
-const HDR_TRANSFERS = new Set(['smpte2084', 'arib-std-b67']);
-const hdrToSdr = (transfer) => `zscale=tin=${transfer}:pin=bt2020:min=bt2020nc:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,`
-  + 'tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,';
-let zscale;
-const hasZscale = () => (zscale ??= new Promise((ok) => {
-  execFile('ffmpeg', ['-hide_banner', '-filters'], { windowsHide: true, timeout: 20_000, maxBuffer: 8 << 20 }, (err, out) => ok(!err && / zscale /.test(out)));
-}));
-
-const videoStream = (file, entries) => new Promise((ok) => {
-  execFile('ffprobe', ['-v', 'error', '-show_entries', entries, '-of', 'json', file], { windowsHide: true, timeout: 20_000 }, (err, out) => {
-    try {
-      ok(err ? null : JSON.parse(out));
-    } catch {
-      ok(null);
-    }
-  });
-});
-
-const fpsOf = (r) => {
-  const [a, b] = String(r ?? '').split('/').map(Number);
-  return b ? a / b : Number(a) || 0;
-};
-
-/** True when a video is over 1080p, 30fps or 20Mbps, not 8-bit 4:2:0, or HDR: slow to scrub or wrong colours in the editor. */
-export async function isHeavyVideo(file) {
-  const j = await videoStream(file, 'format=bit_rate:stream=codec_type,pix_fmt,width,height,bit_rate,r_frame_rate,avg_frame_rate,color_transfer');
-  const v = j?.streams?.find((s) => s.codec_type === 'video');
-  if (!v?.width || !v?.height) return false;
-  if (HDR_TRANSFERS.has(String(v.color_transfer ?? '').toLowerCase())) return true;
-  const pix = String(v.pix_fmt ?? '').toLowerCase();
-  if (['422', '444', '10', '12', '16'].some((t) => pix.includes(t))) return true;
-  if (Math.min(v.width, v.height) > MAX_SHORT_SIDE || Math.max(v.width, v.height) > MAX_LONG_SIDE) return true;
-  if ((fpsOf(v.avg_frame_rate) || fpsOf(v.r_frame_rate)) > MAX_FPS) return true;
-  return Number(v.bit_rate || j.format?.bit_rate || 0) > HEAVY_BITRATE_BPS;
-}
-
-/**
- * Writes a heavy video as 1080p 30fps 8-bit H.264 with a keyframe every second (as preprocess does), so it scrubs
- * smoothly; hardware encoder first (VideoToolbox on macOS, NVENC on Windows/Linux), then libx264. HDR is tone-mapped to SDR.
- */
-export async function toEditMp4(src, out) {
-  const v = (await videoStream(src, 'stream=codec_type,color_transfer'))?.streams?.find((s) => s.codec_type === 'video');
-  const transfer = String(v?.color_transfer ?? '').toLowerCase();
-  const hdr = HDR_TRANSFERS.has(transfer) && await hasZscale();
-  const tags = hdr ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'] : [];
-  const vf = `${hdr ? hdrToSdr(transfer) : ''}fps=30,scale='if(gte(ih,iw),min(${MAX_SHORT_SIDE},iw),min(${MAX_LONG_SIDE},iw))':'if(gte(ih,iw),min(${MAX_LONG_SIDE},ih),min(${MAX_SHORT_SIDE},ih))':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`;
-  const hw = process.platform === 'darwin'
-    ? ['-c:v', 'h264_videotoolbox', '-b:v', '8M']
-    : ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '21'];
-  let last;
-  for (const vcodec of [hw, ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20']]) {
-    try {
-      await run(['-i', src, '-vf', vf, '-pix_fmt', 'yuv420p', ...vcodec, ...tags, '-g', '30', '-keyint_min', '30', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', out], { timeout: 0 });
-      return;
-    } catch (err) {
-      last = err;
-      fs.rmSync(out, { force: true });
-    }
-  }
-  throw last;
-}
-
 async function probeAll(files, parallel = 8) {
   const out = new Map();
   const queue = [...new Set(files)];
@@ -215,7 +146,7 @@ export function planFiles(plan) {
   return files.map((f) => path.resolve(f));
 }
 
-export function createEditor({ config, skillDirOf, libraryRoot }) {
+export function createEditor({ config, skillDirOf, libraryRoot, linked }) {
   const orderDir = (id) => path.join(config.dataDir, 'orders', String(id));
 
   /** Folders whose media the editor offers, by kind. */
@@ -238,8 +169,16 @@ export function createEditor({ config, skillDirOf, libraryRoot }) {
     const fileKind = kindForSource[kind];
     if (!fileKind) return [];
     let entries = sources(order)[kind].flatMap(([group, dir]) => walk(dir, fileKind).map((file) => ({ group, file })));
+    // Footage used where it lies on the machine: the order's own files and what was taken from the library.
+    const { order: own, kho } = linked(order);
+    const ownGroup = { video: 'File gốc', image: 'Ảnh của order' }[kind];
+    const add = (group, files) => entries.push(...files.filter((f) => kindOf(f) === fileKind && fs.existsSync(f)).map((file) => ({ group, file })));
+    if (ownGroup) add(ownGroup, own);
+    if (['video', 'music'].includes(kind)) add('Lấy từ kho', kho);
+    const listed = new Set();
+    entries = entries.filter((e) => !listed.has(path.resolve(e.file)) && listed.add(path.resolve(e.file)));
     if (kind === 'video') {
-      // A source already normalised into edit_media is offered once, from there.
+      // Older orders had heavy sources replaced by copies in edit_media: such a source is offered once, from there.
       const edited = entries.filter((e) => e.group === 'Video của order').map((e) => path.parse(e.file).name);
       entries = entries.filter((e) => e.group !== 'File gốc' || !edited.some((n) => n.endsWith(path.parse(e.file).name)));
     }
@@ -247,12 +186,13 @@ export function createEditor({ config, skillDirOf, libraryRoot }) {
     return entries.map(({ group, file }) => ({ group, name: path.basename(file), path: file, ...(info.get(file) ?? {}) }));
   }
 
-  /** May the plan point at this file? Only the order, the app's and skills' assets, the source library, or files it already used. */
+  /** May the plan point at this file? Only the order and the footage linked to it, the app's and skills' assets, the source library, or files it already used. */
   function allowedFile(order, file, already) {
     const abs = path.resolve(file);
     if (already.has(abs)) return true;
     const roots = [orderDir(order.id), SHARED_ASSETS, config.skillsDir, libraryRoot()].filter(Boolean);
-    return roots.some((r) => inside(r, abs)) && Boolean(kindOf(abs)) && fs.existsSync(abs);
+    const { order: own, kho } = linked(order);
+    return (roots.some((r) => inside(r, abs)) || [...own, ...kho].some((f) => path.resolve(f) === abs)) && Boolean(kindOf(abs)) && fs.existsSync(abs);
   }
 
   /** Checks a plan sent by the editor; returns it with the server's own top-level fields kept. Throws a message. */

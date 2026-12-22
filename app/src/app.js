@@ -17,15 +17,15 @@ import {
   loadSkills, readVersion, restoreSkillVersion, saveSkill, seedSkills, skillHistory, STYLE_FIELDS, styleColorsMap, styleHintsMap, syncSkillsToHomes,
 } from './skills.js';
 import { checkSystem } from './system-check.js';
-import { SHARED_ASSETS, createEditor, EXT, isHeavyVideo, peaks, planFiles, poster, sha, strip, toEditMp4 } from './editor.js';
+import { SHARED_ASSETS, createEditor, peaks, planFiles, poster, sha, strip } from './editor.js';
 import { createPreview, pageBundle } from './preview.js';
-import { locateFolder } from './folder-locate.js';
+import { defaultSearchRoots, locateFiles, locateFolder } from './folder-locate.js';
 import { createMotionQueue } from './motion.js';
 import { createRenderQueue, planPathOf } from './render-queue.js';
 import { createWorker, orderDir } from './worker.js';
 import { LibraryError, libraryFile, libraryRoot, listLibrary } from './library.js';
 import { listVersions, restoreVersion, saveVersion, versionFile } from './versions.js';
-import { readTpl } from '../renderer/plan-props.mjs';
+import { cacheDirFor, playable, readTpl } from '../renderer/plan-props.mjs';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(APP_ROOT, 'public');
@@ -203,7 +203,20 @@ function markTime(value, field) {
   return seconds;
 }
 
-function pickFolderNative(title = 'Chon thu muc kho source') {
+/** osascript arguments that ask for a folder or files and print one POSIX path per line; nothing when cancelled. */
+export const macPickArgs = (title, files) => [
+  'try',
+  ...(files
+    ? [`set picked to (choose file with prompt "${title}" with multiple selections allowed)`,
+      'set out to ""', 'repeat with f in picked', 'set out to out & POSIX path of f & linefeed', 'end repeat', 'return out']
+    : [`POSIX path of (choose folder with prompt "${title}")`]),
+  'on error number -128',
+  'return ""',
+  'end try',
+].flatMap((line) => ['-e', line]);
+
+/** The chosen folder's path or null; with `files`, the paths of the chosen files. */
+function pickNative(title, { files = false } = {}) {
   return new Promise((resolve, reject) => {
     let cmd;
     let args;
@@ -215,33 +228,29 @@ function pickFolderNative(title = 'Chon thu muc kho source') {
           + 'Add-Type -AssemblyName System.Windows.Forms; '
           + '$owner = New-Object System.Windows.Forms.Form; '
           + '$owner.TopMost = $true; $owner.StartPosition = "Manual"; $owner.Location = New-Object System.Drawing.Point(-32000,-32000); $owner.ShowInTaskbar = $false; $owner.Show(); '
-          + '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; '
-          + `$dlg.Description = "${title}"; `
-          + 'if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($dlg.SelectedPath) }; '
+          + (files
+            ? `$dlg = New-Object System.Windows.Forms.OpenFileDialog; $dlg.Multiselect = $true; $dlg.Title = "${title}"; `
+            : `$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; $dlg.Description = "${title}"; `)
+          + `if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write(${files ? '$dlg.FileNames -join [char]10' : '$dlg.SelectedPath'}) }; `
           + '$owner.Close(); $owner.Dispose()',
       ];
     } else if (process.platform === 'darwin') {
       cmd = 'osascript';
-      args = [
-        '-e', 'try',
-        '-e', `POSIX path of (choose folder with prompt "${title}")`,
-        '-e', 'on error number -128',
-        '-e', 'return ""',
-        '-e', 'end try',
-      ];
+      args = macPickArgs(title, files);
     } else {
       cmd = 'zenity';
-      args = ['--file-selection', '--directory', `--title=${title}`];
+      args = ['--file-selection', ...(files ? ['--multiple', '--separator=\n'] : ['--directory']), `--title=${title}`];
     }
-    execFile(cmd, args, { timeout: 120_000, windowsHide: true }, (err, stdout) => {
+    execFile(cmd, args, { timeout: files ? 600_000 : 120_000, windowsHide: true }, (err, stdout) => {
       if (err) {
         // User cancel on zenity returns code 1 with empty stdout.
         if (process.platform !== 'win32' && process.platform !== 'darwin' && err.code === 1 && !String(stdout ?? '').trim()) {
-          return resolve(null);
+          return resolve(files ? [] : null);
         }
-        return reject(new HttpError(500, 'Không mở được hộp thoại chọn thư mục trên máy chủ. Hãy dán đường dẫn trực tiếp.'));
+        return reject(new HttpError(500, files ? 'Không mở được hộp thoại chọn file.' : 'Không mở được hộp thoại chọn thư mục trên máy chủ. Hãy dán đường dẫn trực tiếp.'));
       }
       const picked = String(stdout ?? '').trim();
+      if (files) return resolve(picked.split(/\r?\n/).filter(Boolean).map((p) => path.resolve(p)));
       resolve(picked ? path.resolve(picked) : null);
     });
   });
@@ -385,7 +394,7 @@ export function createApp(config) {
     if (!isLocal(req)) {
       throw new HttpError(403, 'Chỉ mở được hộp thoại chọn thư mục khi dùng trực tiếp trên máy chủ. Hãy dán đường dẫn thủ công.');
     }
-    const picked = await pickFolderNative();
+    const picked = await pickNative('Chon thu muc kho source');
     res.json(picked ? { cancelled: false, path: picked } : { cancelled: true });
   });
 
@@ -760,7 +769,7 @@ export function createApp(config) {
     const style = oneOf(req.body?.style ?? 'auto', allowedStyles, 'Style');
     const learn = styleLearn(style, req.body?.learn);
     const { lastInsertRowid } = db.prepare(
-      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, edit_proxy, motion_graphics, client_id, text_colors, style_learn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO orders (title, style, runner, brief, glossary, storyboard_review, capcut_export, motion_graphics, client_id, text_colors, style_learn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       text(req.body?.title, 'tiêu đề', { required: true, max: 300 }),
       style,
@@ -769,7 +778,6 @@ export function createApp(config) {
       text(req.body?.glossary, 'glossary', { max: GLOSSARY_MAX }),
       req.body?.storyboard_review ? 1 : 0,
       req.body?.capcut_export ? 1 : 0,
-      req.body?.edit_proxy ? 1 : 0,
       req.body?.motion_graphics ? 1 : 0,
       req.user.id,
       textColors(req.body?.text_colors, styleColorsMap(effectiveConfig.skillsDir)[style]?.slots ?? []),
@@ -850,7 +858,7 @@ export function createApp(config) {
     const allowedStyles = Object.keys(adminStylesMap(effectiveConfig.skillsDir));
     const nextStyle = body.style !== undefined ? oneOf(body.style, allowedStyles, 'Style') : order.style;
     const learn = styleLearn(nextStyle, body.learn, order.style_learn);
-    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, edit_proxy = ?, motion_graphics = ?, text_colors = ?, style_learn = ? WHERE id = ?').run(
+    db.prepare('UPDATE orders SET title = ?, style = ?, runner = ?, brief = ?, glossary = ?, storyboard_review = ?, capcut_export = ?, motion_graphics = ?, text_colors = ?, style_learn = ? WHERE id = ?').run(
       text(body.title ?? order.title, 'tiêu đề', { required: true, max: 300 }),
       nextStyle,
       parseRunner(body.runner, normalizeRunner(order.runner, defaultRunner)),
@@ -858,7 +866,6 @@ export function createApp(config) {
       text(body.glossary ?? order.glossary, 'glossary', { max: GLOSSARY_MAX }),
       body.storyboard_review === undefined ? order.storyboard_review : (body.storyboard_review ? 1 : 0),
       body.capcut_export === undefined ? order.capcut_export : (body.capcut_export ? 1 : 0),
-      body.edit_proxy === undefined ? order.edit_proxy : (body.edit_proxy ? 1 : 0),
       body.motion_graphics === undefined ? order.motion_graphics : (body.motion_graphics ? 1 : 0),
       body.text_colors === undefined && nextStyle === order.style
         ? order.text_colors
@@ -901,7 +908,48 @@ export function createApp(config) {
     res.status(201).json(presentOrder(getOrder.get(req.params.id)));
   });
 
-  // Shared source library: browse it, then copy the picked files into the order like an upload.
+  // Footage already on this machine is used where it lies: the order keeps its path, never a copy, and never writes to it.
+  const requireLocal = (req) => {
+    if (!isLocal(req)) throw new HttpError(403, 'Chỉ dùng thẳng file trên máy khi mở web trên chính máy chạy server.');
+  };
+  const linkFiles = (orderId, roll, files) => {
+    const insert = db.prepare('INSERT INTO order_files (order_id, original_name, stored_path, size, roll) VALUES (?, ?, ?, ?, ?)');
+    for (const { name, path: file, size } of files) insert.run(orderId, name, file, size, roll);
+  };
+  const localFile = (p) => {
+    const file = path.resolve(String(p));
+    const st = path.isAbsolute(String(p)) ? fs.statSync(file, { throwIfNoEntry: false }) : null;
+    if (!st?.isFile()) throw new HttpError(400, `Không tìm thấy file: ${p}`);
+    return { name: path.basename(file).normalize('NFC'), path: file, size: st.size };
+  };
+
+  api.post('/local-files/pick', async (req, res) => {
+    requireLocal(req);
+    res.json({ files: (await pickNative('Chon file footage', { files: true })).map(localFile) });
+  });
+
+  // Browsers hide the path of a dropped file; find it from its name, size and date, first where footage came from before.
+  api.post('/local-files/locate', async (req, res) => {
+    requireLocal(req);
+    const files = (Array.isArray(req.body?.files) ? req.body.files : []).slice(0, 500)
+      .map((f) => ({ name: String(f?.name ?? ''), size: Number(f?.size), mtime: Number(f?.mtime) }));
+    const recent = db.prepare('SELECT stored_path FROM order_files ORDER BY id DESC LIMIT 200').all().map((f) => path.dirname(f.stored_path));
+    const roots = [...[...new Set(recent)].map((dir) => ({ dir, depth: 1 })), ...defaultSearchRoots()];
+    res.json({ paths: await locateFiles(files, roots, config.dataDir) });
+  });
+
+  api.post('/orders/:id/links', (req, res) => {
+    requireLocal(req);
+    const order = requireOrder(req.params.id);
+    if (order.status !== 'pending') throw new HttpError(409, 'Chỉ thêm file khi order đang chờ duyệt.');
+    const roll = oneOf(req.body?.roll ?? 'a', ['a', 'b', 'v'], 'Loại nguồn');
+    const paths = Array.isArray(req.body?.paths) ? req.body.paths : [];
+    if (!paths.length || paths.length > 500) throw new HttpError(400, 'Chọn từ 1 đến 500 file.');
+    linkFiles(order.id, roll, paths.map(localFile));
+    res.status(201).json(presentOrder(getOrder.get(order.id)));
+  });
+
+  // Shared source library: browse it, then use the picked files in the order, also where they lie.
   const library = () => libraryRoot(configuredLibrary());
 
   api.get('/library', (req, res) => {
@@ -910,31 +958,14 @@ export function createApp(config) {
     res.json({ configured: true, path: configuredLibrary(), ...listLibrary(root, req.query.dir) });
   });
 
-  api.post('/orders/:id/library', async (req, res) => {
+  api.post('/orders/:id/library', (req, res) => {
     const order = requireOrder(req.params.id);
     if (order.status !== 'pending') throw new HttpError(409, 'Chỉ thêm file khi order đang chờ duyệt.');
     const roll = oneOf(req.body?.roll ?? 'a', ['a', 'b', 'v'], 'Loại nguồn');
     const paths = Array.isArray(req.body?.paths) ? req.body.paths.map(String) : [];
     if (!paths.length || paths.length > 50) throw new HttpError(400, 'Chọn từ 1 đến 50 file trong kho.');
     const root = library();
-    const picked = paths.map((rel) => libraryFile(root, rel));
-    const dir = path.join(orderDir(config, order.id), 'input');
-    fs.mkdirSync(dir, { recursive: true });
-    const insert = db.prepare('INSERT INTO order_files (order_id, original_name, stored_path, size, roll) VALUES (?, ?, ?, ?, ?)');
-    // A copy, not a link: the order keeps working if the library file is moved, and nothing here ever writes to the library.
-    // All or nothing: a failed request leaves no rows behind, so the browser's retry cannot add the same files twice.
-    const copied = [];
-    for (const file of picked) {
-      const target = path.join(dir, safeFileName(file.name));
-      try {
-        await fs.promises.copyFile(file.real, target);
-      } catch (err) {
-        for (const done of [...copied.map((c) => c.target), target]) fs.rmSync(done, { force: true });
-        throw new HttpError(502, `Không lấy được "${file.name}" từ kho (${err.code ?? err.message}).`);
-      }
-      copied.push({ name: file.name, target });
-    }
-    for (const { name, target } of copied) insert.run(order.id, name, target, fs.statSync(target).size, roll);
+    linkFiles(order.id, roll, paths.map((rel) => libraryFile(root, rel)).map((f) => ({ ...f, path: f.real })));
     res.status(201).json(presentOrder(getOrder.get(order.id)));
   });
 
@@ -1188,10 +1219,11 @@ export function createApp(config) {
     if (!fs.existsSync(plan)) throw new HttpError(404, 'Order chưa có plan để xem trước.');
     res.json(await preview.props(order.id, plan));
   });
-  api.get('/orders/:id/media/:key', (req, res) => {
+  api.get('/orders/:id/media/:key', async (req, res) => {
     const file = preview.file(requireOrder(req.params.id).id, req.params.key);
     if (!file || !fs.existsSync(file)) throw new HttpError(404, 'Không tìm thấy file.');
-    res.sendFile(file, { dotfiles: 'allow' });
+    // Always the preview copy for heavy footage, waiting while it is made: one URL must not switch files between range requests.
+    res.sendFile(await playable(file, cacheDirFor(planPathOf(config, req.params.id))), { dotfiles: 'allow' });
   });
   // Timeline pictures for a media file the editor was handed: its waveform and a strip of its frames.
   const mediaCache = path.join(config.dataDir, 'media_cache');
@@ -1215,11 +1247,14 @@ export function createApp(config) {
     if (!out) throw new HttpError(422, 'Không đọc được hình của file.');
     res.set({ 'Cache-Control': 'private, max-age=86400', 'X-Frames': String(out.frames), 'X-Duration': String(out.dur) }).sendFile(out.file, { dotfiles: 'allow' });
   });
+  const editorLinksFile = (id) => path.join(orderDir(config, id), 'work', 'editor_links.json');
+  const editorLinks = (id) => (fs.existsSync(editorLinksFile(id)) ? JSON.parse(fs.readFileSync(editorLinksFile(id), 'utf8')) : []);
   // Web editor: the plan with URLs for its media, the media library, and saving the plan back.
   const editor = createEditor({
     config: effectiveConfig,
     skillDirOf: (order) => resolveSkillForOrder(order, { skillsDir: effectiveConfig.skillsDir }).skill?.kitDir ?? null,
     libraryRoot: library,
+    linked: (order) => ({ order: filesOf.all(order.id).map((f) => f.stored_path), kho: editorLinks(order.id) }),
   });
   const editSessions = new Map(); // order id -> the editor session whose first save already kept a version
   const withUrls = (orderId, items) => items.flatMap((it) => {
@@ -1268,29 +1303,21 @@ export function createApp(config) {
     res.json({ items: withUrls(order.id, await editor.library(order, kind)), kho: Boolean(library()) });
   });
 
-  // A source-library file copied into the order (work/editor_media), so the plan never points into the library.
+  // A source-library file offered to this order's editor from now on; it stays in the library, only its path is kept.
   api.post('/orders/:id/editor/import', async (req, res) => {
     const order = requireOrder(req.params.id);
     const root = library();
     if (!root) throw new HttpError(400, 'Máy chủ chưa cấu hình kho source.');
     const file = libraryFile(root, String(req.body?.path ?? ''));
-    const dir = path.join(orderDir(config, order.id), 'work', 'editor_media');
-    fs.mkdirSync(dir, { recursive: true });
-    let target = path.join(dir, safeFileName(file.name));
-    // Heavy footage (4K, 60fps, 10-bit, high bitrate) is brought in as the 1080p edit copy preprocess makes, so the editor scrubs it smoothly.
-    const heavy = EXT.video.has(path.extname(file.real).toLowerCase()) && await isHeavyVideo(file.real);
-    if (heavy) target = target.replace(/\.[^.]+$/, '') + '.mp4';
-    if (!fs.existsSync(target) || (!heavy && fs.statSync(target).size !== file.size)) {
-      try {
-        if (heavy) await toEditMp4(file.real, `${target}.part`);
-        else await fs.promises.copyFile(file.real, `${target}.part`);
-        fs.renameSync(`${target}.part`, target);
-      } catch (err) {
-        fs.rmSync(`${target}.part`, { force: true });
-        throw new HttpError(502, `Không lấy được "${file.name}" từ kho (${err.code ?? err.message}).`);
-      }
+    const target = file.real;
+    const links = editorLinks(order.id);
+    if (!links.includes(target)) {
+      fs.mkdirSync(path.dirname(editorLinksFile(order.id)), { recursive: true });
+      fs.writeFileSync(editorLinksFile(order.id), JSON.stringify([...links, target]));
     }
-    const [item] = withUrls(order.id, [{ group: 'Lấy từ kho', name: path.basename(target), path: target, ...(await editor.probeAll([target])).get(target) }]);
+    // Heavy footage gets its preview copy now, so it plays as soon as it is on the timeline.
+    await playable(target, cacheDirFor(planPathOf(config, order.id)));
+    const [item] = withUrls(order.id, [{ group: 'Lấy từ kho', name: file.name, path: target, ...(await editor.probeAll([target])).get(target) }]);
     res.status(201).json(item);
   });
 
@@ -1491,7 +1518,7 @@ export function createApp(config) {
   // Native folder dialog on the server's screen: the app runs on the editor's own machine.
   api.post('/chats/pick-folder', async (req, res) => {
     if (!isLocal(req)) throw new HttpError(403, 'Chỉ chọn được thư mục khi mở web trên chính máy chạy server.');
-    const picked = await pickFolderNative('Chon thu muc gui cho AI');
+    const picked = await pickNative('Chon thu muc gui cho AI');
     res.json(picked ? { cancelled: false, path: picked } : { cancelled: true });
   });
 

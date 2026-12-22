@@ -66,11 +66,11 @@ export function createPreview() {
 
   return {
     urlFor,
-    /** Props for the Player; 4K/60fps clips not yet converted by a render play from the source. */
+    /** Props for the Player; heavy clips with no preview copy yet play from the source. */
     async props(orderId, planPath) {
       const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
       const tpl = readTpl(plan);
-      const { tracks } = prepareTracks(plan, planPath, tpl, { onlyCached: true });
+      const { tracks } = await prepareTracks(plan, planPath, tpl, { onlyCached: true });
       const audio = plan.tracks.some((t) => t.type === 'audio' && t.items.length) ? await mixFor(planPath) : null;
       return buildProps(plan, tracks, tpl, (file) => urlFor(orderId, file), audio);
     },

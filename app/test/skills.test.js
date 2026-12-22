@@ -575,60 +575,6 @@ test('learns skill with uploaded sample video via multipart form and cleans up t
   }
 });
 
-test('worker updates order_files stored_path and size when preprocess replaces heavy uploads', async () => {
-  const repSkillDir = seedSkill('replace-upload-skill', {
-    enabled: true,
-    adminLabel: 'Replace Upload',
-    hint: 'Replaces heavy upload',
-    capcutMode: 'native',
-  });
-  fs.mkdirSync(path.join(repSkillDir, 'scripts'), { recursive: true });
-  fs.writeFileSync(path.join(repSkillDir, 'scripts', 'preprocess.py'), [
-    'import json, os',
-    'inp = json.load(open("prep_input.json", encoding="utf-8"))',
-    'orig = inp["a_roll"][0]',
-    'edit_dir = os.path.join(os.getcwd(), "edit_media")',
-    'os.makedirs(edit_dir, exist_ok=True)',
-    'proxy = os.path.join(edit_dir, "proxy-1080p.mp4")',
-    'open(proxy, "wb").write(b"x" * 512)',
-    'os.remove(orig)',
-    'json.dump({os.path.abspath(orig): os.path.abspath(proxy)}, open("replaced_uploads.json", "w", encoding="utf-8"))',
-    'open("prep_summary.md", "w", encoding="utf-8").write("# Ready")',
-  ].join('\n'), 'utf8');
-
-  const { data: order } = await call('/api/orders', {
-    method: 'POST',
-    body: { title: 'Heavy Upload', style: 'replace-upload-skill', brief: 'MODE_CAPCUT' },
-  });
-  const form = new FormData();
-  form.append('files', new Blob([Buffer.alloc(4096, 2)], { type: 'video/mp4' }), 'heavy_4k.mov');
-  const upRes = await fetch(`${base}/api/orders/${order.id}/files?roll=a`, {
-    method: 'POST',
-    headers: { 'x-app-request': '1', cookie: adminCookie },
-    body: form,
-  });
-  assert.equal(upRes.status, 201);
-  const upData = await upRes.json();
-  assert.equal(upData.files[0].size, 4096);
-  const inputDir = path.join(dataDir, 'orders', String(order.id), 'input');
-  assert.equal(fs.readdirSync(inputDir).length, 1);
-
-  assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 200);
-  const deadline = Date.now() + 15_000;
-  let detail;
-  while (Date.now() < deadline) {
-    detail = (await call(`/api/orders/${order.id}`)).data;
-    if (['done', 'failed'].includes(detail.status)) break;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  assert.equal(detail.status, 'done');
-  assert.deepEqual(fs.readdirSync(inputDir), [], 'original heavy upload must be deleted');
-  assert.equal(detail.files.length, 1);
-  assert.equal(detail.files[0].size, 512);
-  assert.ok(fs.existsSync(path.join(dataDir, 'orders', String(order.id), 'work', 'edit_media', 'proxy-1080p.mp4')));
-  assert.match(fs.readFileSync(path.join(dataDir, 'orders', String(order.id), 'prompt.txt'), 'utf8'), /proxy-1080p\.mp4/);
-});
-
 test('learned skill generates plancore plan_template.py and PIPELINE.md pointer', async () => {
   const learnedDetail = (await call('/api/skills/shop-phone')).data;
   const tplPy = path.join(learnedDetail.kitDir, 'scripts', 'plan_template.py');

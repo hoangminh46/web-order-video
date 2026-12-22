@@ -52,68 +52,56 @@ assert 7 not in n, n.get(7)  # "à" in the middle is a particle, not a filler
 `);
 });
 
-test('remap_sources swaps stabilized files in, listing a folder file by file only when it holds one', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-remap-'));
+test('preprocess leaves uploads alone: 4K footage is catalogued from the source and nothing is written beside it', { timeout: 120000 }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-prep-'));
   try {
-    for (const d of ['a', 'b']) fs.mkdirSync(path.join(dir, d));
-    for (const f of ['a/1.mp4', 'a/2.mp4', 'b/3.mp4', '4.mov']) fs.writeFileSync(path.join(dir, f), '');
-    runPy(`
-import os, run
-d = ${JSON.stringify(dir)}
-m = {run._key(os.path.join(d, "a", "2.mp4")): "S2", run._key(os.path.join(d, "4.mov")): "S4"}
-out = run.remap_sources([os.path.join(d, "a"), os.path.join(d, "b"), os.path.join(d, "4.mov")], m)
-assert out == [os.path.join(d, "a", "1.mp4"), "S2", os.path.join(d, "b"), "S4"], out
-`);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('stabilize_shaky stabilizes a shaky clip and points quality.json at the copy', { timeout: 120000 }, () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-stab-'));
-  try {
-    const src = path.join(dir, 'shaky.mp4');
-    // A test pattern with a crop window that jumps around every frame: hand-held shake.
-    const gen = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=480x320:r=30:d=2',
-      '-vf', "crop=400:260:40+30*sin(n*1.7):30+25*cos(n*2.3)", '-pix_fmt', 'yuv420p', src], { encoding: 'utf8' });
+    const input = path.join(dir, 'input');
+    const work = path.join(dir, 'work');
+    for (const d of [input, work, path.join(dir, 'capcut')]) fs.mkdirSync(d);
+    const src = path.join(input, 'uhd.mp4');
+    const gen = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=2160x3840:r=30:d=2', '-pix_fmt', 'yuv420p', src], { encoding: 'utf8' });
     assert.equal(gen.status, 0, gen.stderr);
-    fs.writeFileSync(path.join(dir, 'quality.json'), JSON.stringify([
-      { f: src.replaceAll('\\', '/'), shake: 6.1, jitter: 3.2 }, { f: 'pan.mp4', shake: 6.0, jitter: 0.1 },
-    ]));
-    runPy(`
-import json, os, run
-d = ${JSON.stringify(dir)}
-run.stabilize_shaky(os.path.join(d, "quality.json"), os.path.join(d, "stable"))
-rows = json.load(open(os.path.join(d, "quality.json"), encoding="utf-8"))
-assert rows[0]["stabilized"] and rows[0]["orig"].endswith("shaky.mp4") and "/stable/" in rows[0]["f"], rows[0]
-assert run.probe_valid_media(rows[0]["f"]), rows[0]
-assert "orig" not in rows[1], rows[1]
-`);
+    const before = fs.readFileSync(src);
+    // No sound: Whisper is not needed.
+    fs.writeFileSync(path.join(work, 'prep_input.json'), JSON.stringify({ order_dir: dir, capcut_tool: path.join(APP_ROOT, 'scripts', 'capcut.mjs'), a_roll: [src], b_roll: [src], voice: [] }));
+    const res = spawnSync(PYTHON_BIN, [path.join(PREPROCESS, 'run.py')], { cwd: work, encoding: 'utf8', windowsHide: true, env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.match(res.stdout, /PREPROCESS_DONE/);
+    assert.deepEqual(fs.readdirSync(input), ['uhd.mp4']);
+    assert.deepEqual(fs.readFileSync(src), before);
+    const norm = (f) => path.resolve(f).toLowerCase();
+    assert.equal(norm(JSON.parse(fs.readFileSync(path.join(work, 'clips.json'), 'utf8'))[0].path), norm(src));
+    assert.equal(norm(JSON.parse(fs.readFileSync(path.join(work, 'broll', 'catalog.json'), 'utf8'))[0].path), norm(src));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('preprocess spots an HDR (HLG) clip and tone-maps it to 8-bit BT.709', { timeout: 120000 }, (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-hdr-'));
+test('A-roll clips in different formats keep their exact place on the raw clock', { timeout: 120000 }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-mixed-'));
   try {
-    const src = path.join(dir, 'hlg.mp4');
-    const gen = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=30:d=0.5', '-c:v', 'libx265', '-pix_fmt', 'yuv420p10le',
-      '-x265-params', 'log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc', src], { encoding: 'utf8' });
-    if (gen.status !== 0) return t.skip('ffmpeg has no libx265 to make an HDR sample');
+    const work = path.join(dir, 'work');
+    for (const d of [work, path.join(dir, 'capcut')]) fs.mkdirSync(d);
+    const [a, b] = [path.join(dir, 'a.mp4'), path.join(dir, 'b.mov')];
+    const make = (args) => spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', ...args], { encoding: 'utf8', windowsHide: true });
+    assert.equal(make(['-i', 'color=red:s=360x640:r=30:d=5', '-f', 'lavfi', '-i', 'sine=d=5:r=48000', '-pix_fmt', 'yuv420p', a]).status, 0);
+    if (make(['-i', 'color=blue:s=640x360:r=30:d=5', '-f', 'lavfi', '-i', 'sine=d=5:r=44100', '-c:v', 'libx265', '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p10le', b]).status !== 0) return t.skip('ffmpeg has no libx265');
+    fs.writeFileSync(path.join(work, 'transcript.json'), '[]'); // Whisper is not what is tested
+    fs.writeFileSync(path.join(work, 'prep_input.json'), JSON.stringify({ order_dir: dir, capcut_tool: path.join(APP_ROOT, 'scripts', 'capcut.mjs'), a_roll: [a, b] }));
+    const res = spawnSync(PYTHON_BIN, [path.join(PREPROCESS, 'run.py')], { cwd: work, encoding: 'utf8', windowsHide: true, env: { ...process.env, PYTHONUTF8: '1' } });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.match(res.stdout, /PREPROCESS_DONE/);
     runPy(`
-import os, subprocess, run
-d = ${JSON.stringify(dir)}
-src = os.path.join(d, "hlg.mp4")
-spec = run.probe_video_spec(src)
-assert spec["hdr"] and spec["transfer"] == "arib-std-b67", spec
-assert run.needs_edit_proxy(spec, full=False)  # converted even with the edit proxy off
-out = run.transcode_to_edit_mp4(src, os.path.join(d, "out.mp4"), [], spec["transfer"])
-tags = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt,color_transfer",
-                       "-of", "csv=p=0", out], capture_output=True, text=True).stdout.strip()
-assert tags == ("yuv420p,bt709" if run.has_zscale() else "yuv420p,arib-std-b67"), tags
-sdr = dict(spec, hdr=False, transfer="bt709", pix_fmt="yuv420p", codec="h264")
-assert not run.needs_edit_proxy(sdr, full=False)
+import json, os, wave
+from PIL import Image
+w = ${JSON.stringify(work)}
+clips = json.load(open(os.path.join(w, "clips.json"), encoding="utf-8"))
+a = wave.open(os.path.join(w, "audio.wav"))
+assert abs(a.getnframes() / a.getframerate() - sum(c["dur"] for c in clips)) < 0.05, (a.getnframes() / a.getframerate(), clips)
+names = sorted(os.listdir(os.path.join(w, "frames")))
+assert len(names) in (5, 6), names
+reds = [(lambda p: p[0] > p[2])(Image.open(os.path.join(w, "frames", n)).convert("RGB").getpixel((50, 50))) for n in names[:5]]
+assert reds == [True, True, True, False, False], reds  # 0s 2s 4s | 6s 8s
 `);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

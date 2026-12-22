@@ -102,7 +102,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <text class="s" x="186" y="300">clip quay gì, đoạn nào dùng được</text>
 <g class="box c"><rect x="353" y="256" width="294" height="58" rx="10"/></g>
 <text class="t" x="500" y="280">Tiền xử lý</text>
-<text class="s" x="500" y="300">chép lời, dò vấp, chống rung, ảnh lưới</text>
+<text class="s" x="500" y="300">chép lời, dò vấp, đo rung, ảnh lưới</text>
 <g class="box a"><rect x="667" y="256" width="293" height="58" rx="10"/></g>
 <text class="t" x="813" y="280">Kịch bản</text>
 <text class="s" x="813" y="300">AI viết, code chấm đến khi đạt</text>
@@ -164,7 +164,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <text class="s" x="301" y="360">Whisper chép lời + mốc onset</text>
 <text class="s" x="301" y="378">(lúc tiếng nói bắt đầu, dừng)</text>
 <g class="box ci"><rect x="428" y="336" width="222" height="58" rx="7"/></g>
-<text class="s" x="539" y="360">B-roll: đo rung → chống rung</text>
+<text class="s" x="539" y="360">B-roll: đo nét, đo rung</text>
 <text class="s" x="539" y="378">→ catalog → ảnh lưới</text>
 <g class="box ci"><rect x="190" y="406" width="460" height="34" rx="7"/></g>
 <text class="s" x="420" y="428">prep_summary.md (đánh dấu nói vấp, take lặp) + plan.py mẫu nếu đã rõ style</text>
@@ -280,7 +280,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <h3>Giải thích từng bước</h3>
 <ol class="steps">
 <li><b>1</b><div><h4>Gửi order <span class="who wh">Người</span></h4>
-<p>Người đặt nhập tiêu đề và prompt (video nói gì, ai nói, thứ tự clip, đoạn nào giữ hoặc cắt), chọn style (“Cơ bản” là không dùng skill), chọn Claude hay Gemini, và điền glossary nếu có. Nguồn tải lên hoặc chọn từ kho, người đặt tự chia vào ba ô A-roll, B-roll, giọng đọc; hệ thống không tự phân loại ở bước này. Order phải có A-roll, hoặc B-roll kèm giọng đọc. Với style “học từ mẫu”, người đặt chọn project CapCut mẫu hoặc tải video mẫu lên.</p>
+<p>Người đặt nhập tiêu đề và prompt (video nói gì, ai nói, thứ tự clip, đoạn nào giữ hoặc cắt), chọn style (“Cơ bản” là không dùng skill), chọn Claude hay Gemini, và điền glossary nếu có. Nguồn chọn trên máy hoặc từ kho (dùng thẳng file gốc, không chép), người đặt tự chia vào ba ô A-roll, B-roll, giọng đọc; hệ thống không tự phân loại ở bước này. Order phải có A-roll, hoặc B-roll kèm giọng đọc. Với style “học từ mẫu”, người đặt chọn project CapCut mẫu hoặc tải video mẫu lên.</p>
 <ul><li><b>Duyệt kịch bản:</b> agent dừng sau bước 7 để người xem kịch bản trước khi dựng.</li>
 <li><b>Xuất CapCut:</b> ngoài video demo, làm thêm project CapCut sửa được từng lớp.</li>
 <li><b>Motion graphics:</b> cho phép agent làm clip đồ hoạ động bằng HyperFrames.</li>
@@ -298,10 +298,10 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <li><b>4</b><div><h4>Tiền xử lý <span class="who wc">Code</span></h4>
 <p>Script Python chạy trước khi gọi AI, chỉ ở lượt đầu, và chỉ khi A-roll hoặc giọng đọc là file media thật. Mục đích: agent nhận dữ liệu đã đo sẵn thay vì tự xem video gốc nặng. Bước nào đã có file kết quả trong <code>work/</code> (ví dụ chạy lại sau “Làm lại từ đầu”) thì được bỏ qua và dùng lại.</p>
 <ul><li>Chuẩn hoá footage (xem tuỳ chọn file nhẹ ở bước 1), tạo một draft CapCut thô từ A-roll, tách âm thanh thành <code>audio.wav</code> và chụp ảnh A-roll. File giọng đọc được chuẩn hoá âm lượng và nối sau A-roll trên cùng một trục thời gian.</li>
-<li>Hai việc chạy song song: Whisper chép lời kèm mốc onset và đánh dấu tiếng người khác, tiếng không rõ lời (glossary được đưa vào để Whisper nghe đúng tên, mã, giá); với B-roll, đo độ nét và độ rung, tự chống rung clip rung tay, lập <code>catalog.json</code> và ảnh lưới 8 khung mỗi clip.</li>
+<li>Hai việc chạy song song: Whisper chép lời kèm mốc onset và đánh dấu tiếng người khác, tiếng không rõ lời (glossary được đưa vào để Whisper nghe đúng tên, mã, giá); với B-roll, đo độ nét và độ rung (chỉ gắn nhãn, footage gốc giữ nguyên), lập <code>catalog.json</code> và ảnh lưới 8 khung mỗi clip.</li>
 <li>Cuối cùng viết <code>prep_summary.md</code>: tóm tắt nguồn, lời thoại theo câu, nhãn gợi ý như nói vấp, take lặp, giọng người khác. Style có <code>plan_template.py</code> thì chép thành <code>work/plan.py</code> làm khung; với style “tự động” khi đang bật skill thì chưa chép, vì agent chưa chọn style.</li>
 <li>Skill có <code>scripts/preprocess.py</code> riêng thì dùng script đó thay cho <code>run.py</code>. Tiền xử lý lỗi thì server ghi log rồi vẫn gọi agent; agent tự xử lý nguồn.</li></ul>
-<p class="src">Nguồn: <code>app/src/worker.js</code> (<code>prepare</code>), <code>app/scripts/preprocess/run.py</code> và các script <code>prepare_media.py</code>, <code>transcribe_media.py</code>, <code>quality_media.py</code>, <code>stabilize_media.py</code>, <code>catalog_media.py</code>, <code>speech_slips.py</code></p></div></li>
+<p class="src">Nguồn: <code>app/src/worker.js</code> (<code>prepare</code>), <code>app/scripts/preprocess/run.py</code> và các script <code>prepare_media.py</code>, <code>transcribe_media.py</code>, <code>quality_media.py</code>, <code>catalog_media.py</code>, <code>speech_slips.py</code></p></div></li>
 
 <li><b>5</b><div><h4>Agent đọc dữ liệu và hướng dẫn <span class="who wa">Agent</span></h4>
 <p>Server gửi agent một prompt gồm order, đường dẫn nguồn và các quy tắc. Agent đọc <code>prep_summary.md</code>, quy trình chung <code>PIPELINE.md</code>, <code>SKILL.md</code> của skill, hướng dẫn bố cục skill đó dùng và quy tắc chung <code>chung.md</code>. Với style “tự động”, agent chọn skill đang bật nếu đúng ngành hoặc đúng khách, không thì dùng phong cách cơ bản, rồi tự chép <code>plan_template.py</code> của style đó thành <code>plan.py</code>. Prompt cũng nêu màu chữ người đặt chọn, quyền tìm ảnh trên mạng (chỉ skill được bật quyền này) và các quy tắc của bước 6–12.</p>
@@ -491,7 +491,7 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;color:#fff;overf
 <p>Agent đọc timeline bằng lệnh <code>timeline</code>. Chỉ hỏi thì trả lời, không sửa. Sửa thì dùng các lệnh nhỏ trên project (đổi chữ, dời hoặc cắt thời gian, nhân bản đoạn mẫu, ẩn đoạn…), không xoá thứ editor đã đặt. Sửa xong chạy <code>audit</code> và xem ảnh preview. Video, ảnh dùng để dựng chỉ được lấy từ project, bảng Media hoặc file editor đính kèm.</p>
 <p class="src">Nguồn: <code>app/src/chat.js</code> (<code>buildFirstTurnPrompt</code>, quy tắc 1–8), <code>app/scripts/capcut-draft.mjs</code></p></div></li>
 <li><b>B</b><div><h4>Dựng mới (timeline chưa có cảnh quay, âm thanh)</h4>
-<p>Giống hệt order: agent phân vai clip trong bảng Media vào <code>roles.json</code> (không ghi B-roll thì mọi video còn lại là B-roll) và chọn skill, không skill nào hợp thì dùng phong cách cơ bản (<code>--skill basic</code>); lệnh <code>prep</code> tiền xử lý như bước 4 của order; agent lập chỉ mục B-roll, viết kịch bản, viết <code>plan.py</code>, tự duyệt demo. Cuối cùng lệnh <code>apply</code> đưa bản dựng vào project của editor: các lớp editor đặt sẵn (logo, chữ, Adjust) được ẩn, không xoá, và file máy tạo ra (giọng đã xử lý, B-roll đã chống rung) được chép vào thư mục project. <code>apply</code> từ chối nếu timeline đã có cảnh quay hoặc âm thanh không phải do nó dựng. Sau đó agent chạy <code>audit</code> trên project rồi báo cáo. Lượt sửa sau: editor chưa sửa tay thì agent sửa <code>plan.py</code> và <code>apply --replace</code>; đã sửa tay thì chỉ sửa lẻ để giữ phần editor đã chỉnh.</p>
+<p>Giống hệt order: agent phân vai clip trong bảng Media vào <code>roles.json</code> (không ghi B-roll thì mọi video còn lại là B-roll) và chọn skill, không skill nào hợp thì dùng phong cách cơ bản (<code>--skill basic</code>); lệnh <code>prep</code> tiền xử lý như bước 4 của order; agent lập chỉ mục B-roll, viết kịch bản, viết <code>plan.py</code>, tự duyệt demo. Cuối cùng lệnh <code>apply</code> đưa bản dựng vào project của editor: các lớp editor đặt sẵn (logo, chữ, Adjust) được ẩn, không xoá, và file máy tạo ra (giọng đã xử lý, ảnh bìa) được chép vào thư mục project. <code>apply</code> từ chối nếu timeline đã có cảnh quay hoặc âm thanh không phải do nó dựng. Sau đó agent chạy <code>audit</code> trên project rồi báo cáo. Lượt sửa sau: editor chưa sửa tay thì agent sửa <code>plan.py</code> và <code>apply --replace</code>; đã sửa tay thì chỉ sửa lẻ để giữ phần editor đã chỉnh.</p>
 <p class="src">Nguồn: <code>app/src/chat.js</code> (<code>buildPipelineBlock</code>), <code>app/scripts/capcut-draft.mjs</code> (<code>prep</code>, <code>apply</code>)</p></div></li>
 <li><b>C</b><div><h4>Dựng theo phần editor làm sẵn</h4>
 <p>Timeline đã có bản ráp thô hoặc một video mẫu cùng series. Agent vẫn tiền xử lý và viết kịch bản như order, nhưng không dùng skill: <code>style_profile.py learn</code> đo phong cách của phần mẫu, agent dựng bằng các lệnh project và nhân bản chữ, SFX, chuyển cảnh từ phần mẫu. Kiểm tra bằng <code>audit</code> trên khoảng vừa dựng, chấm độ giống mẫu, xem ảnh preview. Sau đó ẩn toàn bộ phần editor làm sẵn (không xoá) để chỉ còn bản mới hiện, chạy lại <code>audit</code> và duyệt cả bản bằng <code>preview --qa</code> (ảnh ở mọi nhát cắt và mọi lần chữ xuất hiện).</p>

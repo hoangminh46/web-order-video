@@ -1467,8 +1467,8 @@ function rollInput(label, hint, iconName) {
         },
       }, 'Bỏ'))));
   };
-  // Picking the same file twice (library dialog reopened, a file dragged in again) would copy it into the order twice.
-  const keyOf = (file) => file.library ? `lib:${file.library}` : `${file.name}|${file.size}|${file.lastModified}`;
+  // Picking the same file twice (library dialog reopened, a file dragged in again) would add it to the order twice.
+  const keyOf = (file) => file.library ? `lib:${file.library}` : file.local ? `local:${file.local}` : `${file.name}|${file.size}|${file.lastModified}`;
   const addFiles = (incoming) => {
     const seen = new Set(picked.map(keyOf));
     const files = incoming.filter((file) => !seen.has(keyOf(file)) && seen.add(keyOf(file)));
@@ -1477,10 +1477,22 @@ function rollInput(label, hint, iconName) {
     if (files.length) section.dispatchEvent(new CustomEvent('source', { detail: files[0].name }));
   };
 
+  let picking = false;
   const fileInput = h('input', {
     type: 'file',
     multiple: true,
     class: 'visually-hidden',
+    // On the editor's own machine the system dialog gives real paths, so the footage is used where it lies.
+    onclick: (e) => {
+      if (!state.local) return;
+      e.preventDefault();
+      if (picking) return;
+      picking = true;
+      api('/local-files/pick', { method: 'POST', body: {} })
+        .then(({ files }) => addFiles(files.map((f) => ({ name: f.name, size: f.size, local: f.path }))))
+        .catch((err) => showToast({ title: err.message, body: 'Hãy kéo thả file vào ô này.', tone: 'failed' }))
+        .finally(() => { picking = false; });
+    },
     onchange: () => {
       addFiles([...fileInput.files]);
       fileInput.value = '';
@@ -2019,7 +2031,6 @@ function orderForm(order, onDone) {
   const review = h('input', { type: 'checkbox', name: 'storyboard_review', checked: Boolean(order?.storyboard_review) });
   // Off by default: the video is edited and exported on the web; CapCut is only an extra copy to edit there.
   const capcutExport = h('input', { type: 'checkbox', name: 'capcut_export', checked: Boolean(order?.capcut_export), disabled: !state.capcut });
-  const editProxy = h('input', { type: 'checkbox', name: 'edit_proxy', checked: Boolean(order?.edit_proxy) });
   const motionGraphics = h('input', { type: 'checkbox', name: 'motion_graphics', checked: Boolean(order?.motion_graphics) });
   const aRoll = rollInput('A-roll', 'cảnh người nói', 'video');
   const bRoll = rollInput('B-roll', 'cảnh chèn', 'film');
@@ -2061,11 +2072,33 @@ function orderForm(order, onDone) {
     input.renderPicked();
   };
   const upload = async (saved, roll, input) => {
-    const files = input.picked.filter((file) => !file.library);
-    const fromLibrary = input.picked.filter((file) => file.library);
-    if (!files.length && !fromLibrary.length) return;
+    if (!input.picked.length) return;
     progress.hidden = false;
     progressLabel.hidden = false;
+    // A dropped file comes without its path: look for it on this machine, and copy only what is not found.
+    const paths = new Map(input.picked.filter((file) => file.local).map((file) => [file, file.local]));
+    const dropped = input.picked.filter((file) => file instanceof File);
+    if (state.local && dropped.length) {
+      progress.removeAttribute('value');
+      progressLabel.textContent = `Đang tìm file gốc ${ROLL_NAMES[roll]} trên máy…`;
+      const found = await api('/local-files/locate', { method: 'POST', body: { files: dropped.map((f) => ({ name: f.name, size: f.size, mtime: f.lastModified })) } })
+        .catch(() => ({ paths: [] }));
+      dropped.forEach((file, i) => found.paths[i] && paths.set(file, found.paths[i]));
+    }
+    const linked = [...paths.keys()];
+    for (let i = 0; i < linked.length; i += 500) {
+      const batch = linked.slice(i, i + 500);
+      await api(`/orders/${saved.id}/links`, { method: 'POST', body: { roll, paths: batch.map((file) => paths.get(file)) } });
+      drop(input, batch);
+    }
+    const files = input.picked.filter((file) => file instanceof File);
+    const fromLibrary = input.picked.filter((file) => file.library);
+    if (state.local && files.length) {
+      showToast({
+        title: `Phải chép ${files.length} file ${ROLL_NAMES[roll]} vào order`,
+        body: 'Không tìm thấy file gốc trên máy. Lần sau bấm vào ô để chọn file thay vì kéo thả thì không phải chép.',
+      });
+    }
     // The server takes at most 50 files per request; progress counts bytes across all batches.
     const total = files.reduce((sum, file) => sum + file.size, 0) || 1;
     let sent = 0;
@@ -2118,7 +2151,6 @@ function orderForm(order, onDone) {
         brief: prompt.value,
         ...(glossary ? { glossary: glossary.value, storyboard_review: review.checked } : {}),
         capcut_export: capcutExport.checked,
-        edit_proxy: editProxy.checked,
         motion_graphics: motionGraphics.checked,
         text_colors: colors.value,
       };
@@ -2176,9 +2208,6 @@ function orderForm(order, onDone) {
       helpTip(state.capcut
         ? 'Ngoài video trên web, làm thêm một project CapCut để sửa tiếp trong CapCut. Hiệu ứng nào CapCut không có sẽ được đổi sang hiệu ứng gần nhất.'
         : 'Máy chủ chưa cài CapCut nên không xuất được project CapCut. Video vẫn được làm, sửa và xuất MP4 trên web như thường.')),
-    h('div', { class: 'check-field' },
-      h('label', { class: 'check-label' }, editProxy, h('span', {}, 'Chuẩn hoá video cho trình chỉnh sửa web')),
-      helpTip('Đổi mọi video 4K, 60fps hoặc dung lượng lớn về 1080p 30fps để tua và sửa mượt trên web. Mất thêm vài phút khi có nhiều file nặng. Video định dạng trình duyệt không phát được (10-bit, HEVC...) luôn được đổi, dù có tick hay không.')),
     h('div', { class: 'check-field' },
       h('label', { class: 'check-label' }, motionGraphics, h('span', {}, 'Cho phép AI tự tạo hoạt họa cho đoạn thiếu cảnh quay')),
       helpTip('Khi thiếu cảnh B-roll phù hợp (hoặc cần minh hoạ số liệu, so sánh), AI tự tạo clip motion graphics (kín màn hình hoặc nền trong suốt) bằng HyperFrames rồi chèn vào video. Đơn sẽ chạy lâu hơn một chút. Dù không tick, bạn vẫn luôn tự tạo được clip hoạt họa trong trình chỉnh sửa web.'))),

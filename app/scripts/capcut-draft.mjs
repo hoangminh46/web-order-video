@@ -116,7 +116,7 @@ Dựng mới từ nguồn trong project (quy trình của order):
                                           trong bảng Media; bỏ "b" = mọi video còn lại. --fresh: làm lại khi đổi vai trò clip.
   apply <project> <plan.json> [--replace]
                                           Dựng toàn bộ plan.json (kể cả màu và hiệu ứng) vào project, chép file máy tạo
-                                          (giọng đã chuẩn hoá, bản chống rung, ảnh bìa...) vào thư mục ${KEPT_MEDIA} của project.
+                                          (giọng đã chuẩn hoá, ảnh bìa...) vào thư mục ${KEPT_MEDIA} của project.
                                           Chỉ dùng khi timeline chưa có cảnh quay/âm thanh; logo, Adjust, chữ editor
                                           đặt sẵn được giữ nguyên. --replace gỡ đúng các track lần apply trước đã dựng.
 
@@ -244,7 +244,6 @@ function prep(dir, out) {
     glossary: out.glossary || '',
     whisper_model: process.env.WHISPER_MODEL || 'large-v3',
     whisper_device: process.env.WHISPER_DEVICE || 'auto',
-    edit_proxy: false,
     apply_cmd: `node "${SELF}" apply "${dir}" "${planFile}"`,
   }, null, 2));
   const skillPrep = skillDir ? path.join(skillDir, 'scripts', 'preprocess.py') : '';
@@ -255,7 +254,7 @@ function prep(dir, out) {
   if (ok) console.log(`\nĐã tiền xử lý: A-roll ${a.length}, giọng đọc ${v.length}, B-roll ${b.length}.\nĐọc ${path.join(workDir, 'prep_summary.md')} rồi làm trong ${workDir}; plan ghi ra ${planFile}.`);
 }
 
-// Files the pipeline made (mastered voice, stabilized B-roll, cover stills) live in the chat's work folder, which
+// Files the pipeline made (mastered voice, cover stills) live in the chat's work folder, which
 // goes when the chat is deleted: the project keeps its own copy so it never loses media.
 function keepMedia(plan, work, dir) {
   const root = path.resolve(work);

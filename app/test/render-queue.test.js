@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { openDb } from '../src/db.js';
-import { createRenderQueue } from '../src/render-queue.js';
+import { clearPreviews, createRenderQueue } from '../src/render-queue.js';
 
 // Stands in for renderer/render.mjs: reports progress, then writes its output (or hangs when told to).
 const FAKE = `
@@ -47,8 +47,17 @@ test('render queue: overwrites demo.mp4, marks it stale when the plan changes', 
   try {
     assert.equal(queue.enqueue(id), null, 'no plan yet');
     setPlan('ok');
+    const cache = path.join(path.dirname(path.dirname(final)), 'work', 'render_cache');
+    fs.mkdirSync(cache, { recursive: true });
+    fs.writeFileSync(path.join(cache, 'a.mp4'), 'copy');
+    fs.writeFileSync(path.join(cache, 'b.mp4.1.part.mp4'), 'being made');
     queue.enqueue(id);
     const st = await until(() => queue.status(id).job.status === 'done' && queue.status(id));
+    assert.deepEqual(fs.readdirSync(cache), ['b.mp4.1.part.mp4'], 'the export clears the preview copies');
+    fs.writeFileSync(path.join(cache, 'new.mp4'), 'copy');
+    fs.utimesSync(path.join(cache, 'b.mp4.1.part.mp4'), new Date(0), new Date(0));
+    clearPreviews(path.dirname(path.dirname(cache)), 7 * 86_400_000);
+    assert.deepEqual(fs.readdirSync(cache), ['new.mp4'], 'the sweep takes only what was left untouched');
     assert.equal(st.job.progress, 100);
     assert.equal(fs.readFileSync(final, 'utf8'), 'mp4');
     assert.equal(st.final.stale, false);

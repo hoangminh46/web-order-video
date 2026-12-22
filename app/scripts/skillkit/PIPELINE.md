@@ -38,6 +38,7 @@ Hệ thống đã làm sẵn trong `work/`: `clips.json`, `audio.wav` (các clip
 - Câu nào trong `prep_summary.md` có `[GIỌNG NGƯỜI KHÁC]`, `[TIẾNG KHÔNG RÕ LỜI]` hoặc `[NGHI VẤP/NÓI LẠI]`: trước khi dùng `onset_s`/`onset_e` của câu đó, chạy `onset.py` quanh điểm đầu và điểm cuối (gộp chung 1 lệnh) để chắc điểm cắt không dính tiếng hay giọng người khác.
 - **Không** chạy lại tiền xử lý, không tạo `.venv`, không `pip install`, không quét ổ đĩa tìm font, SFX hay nhạc.
 - Bỏ shot bị đánh dấu `[SHAKY]` hoặc `[SOFT]`, trừ khi nhìn sheet hay strip thấy vẫn đạt. Dùng đường dẫn đầy đủ lấy từ `catalog.json`.
+- Footage gốc giữ nguyên: plan trỏ thẳng vào file gốc (4K, HEVC, HDR đều được), **không** nén, hạ độ phân giải, chống rung hay tạo bản sao để thay thế.
 
 ## Bước 1: Viết `work/plan.py` và chạy
 - Viết lại toàn bộ các dòng trong `plan.py` theo order này (lần đầu). Thời gian gốc viết bằng `C(clip, giây)`; giây trên timeline viết bằng `T(raw)`.

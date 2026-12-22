@@ -7,7 +7,7 @@ import { createApp } from '../src/app.js';
 import { buildRevisionPrompt } from '../src/claude.js';
 import { openDb } from '../src/db.js';
 import { execFileSync } from 'node:child_process';
-import { editSummary, isHeavyVideo, peaks, poster, strip } from '../src/editor.js';
+import { editSummary, peaks, poster, strip } from '../src/editor.js';
 
 let dataDir;
 let base;
@@ -47,7 +47,7 @@ before(async () => {
       { type: 'text', name: 'Subtitles', items: [{ at: 0, dur: 2, text: 'xin chào' }] },
     ],
   }));
-  // A source library with a light clip (copied as is), a heavy one (4K-ish, 60fps: converted) and a file ffmpeg cannot read.
+  // A source library with a light clip, a heavy one (4K-ish, 60fps: played from a copy) and a file ffmpeg cannot read.
   khoDir = path.join(dataDir, 'kho');
   fs.mkdirSync(khoDir);
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=320x568:d=1:r=30', '-pix_fmt', 'yuv420p', path.join(khoDir, 'nhe.mp4')]);
@@ -146,37 +146,37 @@ test('editor: the page bundle builds, and goes gzipped to browsers that take it'
   assert.match(await (await fetch(`${base}/editor.css`)).text(), /\.ed-timeline/);
 });
 
-test('editor: a heavy video taken from the kho comes in as a 1080p 30fps edit copy; a light one is copied as is', async () => {
+test('editor: videos taken from the kho are used where they lie; a heavy one plays from a 1080p 30fps preview copy', async () => {
   const take = (p) => call('/api/orders/1/editor/import', { method: 'POST', body: { path: p } });
   const probe = (f) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,avg_frame_rate,pix_fmt', '-of', 'json', f]).toString()).streams;
 
   const light = await take('nhe.mp4');
   assert.equal(light.status, 201);
-  assert.deepEqual(fs.readFileSync(light.data.path), fs.readFileSync(path.join(khoDir, 'nhe.mp4')));
+  assert.equal(light.data.path, fs.realpathSync(path.join(khoDir, 'nhe.mp4')));
 
   const heavy = await take('nang.mov');
   assert.equal(heavy.status, 201);
-  assert.match(heavy.data.path, /nang\.mp4$/);
-  assert.ok(heavy.data.path.startsWith(path.join(orderDir, 'work', 'editor_media')));
-  const [v, a] = [probe(heavy.data.path).find((s) => s.codec_type === 'video'), probe(heavy.data.path).find((s) => s.codec_type === 'audio')];
+  assert.match(heavy.data.path, /nang\.mov$/);
+  assert.equal(heavy.data.path, fs.realpathSync(path.join(khoDir, 'nang.mov')));
+  const played = path.join(dataDir, 'played.mp4');
+  fs.writeFileSync(played, Buffer.from(await (await fetch(base + heavy.data.url, { headers: { cookie } })).arrayBuffer()));
+  const [v, a] = ['video', 'audio'].map((type) => probe(played).find((s) => s.codec_type === type));
   assert.deepEqual([v.codec_name, v.width, v.height, v.avg_frame_rate, v.pix_fmt], ['h264', 1080, 1920, '30/1', 'yuv420p']);
   assert.equal(a?.codec_name, 'aac', 'the sound comes along');
-  assert.equal(await isHeavyVideo(heavy.data.path), false);
   assert.ok(heavy.data.dur > 0.9 && heavy.data.url.startsWith('/api/orders/1/media/'));
   assert.ok(fs.existsSync(path.join(khoDir, 'nang.mov')), 'the kho is never changed');
-  // No half-made file is left for the library to list.
-  assert.deepEqual(fs.readdirSync(path.join(orderDir, 'work', 'editor_media')).filter((f) => f.includes('.part')), []);
+  assert.equal(fs.existsSync(path.join(orderDir, 'work', 'editor_media')), false, 'no copy in the order');
 
-  // A file ffmpeg cannot read is not "heavy": it is copied as before.
+  // A file ffmpeg cannot read is offered all the same.
   const broken = await take('hong.mp4');
   assert.equal(broken.status, 201);
   assert.equal(fs.readFileSync(broken.data.path, 'utf8'), 'not a video');
 
   const lib = await call('/api/orders/1/editor/library?kind=video');
   const names = lib.data.items.filter((it) => it.group === 'Lấy từ kho').map((it) => it.name);
-  assert.ok(names.some((n) => n.endsWith('nang.mp4')) && names.some((n) => n.endsWith('nhe.mp4')));
-  // The library tile's still for the converted clip.
-  const tile = lib.data.items.find((it) => it.name.endsWith('nang.mp4'));
+  assert.ok(names.some((n) => n.endsWith('nang.mov')) && names.some((n) => n.endsWith('nhe.mp4')));
+  // The library tile's still for the heavy clip.
+  const tile = lib.data.items.find((it) => it.name.endsWith('nang.mov'));
   const res = await fetch(base + tile.url + '/poster', { headers: { cookie } });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-type'), 'image/jpeg');

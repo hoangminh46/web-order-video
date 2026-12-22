@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageDraw, ImageFont
 
 sys.stdout.reconfigure(encoding="utf-8")
-VIDEO = (".mp4", ".mov", ".m4v", ".webm")
+VIDEO = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
 
 
 def _load_label_font(size=18):

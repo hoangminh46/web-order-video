@@ -45,18 +45,13 @@ async function matchesFingerprint(dir, children) {
   return true;
 }
 
-/**
- * Finds the real path of a folder the browser only described by name and a few of its children
- * (browsers never reveal the path of a dropped folder). Breadth-first, so shallow folders are found first.
- * Returns up to 2 matches: more than one means the editor has to pick.
- */
-export async function locateFolder({ name, children = [] }, roots = defaultSearchRoots()) {
+// Breadth-first, so shallow folders come first; `enough` is asked before each level. `skip` is a folder left out.
+async function walk(roots, visit, enough, skip = null) {
   const started = Date.now();
-  const seen = new Set();
-  const matches = [];
+  const seen = new Set(skip ? [path.resolve(skip)] : []);
   let visited = 0;
   let queue = roots.map((r) => ({ dir: path.resolve(r.dir), left: r.depth }));
-  while (queue.length && matches.length < 2) {
+  while (queue.length && !enough()) {
     const next = [];
     for (const { dir, left } of queue) {
       if (seen.has(dir) || visited >= MAX_DIRS || Date.now() - started > MAX_MS) continue;
@@ -68,15 +63,51 @@ export async function locateFolder({ name, children = [] }, roots = defaultSearc
       } catch {
         continue;
       }
+      await visit(dir, entries);
       for (const e of entries) {
         // isDirectory() is false for symlinks and junctions, which keeps the walk out of loops.
-        if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('$') || SKIP_DIRS.has(e.name)) continue;
-        const full = path.join(dir, e.name);
-        if (e.name === name && !matches.includes(full) && await matchesFingerprint(full, children)) matches.push(full);
-        if (left > 1) next.push({ dir: full, left: left - 1 });
+        if (left > 1 && searchable(e)) next.push({ dir: path.join(dir, e.name), left: left - 1 });
       }
     }
     queue = next;
   }
-  return matches;
+}
+const searchable = (e) => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$') && !SKIP_DIRS.has(e.name);
+
+/**
+ * Finds the real path of a folder the browser only described by name and a few of its children
+ * (browsers never reveal the path of a dropped folder).
+ * Returns up to 2 matches: more than one means the editor has to pick.
+ */
+export async function locateFolder({ name, children = [] }, roots = defaultSearchRoots()) {
+  const matches = [];
+  await walk(roots, async (dir, entries) => {
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.name === name && searchable(e) && !matches.includes(full) && await matchesFingerprint(full, children)) matches.push(full);
+    }
+  }, () => matches.length >= 2);
+  return matches.slice(0, 2);
+}
+
+/**
+ * Finds the real paths of dropped files from what the browser tells: name, size and modified time (ms), all three
+ * equal. Returns one path or null per file, in order.
+ */
+export async function locateFiles(files, roots = defaultSearchRoots(), skip = null) {
+  const found = files.map(() => null);
+  await walk(roots, async (dir, entries) => {
+    for (const e of entries) {
+      if (!e.isFile()) continue;
+      const name = e.name.normalize('NFC');
+      for (const [i, f] of files.entries()) {
+        if (found[i] || f.name.normalize('NFC') !== name) continue;
+        const full = path.join(dir, e.name);
+        const st = await fs.promises.stat(full).catch(() => null);
+        // Two seconds of slack: FAT and exFAT cards keep times that coarse.
+        if (st?.size === f.size && Math.abs(st.mtimeMs - f.mtime) <= 2000) found[i] = full;
+      }
+    }
+  }, () => found.every(Boolean), skip);
+  return found;
 }

@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 sys.stdout.reconfigure(encoding="utf-8")
-VIDEO = (".mov", ".mp4", ".m4v", ".webm")
+VIDEO = (".mov", ".mp4", ".m4v", ".webm", ".mkv", ".avi")
 
 
 def analyze_quality(roots):

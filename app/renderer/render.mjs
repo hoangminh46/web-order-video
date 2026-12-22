@@ -71,9 +71,9 @@ try {
     lap('audio mixed');
   }
 
-  const { tracks, jobs } = prepareTracks(plan, planPath, tpl);
+  const { tracks, jobs } = await prepareTracks(plan, planPath, tpl);
   await runJobs(jobs);
-  if (jobs.length) lap(`processed ${jobs.length} 4K/60fps clips to 1080p 30fps`);
+  if (jobs.length) lap(`processed ${jobs.length} heavy clips to 1080p 30fps copies`);
 
   const inputProps = buildProps(plan, tracks, tpl, urlOf, wav);
   const serveUrl = await bundle({ entryPoint: path.join(HERE, 'src', 'index.ts') });
