@@ -14,7 +14,10 @@ color_sub_bg: #000000 Màu nền phụ đề
 - Video không phải quảng cáo bán hàng; thường khung 16:9; giọng kể dài (giọng AI hoặc podcast); nhiều ảnh tĩnh; chữ BNI, sinh nhật, kỷ niệm, cưới.
 
 ## Nhịp
-- Giữ nhịp nói tự nhiên: chỉ rút khoảng nghỉ dài (trong câu ≤0,45–0,6 s, cuối câu ≤0,6 s, ~1 s giữa các phần). Không cắt dồn như video quảng cáo, không kéo giãn khe ngắn.
+- Giữ nhịp nói tự nhiên, không cắt dồn như video quảng cáo, không kéo giãn khe ngắn.
+- Khoảng nghỉ tới 0,6 s thì giữ nguyên. Dài hơn 0,6 s thì rút về 0,45–0,6 s, không cắt sát theo mốc mà cảnh báo gợi ý.
+- Chỗ chuyển phần giữ khoảng 1 s để người nghe kịp ngấm.
+- Được bỏ qua cảnh báo `PAUSE` (khoảng lặng) khi khoảng nghỉ không quá 0,6 s hoặc nằm ở chỗ chuyển phần.
 - Có file thu âm rời (.m4a) thì dùng tiếng thu rời (rõ hơn), đồng bộ với hình bằng tương quan sóng âm.
 - Mở bằng một cảnh toàn dài (~4–5 s), không băm nhanh.
 - Có video thì ưu tiên video hơn ảnh tĩnh. Ảnh giữ ~1 s; cảnh video sự kiện 2,7–4,2 s.
