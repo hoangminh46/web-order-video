@@ -33,7 +33,7 @@ test('buildMotionPrompt switches instructions between full and transparent modes
   assert.match(fullPrompt, /glassmorphism/);
   assert.match(fullPrompt, /ambient float/);
   assert.match(fullPrompt, /renderScene\(state\.t\)/);
-  assert.ok(fs.existsSync(MOTION_GUIDE));
+  assert.ok(fullPrompt.includes(fs.readFileSync(MOTION_GUIDE, 'utf8').trim()));
 
   const alphaPrompt = buildMotionPrompt({ order, clip: { ...baseClip, mode: 'transparent', output_path: '/tmp/motion_7.webm' }, config, canvas: [1080, 1920] });
   assert.match(alphaPrompt, /CHẾ ĐỘ NỀN TRONG SUỐT/);
@@ -105,6 +105,69 @@ test('createMotionQueue runs enqueue, revise, cancel and remove cleanly', async 
     assert.equal(queue.get(created.id), null);
     assert.equal(fs.existsSync(revised.output_path), false);
     assert.equal(fs.existsSync(revised.project_dir), false);
+  } finally {
+    queue.stop();
+    db.close();
+  }
+});
+
+test('a queued revision survives a server restart', async () => {
+  const dataDir = mkTmp();
+  const db = openDb(dataDir);
+  const orderId = Number(db.prepare(`INSERT INTO orders (title, style, brief) VALUES ('Test', 'auto', '')`).run().lastInsertRowid);
+  const config = { dataDir, skillsDir: dataDir, runner: 'claude' };
+  const before = createMotionQueue(db, config, { runJob: (clip) => (clip.prompt === 'treo' ? new Promise(() => {}) : { ok: true }) });
+  const clip = before.enqueue(orderId, { prompt: 'goc' });
+  await new Promise((r) => setTimeout(r, 30));
+  before.enqueue(orderId, { prompt: 'treo' });
+  before.revise(clip.id, 'Doi mau vang');
+  before.stop();
+
+  const revisions = [];
+  const after = createMotionQueue(db, config, { runJob: (c, _order, revision) => { revisions.push([c.id, revision]); return { ok: true }; } });
+  try {
+    after.tick();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(revisions, [[clip.id, 'Doi mau vang']]);
+    assert.equal(after.get(clip.id).revision, null);
+  } finally {
+    after.stop();
+    db.close();
+  }
+});
+
+test('the fallback render leaves the server responsive and can be cancelled', async () => {
+  const dataDir = mkTmp();
+  const db = openDb(dataDir);
+  const orderId = Number(db.prepare(`INSERT INTO orders (title, style, brief) VALUES ('Test', 'auto', '')`).run().lastInsertRowid);
+  const renderScript = path.join(dataDir, 'render.mjs');
+  fs.writeFileSync(renderScript, `import fs from 'node:fs';
+const [dir, out] = process.argv.slice(2);
+fs.writeFileSync(dir + '/started', '');
+setTimeout(() => fs.writeFileSync(out, 'video'), 1500);`);
+  // node rejects the AI flags and exits at once, like an AI run that ends without rendering.
+  const queue = createMotionQueue(db, { dataDir, skillsDir: dataDir, runner: 'claude', claudeBin: process.execPath }, { renderScript });
+  const until = async (check) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(check());
+  };
+  const begin = async () => {
+    const clip = queue.enqueue(orderId, { prompt: 'x' });
+    fs.writeFileSync(path.join(clip.project_dir, 'index.html'), '<html></html>');
+    await until(() => fs.existsSync(path.join(clip.project_dir, 'started')));
+    assert.equal(queue.get(clip.id).status, 'running');
+    return clip;
+  };
+  try {
+    const first = await begin();
+    await until(() => queue.get(first.id).status !== 'running');
+    assert.equal(queue.get(first.id).status, 'done');
+
+    const second = await begin();
+    queue.cancel(second.id);
+    await until(() => queue.get(second.id).status !== 'running');
+    assert.equal(queue.get(second.id).status, 'cancelled');
+    assert.equal(fs.existsSync(second.output_path), false);
   } finally {
     queue.stop();
     db.close();

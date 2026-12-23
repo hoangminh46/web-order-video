@@ -466,6 +466,7 @@ test('the first prompt points the AI at the CapCut and media tools', async () =>
   for (const f of ['chung.md', 'bltk-inax', 'melia', 'bltk-01', 'ke-chuyen']) assert.ok(prompt.includes(path.join(skillsDir, f)), f);
   assert.match(prompt, /Melia – Khóa thông minh\..*vân tay/);
   assert.match(prompt, /Không xoá thứ editor đã đặt trên timeline/);
+  assert.match(prompt, /lời editor ở lượt này → skill editor đưa vào cuộc trò chuyện → .*skill của khách → `chung\.md`/);
   assert.match(prompt, /onset_s.*onset_e/);
   assert.match(prompt, /chừa đệm an toàn/);
   assert.doesNotMatch(prompt, /không chừa đuôi/i);
