@@ -43,6 +43,24 @@ if (prompt.includes('MODE_STYLE_PLAN')) {
   }));
 }
 
+if (prompt.includes('MODE_STALE_DEMO')) {
+  // Renders a demo, then changes the plan again: the last edit was never seen on video.
+  for (const d of ['capcut', 'output', 'work']) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync('output/demo.mp4', 'demo');
+  fs.writeFileSync('work/demo_plan.sha256', 'an older plan');
+  fs.writeFileSync('capcut/plan.json', JSON.stringify({
+    canvas: [1080, 1920],
+    tracks: [{ type: 'text', name: 'Text', items: [{ text: 'Chữ sát đáy', at: 0.5, dur: 1.5, x: 540, y: 1880, size: 80, color: '#FFFFFF' }] }],
+  }));
+  if (prompt.includes('RECHECK_CRASH')) fs.writeFileSync('recheck_crash', '');
+}
+if (prompt.includes('sau lần render demo cuối')) {
+  fs.appendFileSync('rechecks.txt', 'x');
+  if (fs.existsSync('recheck_crash')) process.exit(3);
+  const { createHash } = await import('node:crypto');
+  fs.writeFileSync('work/demo_plan.sha256', createHash('sha256').update(fs.readFileSync('capcut/plan.json')).digest('hex'));
+}
+
 if (prompt.includes('MODE_STORYBOARD') || prompt.includes('Người dùng góp ý kịch bản')) {
   // Stands in for the agent and storyboard.py: a storyboard plus a passing check, and no video.
   fs.mkdirSync('work/storyboard', { recursive: true });

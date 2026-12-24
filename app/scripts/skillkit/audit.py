@@ -394,10 +394,14 @@ def main():
     ap.add_argument("plan", nargs="?", default="../capcut/plan.json")
     ap.add_argument("--no-frames", action="store_true", help="Skip frame decoding (contrast and face-overlap checks)")
     ap.add_argument("--include-cover", action="store_true", help="Do not skip 3-frame cover cards at t=0")
+    ap.add_argument("--json", help="Also write the issues to this file")
     args = ap.parse_args()
 
     plan = json.load(open(args.plan, encoding="utf-8"))
     issues = audit_plan(plan, check_frames=not args.no_frames, skip_cover=not args.include_cover)
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(issues, f, ensure_ascii=False)
     if not issues:
         print("AUDIT OK (0 warnings)")
         return

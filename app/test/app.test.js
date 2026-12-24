@@ -179,6 +179,28 @@ test('an order does not run until approved, then produces downloadable output', 
   assert.equal((await call(`/api/orders/${order.id}/approve`, { method: 'POST' })).status, 409);
 });
 
+test('an order whose plan changed after its last demo render is checked again, then lists the warnings left', async () => {
+  const run = async (brief) => {
+    const order = await createOrder(brief);
+    await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+    const detail = await waitForStatus(order.id, 'done');
+    const dir = path.join(dataDir, 'orders', String(order.id));
+    assert.equal(fs.readFileSync(path.join(dir, 'rechecks.txt'), 'utf8'), 'x', 'asked once, never in a loop');
+    return { detail, notes: detail.messages.filter((m) => m.role === 'system').map((m) => m.text).join('\n') };
+  };
+
+  const ok = await run('MODE_STALE_DEMO');
+  assert.equal(ok.detail.result_text, 'Đã sửa xong', 'the report given after the re-check is the one shown');
+  assert.ok(!ok.notes.includes('chưa được soát trên video'));
+  assert.match(ok.notes, /Hệ thống tự soát bản dựng[^\n]*còn \d+ cảnh báo:\n- 0\.50s: /);
+  const { data: sessions } = await call('/api/sessions');
+  assert.equal(sessions.flatMap((s) => s.runs).find((r) => r.tokens === 200)?.status, 'done', 'both parts of the run are counted');
+
+  const crashed = await run('MODE_STALE_DEMO RECHECK_CRASH');
+  assert.equal(crashed.detail.result_text, 'Đã xong order', 'a failed re-check keeps the finished work');
+  assert.match(crashed.notes, /chưa được soát trên video/);
+});
+
 test('output downloads cannot leave the output folder', async () => {
   const order = await createOrder('MODE_OK');
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });

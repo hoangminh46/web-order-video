@@ -1606,6 +1606,11 @@ export function createApp(config) {
     res.sendFile(file);
   });
 
+  api.get('/chats/:id/support-log', (req, res) => {
+    const { name, zip } = chats.supportZip(Number(req.params.id));
+    res.attachment(name).type('application/zip').send(zip);
+  });
+
   api.post('/chats/:id/cancel', (req, res) => {
     chats.cancel(Number(req.params.id));
     res.json(chats.getThread(Number(req.params.id)));

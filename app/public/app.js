@@ -2506,11 +2506,12 @@ function renderExportActions(order) {
   const r = order.render;
   if (!r?.available || ACTIVE.includes(order.status)) return [];
   const job = r.job;
-  const start = act(job?.active ? `Đang xuất ${job.progress ?? 0}%` : 'Xuất MP4', async () => {
+  const start = act(job?.waiting ? 'Đang chờ tới lượt' : job?.active ? `Đang xuất ${job.progress ?? 0}%` : 'Xuất MP4', async () => {
     await api(`/orders/${order.id}/render`, { method: 'POST' });
     await reloadOrder();
   }, r.final && !r.final.stale ? 'small' : 'primary small');
   start.disabled = Boolean(job?.active);
+  if (job?.waiting) start.title = job.waiting;
   if (r.final?.stale && !job?.active) start.title = 'Đã sửa sau khi dựng video: bấm để dựng lại video theo bản sửa.';
   return [
     h('a', { class: 'button small', href: `/editor.html#${order.id}`, title: 'Sửa chữ, cắt ghép, hiệu ứng, âm thanh ngay trên web' }, 'Chỉnh sửa'),
@@ -5076,7 +5077,7 @@ async function showChat(requestedId = null) {
             'aria-label': 'Xoá cuộc trò chuyện',
             onclick: async (e) => {
               e.stopPropagation();
-              if (!(await ask(`Xoá cuộc trò chuyện "${t.title}"? Các bản sao lưu của cuộc trò chuyện này cũng sẽ bị xoá.`, 'Xoá', true))) return;
+              if (!(await ask(`Xoá cuộc trò chuyện "${t.title}"? Các bản sao lưu của cuộc trò chuyện này cũng sẽ bị xoá. Log hỗ trợ được giữ thêm 30 ngày trên máy này.`, 'Xoá', true))) return;
               try {
                 await api(`/chats/${t.id}`, { method: 'DELETE' });
                 threads = threads.filter((x) => x.id !== t.id);
@@ -5415,6 +5416,12 @@ async function showChat(requestedId = null) {
           refreshBtn,
           metaChip),
         h('div', { class: 'chat-bar-right' },
+          activeThread ? h('a', {
+            class: 'button small ghost',
+            href: `/api/chats/${activeThread.id}/support-log`,
+            download: '',
+            title: 'Tải một file .zip gồm tin nhắn, log AI, skill và file project CapCut của cuộc trò chuyện này để gửi người hỗ trợ. Không kèm video, ảnh, âm thanh.',
+          }, icon('download'), 'Xuất log') : null,
           runnerPicker),
       ];
     });

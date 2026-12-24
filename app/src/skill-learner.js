@@ -6,6 +6,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { findDraftFile } from './capcut-draft.js';
 import { formatRunnerInput, normalizeRunner, resolveRunnerBin, SKILLKIT_DIR } from './claude.js';
+import { heavyEnv, lowPriority } from '../scripts/heavy-queue.mjs';
 import { foldSkill, freeSkillId, getSkillDetail, isValidSkillId, loadSkills, RESERVED_STYLE_IDS, slugifySkillId } from './skills.js';
 
 const SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
@@ -76,7 +77,7 @@ export const styleSamplesDir = (orderDir) => path.join(orderDir, 'style_samples'
 
 // Learns the style of an order's CapCut projects (Whisper may run on the samples' voice) or, with no project, of its
 // sample videos; in the background. A saved style goes into the skills folder, enabled; an unsaved one lives in the order folder.
-export function learnStyleForOrder({ skillsDir, pythonBin = DEFAULT_PYTHON, whisperModel = '', learn, orderDir, onChild, log }) {
+export function learnStyleForOrder({ skillsDir, pythonBin = DEFAULT_PYTHON, whisperModel = '', learn, orderDir, heavyOwner = 'learn', onChild, log }) {
   const fromVideo = !learn.projects?.length;
   const videos = fromVideo ? (learn.videos ?? []).map((name) => path.join(styleSamplesDir(orderDir), name)) : [];
   const missing = videos.find((file) => !fs.existsSync(file));
@@ -101,11 +102,12 @@ export function learnStyleForOrder({ skillsDir, pythonBin = DEFAULT_PYTHON, whis
     ...(whisperModel && !fromVideo ? ['--whisper-model', whisperModel] : []),
     ...(learn.save ? ['--enabled'] : []),
   ];
-  const env = { ...process.env, PYTHONUTF8: '1' };
+  const env = { ...process.env, ...heavyEnv(heavyOwner), PYTHONUTF8: '1' };
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
   if (fs.existsSync(VENV_BIN)) env[pathKey] = [VENV_BIN, env[pathKey]].filter(Boolean).join(path.delimiter);
   return new Promise((resolve, reject) => {
     const child = spawn(pythonBin, args, { env, windowsHide: true, detached: process.platform !== 'win32' });
+    lowPriority(child);
     onChild?.(child);
     let stderr = '';
     child.stdout.resume();
@@ -296,6 +298,7 @@ export function createSkillLearner(config) {
       detached: process.platform !== 'win32',
       ...(isBatch ? { shell: true } : {}),
     });
+    lowPriority(child);
     activeChildren.add(child);
 
     let lastText = '';

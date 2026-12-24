@@ -20,9 +20,9 @@ def progress(pct, label):
     print(f"[TIEN_DO {pct}% | {label}]", flush=True)
 
 
-def run_cmd(cmd, cwd=None):
+def run_cmd(cmd, cwd=None, show_stderr=False):
     env = {**os.environ, "PYTHONUTF8": "1"}
-    res = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    res = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=None if show_stderr else subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         raise RuntimeError(f"Command failed ({res.returncode}): {' '.join(cmd)}\n{res.stderr or res.stdout}")
     return res.stdout
@@ -165,7 +165,8 @@ def main():
         device_pref = inp.get("whisper_device", "auto")
         # The order's glossary steers Whisper toward the right spelling of names, codes and prices.
         os.environ["WHISPER_PROMPT"] = inp.get("glossary") or ""
-        run_cmd([PY, os.path.join(HERE, "transcribe_media.py"), "audio.wav", model_name, "--device", device_pref], cwd=work_dir)
+        run_cmd([PY, os.path.join(HERE, "transcribe_media.py"), "audio.wav", model_name, "--device", device_pref], cwd=work_dir,
+                show_stderr=True)  # its queue line tells the agent that the wait is not a hang
 
     def run_broll_scan():
         qual_path = os.path.join(broll_dir, "quality.json")

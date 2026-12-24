@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { crc32, inflateRawSync } from 'node:zlib';
 import { createApp } from '../src/app.js';
 import { hashPassword } from '../src/auth.js';
 import { openDb } from '../src/db.js';
@@ -46,6 +47,7 @@ async function waitIdle(threadId) {
 
 before(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-order-chat-'));
+  process.env.HEAVY_QUEUE_DIR = path.join(tmpDir, 'heavy');
   capcutDrafts = path.join(tmpDir, 'capcut-drafts');
   const projDir = path.join(capcutDrafts, 'DemoProject');
   fs.mkdirSync(projDir, { recursive: true });
@@ -81,7 +83,27 @@ const resumed = process.argv.includes('--resume');
 const sid = resumed ? 'chat-sess-2' : 'chat-sess-1';
 const emit = (e) => console.log(JSON.stringify(e));
 emit({ type: 'system', subtype: 'init', session_id: sid });
-if (prompt.includes('BREAK_DRAFT')) {
+const build = path.join(process.env.CAPCUT_DRAFT_MEDIA_DIRS.split(path.delimiter)[0], 'build');
+if (prompt.includes('sau lần render demo cuối')) {
+  const mode = fs.readFileSync(path.join(build, 'mode'), 'utf8');
+  if (mode === 'RECHECK_CRASH') process.exit(3);
+  if (mode === 'RECHECK_HANG') await new Promise((r) => setTimeout(r, 10_000));
+  const { createHash } = await import('node:crypto');
+  const plan = fs.readFileSync(path.join(build, 'capcut', 'plan.json'));
+  fs.writeFileSync(path.join(build, 'work', 'demo_plan.sha256'), createHash('sha256').update(plan).digest('hex'));
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Báo cáo sau khi soát lại.' });
+} else if (prompt.includes('STALE_BUILD')) {
+  for (const d of ['capcut', 'output', 'work']) fs.mkdirSync(path.join(build, d), { recursive: true });
+  fs.writeFileSync(path.join(build, 'mode'), prompt.match(/RECHECK_[A-Z]+/)[0]);
+  fs.writeFileSync(path.join(build, 'output', 'demo.mp4'), 'demo');
+  fs.writeFileSync(path.join(build, 'work', 'demo_plan.sha256'), 'an older plan');
+  fs.writeFileSync(path.join(build, 'capcut', 'plan.json'), JSON.stringify({ at: Date.now() }));
+  const draft = path.join(process.cwd(), 'draft_content.json');
+  const data = JSON.parse(fs.readFileSync(draft, 'utf8'));
+  data.materials.texts[0].content = JSON.stringify({ text: 'Bản dựng xong' });
+  fs.writeFileSync(draft, JSON.stringify(data));
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Báo cáo lần đầu.' });
+} else if (prompt.includes('BREAK_DRAFT')) {
   fs.writeFileSync(path.join(process.cwd(), 'draft_content.json'), '{"tracks": [');
   emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã sửa xong.' });
 } else if (prompt.includes('SLOW_OK')) {
@@ -107,6 +129,17 @@ if (prompt.includes('BREAK_DRAFT')) {
   emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_1', name: 'Bash', input: { command: 'node capcut-draft.mjs timeline .' } }] } });
   emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_2', name: 'Read', input: { file_path: '/tmp/kichban.txt' } }] } });
   emit({ type: 'result', is_error: false, session_id: sid, result: 'Đã xong 2 bước.' });
+} else if (prompt.includes('HEAVY_WAIT')) {
+  // Someone else renders; this turn's own render waits behind it, then gets its turn.
+  const dir = process.env.HEAVY_QUEUE_DIR;
+  fs.mkdirSync(dir, { recursive: true });
+  const other = path.join(dir, '1000000000000-1-render-other');
+  fs.writeFileSync(other, '');
+  fs.writeFileSync(path.join(dir, '1000000000001-2-render-' + process.env.HEAVY_OWNER), '');
+  await new Promise((r) => setTimeout(r, 2500));
+  fs.rmSync(other);
+  await new Promise((r) => setTimeout(r, 2500));
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'limit ' + process.env.BASH_MAX_TIMEOUT_MS });
 } else if (prompt.includes('ECHO_PROMPT')) {
   emit({ type: 'result', is_error: false, session_id: sid, result: prompt });
 } else if (prompt.includes('STREAM_TEST')) {
@@ -1027,6 +1060,105 @@ test('switching project drops the old build, backups and hand-edit baseline', as
   await call(`/api/chats/${id}`, { method: 'DELETE' });
 });
 
+function unzip(buf) {
+  const files = {};
+  const end = buf.length - 22;
+  let at = buf.readUInt32LE(end + 16);
+  for (let i = 0; i < buf.readUInt16LE(end + 10); i += 1) {
+    const nameLen = buf.readUInt16LE(at + 28);
+    const name = buf.toString('utf8', at + 46, at + 46 + nameLen);
+    const local = buf.readUInt32LE(at + 42);
+    const start = local + 30 + buf.readUInt16LE(local + 26);
+    const data = inflateRawSync(buf.subarray(start, start + buf.readUInt32LE(at + 20)));
+    assert.equal(crc32(data), buf.readUInt32LE(at + 16));
+    files[name] = data.toString('utf8');
+    at += 46 + nameLen;
+  }
+  return files;
+}
+
+test('each turn is logged, stopped ones too, and exported as one zip without media', async () => {
+  const { data: { id } } = await call('/api/chats', { method: 'POST', body: { projectPath: path.join(capcutDrafts, 'DemoProject') } });
+  const url = `/api/chats/${id}`;
+  await call(`${url}/messages`, { method: 'POST', body: { text: 'TOOLS_TEST' } });
+  await waitIdle(id);
+  const waitFor = async (until) => {
+    const deadline = Date.now() + 5000;
+    while (!(await until())) {
+      assert.ok(Date.now() < deadline, 'timed out');
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  };
+  await call(`${url}/messages`, { method: 'POST', body: { text: 'SLOW_EDIT' } });
+  await waitFor(async () => (await call(url)).data.live_text === 'Đang sửa');
+  await call(`${url}/cancel`, { method: 'POST' });
+  const logFile = path.join(tmpDir, 'data', 'chat-logs', `thread-${id}.jsonl`);
+  await waitFor(() => fs.readFileSync(logFile, 'utf8').includes('"stopped_by":"editor"'));
+
+  const work = path.join(tmpDir, 'data', 'chat-work', `thread-${id}`);
+  fs.writeFileSync(path.join(work, 'plan có dấu.json'), '{"a":1}');
+  fs.writeFileSync(path.join(work, 'demo.mp4'), 'video');
+  const res = await fetch(`${base}${url}/support-log`, { headers: { cookie } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-disposition'), /log-chat-.*\.zip/);
+  const files = unzip(Buffer.from(await res.arrayBuffer()));
+
+  const events = files['log.jsonl'].trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(events[0].message, 'TOOLS_TEST');
+  assert.ok(events[0].prompt.includes('TOOLS_TEST'));
+  assert.ok(files['log.jsonl'].includes('node capcut-draft.mjs timeline .'), 'the real command, not only its label');
+  assert.ok(!events.some((e) => e.event?.type === 'stream_event'), 'no word-by-word pieces');
+  assert.equal(events.find((e) => e.type === 'turn_end').reply, 'Đã xong 2 bước.');
+  assert.equal(events.find((e) => e.stopped_by === 'editor').live_text, 'Đang sửa');
+  assert.ok(events.some((e) => e.type === 'turn_end' && e.status === 'stopped'));
+  assert.equal(files['chat-work/plan có dấu.json'], '{"a":1}');
+  assert.ok(files['project/draft_content.json']);
+  assert.ok(!('chat-work/demo.mp4' in files));
+  const info = JSON.parse(files['thong-tin.json']);
+  assert.equal(info.files.find((f) => f.name === 'chat-work/demo.mp4').included, false);
+  assert.equal(info.messages[0].text, 'TOOLS_TEST');
+
+  assert.equal((await fetch(`${base}${url}/support-log`)).status, 401);
+  await call(url, { method: 'DELETE' });
+  assert.ok(fs.existsSync(logFile), 'the log outlives the chat');
+  assert.equal((await call(`${url}/support-log`)).status, 404);
+});
+
+test('logs drop image data and secrets, and expire 30 days after their chat is deleted', async () => {
+  process.env.FAKE_API_KEY = 'super-secret-value';
+  const { createChatLog } = await import('../src/chat-log.js?secrets');
+  const dir = path.join(tmpDir, 'log-data', 'chat-logs');
+  fs.mkdirSync(dir, { recursive: true });
+  const old = new Date(Date.now() - 31 * 24 * 3600_000);
+  for (const n of [1, 2, 3]) fs.writeFileSync(path.join(dir, `thread-${n}.jsonl`), '');
+  for (const n of [1, 2]) fs.utimesSync(path.join(dir, `thread-${n}.jsonl`), old, old);
+  const log = createChatLog(path.join(tmpDir, 'log-data'), [1]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['thread-1.jsonl', 'thread-3.jsonl']);
+  log.write(1, 'ai', { event: { data: 'iVBORw0K'.repeat(500), text: 'key=super-secret-value', tool_use_result: 'x' } });
+  const line = fs.readFileSync(path.join(dir, 'thread-1.jsonl'), 'utf8');
+  assert.ok(line.length < 300 && !line.includes('super-secret-value') && !line.includes('tool_use_result'));
+  delete process.env.FAKE_API_KEY;
+});
+
+test('a turn whose render waits in the machine queue says so, then goes on', async () => {
+  const { data: { id } } = await call('/api/chats', { method: 'POST', body: {} });
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'HEAVY_WAIT' } });
+  const labels = [];
+  let chat;
+  const deadline = Date.now() + 15_000;
+  do {
+    assert.ok(Date.now() < deadline, 'timed out');
+    chat = (await call(`/api/chats/${id}`)).data;
+    if (chat.status_label && chat.status_label !== labels.at(-1)) labels.push(chat.status_label);
+    await new Promise((r) => setTimeout(r, 50));
+  } while (chat.status === 'running');
+  const at = labels.indexOf('Đang chờ tới lượt render, còn 1 việc nặng phía trước…');
+  assert.ok(at >= 0 && at < labels.length - 1, labels.join(' | '));
+  assert.equal(chat.messages.at(-1).text, 'limit 7200000');
+  assert.deepEqual(fs.readdirSync(process.env.HEAVY_QUEUE_DIR), [], 'a finished turn leaves nothing in the queue');
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
 test('two chats cannot edit the same project at the same time', async () => {
   const demo = path.join(capcutDrafts, 'DemoProject');
   const a = (await call('/api/chats', { method: 'POST', body: { projectPath: demo } })).data.id;
@@ -1042,4 +1174,45 @@ test('two chats cannot edit the same project at the same time', async () => {
   await waitIdle(b);
   await waitIdle(free);
   for (const t of [a, b, free]) await call(`/api/chats/${t}`, { method: 'DELETE' });
+});
+
+test('a build changed after its last demo render is checked again, and a failed or stopped re-check keeps the work', async () => {
+  const projDir = path.join(capcutDrafts, 'StaleProject');
+  const draftFile = path.join(projDir, 'draft_content.json');
+  fs.cpSync(path.join(capcutDrafts, 'DemoProject'), projDir, { recursive: true });
+  const original = fs.readFileSync(draftFile, 'utf8');
+  const run = async (mode, during) => {
+    fs.writeFileSync(draftFile, original);
+    const { data } = await call('/api/chats', { method: 'POST', body: { projectPath: projDir } });
+    await call(`/api/chats/${data.id}/messages`, { method: 'POST', body: { text: `STALE_BUILD ${mode}` } });
+    await during?.(data.id);
+    const chat = await waitIdle(data.id);
+    assert.equal(chat.status, 'idle', chat.error);
+    assert.equal(chat.messages.length, 2, 'one reply for the turn and its re-check');
+    assert.match(fs.readFileSync(draftFile, 'utf8'), /Bản dựng xong/);
+    assert.equal(chat.messages[1].can_undo, true);
+    const undone = await call(`/api/chats/${data.id}/messages/${chat.messages[1].id}/undo`, { method: 'POST' });
+    assert.equal(undone.status, 200);
+    assert.match(fs.readFileSync(draftFile, 'utf8'), /Tiêu đề/, 'undo goes back to before the whole turn');
+    return chat.messages[1].text;
+  };
+
+  const ok = await run('RECHECK_OK');
+  assert.match(ok, /^Báo cáo sau khi soát lại\./);
+  assert.ok(!ok.includes('chưa được soát trên video'));
+
+  const crashed = await run('RECHECK_CRASH');
+  assert.match(crashed, /^Báo cáo lần đầu\./);
+  assert.match(crashed, /chưa được soát trên video/);
+
+  const stopped = await run('RECHECK_HANG', async (id) => {
+    const deadline = Date.now() + 10_000;
+    while (!(await call(`/api/chats/${id}`)).data.status_label?.includes('render lại')) {
+      assert.ok(Date.now() < deadline, 're-check never started');
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    await call(`/api/chats/${id}/cancel`, { method: 'POST' });
+  });
+  assert.match(stopped, /^Báo cáo lần đầu\./);
+  assert.match(stopped, /chưa được soát trên video/);
 });

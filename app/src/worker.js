@@ -5,9 +5,12 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, freeProjectName, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
 import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, learnedStyleOf, normalizeRunner, PROGRESS_MARK, quoteShellArgs, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, STYLE_TOOL, styleProfileOf, wantsCapcut } from './claude.js';
+import { heavyEnv, lowPriority, watchHeavy } from '../scripts/heavy-queue.mjs';
 import { learnStyleForOrder } from './skill-learner.js';
 import { applySkill } from './skills.js';
 import { editSummary } from './editor.js';
+import { formatAuditNote, runPlanAudit, STALE_DEMO_NOTE } from './chat.js';
+import { demoIsStale, planHash, planPathOf } from './render-queue.js';
 import { outputFingerprint, saveVersion } from './versions.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,6 +32,11 @@ export function geminiReport(response, lastStep) {
 const CAPCUT_POLL_MS = 30_000;
 const CAPCUT_RETRY_REQUEST = 'Lượt vừa rồi chưa xuất project CapCut. Không cần sửa video demo, hãy xuất project CapCut theo đúng quy tắc bên dưới.';
 export const UNCHANGED_NOTE = 'Video demo không thay đổi sau lượt sửa này. Nếu bạn cần video khác đi, hãy nói rõ hơn chỗ cần sửa rồi gửi lại.';
+
+const RECHECK_REQUEST = `[Hệ thống kiểm tra] Bạn đã đổi \`capcut/plan.json\` sau lần render demo cuối, nên bản giao chưa được soát trên video. Trước khi kết thúc:
+1. Render lại \`output/demo.mp4\` từ plan hiện tại bằng \`render.mjs ... --draft\`, đọc hết \`demo_qa_*.jpg\`, dòng \`Âm thanh:\` và các \`[WARN]\`.
+2. Chỉ sửa lỗi thật nhìn thấy; có sửa thì render và đọc lại. Order có project CapCut thì build lại từ plan cuối. Không thêm thay đổi nào sau lần render cuối.
+3. Trả lại TOÀN BỘ báo cáo cuối (thay cho báo cáo vừa rồi, giữ đúng mẫu), đã cập nhật theo lần soát này.`;
 
 // Slows down as it nears the cap, so a run that takes longer than usual keeps moving and never claims to be finished.
 export function estimateProgress(elapsedMs, expectedMs) {
@@ -308,6 +316,8 @@ export function createWorker(db, config, { renders } = {}) {
     // Every run that may replace the demo first keeps the current one, so it can be restored from the order page.
     const versionLabel = { first: 'Trước khi làm lại từ đầu', build: 'Trước khi dựng theo kịch bản', revision: `Trước lượt sửa: ${revision}` }[kind];
     let videoBefore = null;
+    const planFile = planPathOf(config, order.id);
+    const planBefore = planHash(planFile);
     if (versionLabel) {
       // An export of the plan this run is about to change would overwrite the agent's new demo.
       renders?.cancel(order.id);
@@ -326,17 +336,40 @@ export function createWorker(db, config, { renders } = {}) {
     const state = { id: order.id, cancelled: false, timedOut: false, sessionId: order.session_id, tokens: null, costUsd: null, resultText: null, resultError: null, denials: [] };
     running.set(order.id, state);
 
-    const timer = setTimeout(() => {
-      state.timedOut = true;
-      if (state.child) killTree(state.child);
-    }, config.orderTimeoutMs);
+    const heavyOwner = `order-${order.id}-${startedAt}`;
+    let waitLabel = null;
+    let stepBeforeWait = null;
+    const watch = watchHeavy(heavyOwner, {
+      onChange: (label) => {
+        if (stopped) return;
+        const shown = getOrder.get(order.id).progress_label;
+        if (label) {
+          if (!waitLabel) stepBeforeWait = shown;
+          saveStep.run(label, order.id);
+        } else if (shown === waitLabel) {
+          saveStep.run(stepBeforeWait, order.id); // unless a new step was reported meanwhile
+        }
+        waitLabel = label;
+      },
+      timeoutMs: config.orderTimeoutMs,
+      onTimeout: () => {
+        state.timedOut = true;
+        if (state.child) killTree(state.child);
+      },
+    });
 
     let finished = false;
     const done = (spawnError, code) => {
       if (finished) return;
       finished = true;
-      clearTimeout(timer);
+      watch.stop();
       clearInterval(progressTicker);
+      // The edit was finished before its re-check: a re-check that fails or runs out of time does not fail the order.
+      if (state.first && !state.cancelled && (spawnError || code !== 0 || state.timedOut || state.resultError || !state.resultText)) {
+        Object.assign(state, state.first, { timedOut: false, resultError: null });
+        spawnError = null;
+        code = 0;
+      }
       let status = 'done';
       let error = null;
       const missingFirstVideo = (kind === 'build' || (kind === 'first' && !stopsAtStoryboard)) && !hasOutputVideo(outputDir);
@@ -382,6 +415,7 @@ export function createWorker(db, config, { renders } = {}) {
         if (kind === 'build' && status === 'done') setStoryboard.run('built', order.id);
         if (status === 'done') {
           noteStyleCheck(order, dir);
+          for (const note of state.notes ?? []) addNote.run(order.id, note);
           settleCapcut(order.id);
           keepAgentPlan(dir);
           db.prepare('UPDATE orders SET plan_edited_at = NULL WHERE id = ?').run(order.id);
@@ -411,6 +445,21 @@ export function createWorker(db, config, { renders } = {}) {
     const MAX_AGY_AUTO_RESUMES = 3;
     let agyResumeCount = 0;
 
+    // The checks the assistant's CapCut turns already get. Advice for the reader, never a reason to fail the order.
+    const auditThenDone = (code) => {
+      watch.stop();
+      saveStep.run('Hệ thống tự soát bản dựng', order.id);
+      const stale = demoIsStale(dir, planBefore);
+      fs.mkdirSync(path.join(dir, 'work'), { recursive: true });
+      const audit = runPlanAudit({ pythonBin: config.pythonBin, planFile, outFile: path.join(dir, 'work', 'audit_after_run.json') });
+      state.child = audit.child;
+      audit.done.then((issues) => {
+        if (!issues && !state.cancelled) log.write('[Hệ thống] Không chạy được bước tự soát bản dựng.\n');
+        state.notes = [stale && STALE_DEMO_NOTE, formatAuditNote(issues, 'cảnh báo')].filter(Boolean);
+        done(null, code);
+      });
+    };
+
     const launchAgent = (autoResumePrompt = null) => {
       if (state.cancelled || state.timedOut || stopped) return done(null, 1);
       if (!autoResumePrompt) {
@@ -434,6 +483,7 @@ export function createWorker(db, config, { renders } = {}) {
         cwd: dir,
         env: {
           ...childEnv(),
+          ...heavyEnv(heavyOwner),
           CAPCUT_DRAFTS: path.join(dir, 'capcut'),
           ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
           SKILLKIT_DIR,
@@ -446,6 +496,7 @@ export function createWorker(db, config, { renders } = {}) {
         detached: process.platform !== 'win32',
         ...(isBatch ? { shell: true } : {}),
       });
+      lowPriority(child);
       state.child = child;
 
       const planEdits = kind === 'revision' && order.plan_edited_at ? handEdits(dir) : null;
@@ -466,7 +517,20 @@ export function createWorker(db, config, { renders } = {}) {
           launchAgent('Bạn vừa chỉ in dòng [TIEN_DO ...] mà chưa gọi tool nên phiên bị dừng giữa chừng. Hãy tiếp tục thực hiện ngay bước tiếp theo bằng tool cho đến khi hoàn tất toàn bộ yêu cầu và trả báo cáo cuối.');
           return;
         }
-        done(null, code);
+        const finishedWork = Boolean(state.first) || (code === 0 && !state.resultError && Boolean(state.resultText));
+        const checkable = finishedWork && !state.cancelled && !stopped && !stopsAtStoryboard
+          && revision !== CAPCUT_RETRY_REQUEST && planHash(planFile) !== planBefore;
+        if (checkable && !state.first && !state.timedOut && state.sessionId && demoIsStale(dir, planBefore)) {
+          log.write('[Hệ thống] Bản dựng đổi sau lần render cuối, yêu cầu render và soát lại...\n');
+          state.first = { resultText: state.resultText, denials: state.denials };
+          state.firstTokens = state.tokens ?? 0;
+          state.resultText = null;
+          saveStep.run('Render lại và soát bản cuối', order.id);
+          launchAgent(RECHECK_REQUEST);
+          return;
+        }
+        if (checkable) auditThenDone(code);
+        else done(null, code);
       });
       child.stdin.on('error', () => {});
       child.stdin.end(formatRunnerInput(promptText, config, runner));
@@ -529,10 +593,10 @@ export function createWorker(db, config, { renders } = {}) {
             const result = event.result;
             updateSession(result.conversation_id);
             const usage = result.usage ?? {};
-            state.tokens = usage.total_tokens ?? (
+            state.tokens = (state.firstTokens ?? 0) + (usage.total_tokens ?? (
               (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
               + (usage.thinking_tokens ?? 0) + (usage.cache_read_tokens ?? 0)
-            );
+            ));
             state.costUsd = result.total_cost_usd ?? null;
             if (state.sessionLost) return;
             if (result.status === 'ERROR') {
@@ -561,7 +625,7 @@ export function createWorker(db, config, { renders } = {}) {
         if (event.type === 'result') {
           state.resultText = event.result?.replace(PROGRESS_MARK, '').trim() ?? null;
           const usage = event.usage ?? {};
-          state.tokens = (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
+          state.tokens = (state.firstTokens ?? 0) + (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
             + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
           state.costUsd = event.total_cost_usd ?? null;
           if (event.is_error) state.resultError = event.result || event.errors?.join('\n') || event.subtype || 'Claude báo lỗi.';
@@ -633,6 +697,7 @@ export function createWorker(db, config, { renders } = {}) {
           cwd: workDir,
           env: {
             ...childEnv(),
+            ...heavyEnv(heavyOwner),
             CAPCUT_DRAFTS: path.join(dir, 'capcut'),
             ...(fs.existsSync(SHARED_ASSETS) ? { SHARED_ASSETS_DIR: SHARED_ASSETS } : {}),
             SKILLKIT_DIR,
@@ -641,6 +706,7 @@ export function createWorker(db, config, { renders } = {}) {
           windowsHide: true,
           detached: process.platform !== 'win32',
         });
+        lowPriority(prepChild);
         state.child = prepChild;
         readline.createInterface({ input: prepChild.stdout }).on('line', (line) => {
           recordProgressMarks(line);
@@ -683,6 +749,7 @@ export function createWorker(db, config, { renders } = {}) {
         whisperModel: config.whisperModel || 'large-v3',
         learn,
         orderDir: dir,
+        heavyOwner,
         onChild: (child) => { state.child = child; },
         log: (text) => log.write(`[learn] ${text}`),
       }).then((learned) => {

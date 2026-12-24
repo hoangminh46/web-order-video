@@ -16,6 +16,7 @@ import soundfile as sf
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skillkit"))
 import voice_edge  # noqa: E402
+from heavy_queue import heavy_slot  # noqa: E402
 
 _DLL_HANDLES = []
 
@@ -417,7 +418,12 @@ def _drop_foreign_edges(aligned, audio, sr):
         entry["suspect_retake"] = True
 
 
-def transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="transcript.json"):
+def transcribe_file(*args, **kwargs):
+    with heavy_slot("transcribe"):
+        return _transcribe_file(*args, **kwargs)
+
+
+def _transcribe_file(src_arg, model_name="large-v3", device_pref=None, out_path="transcript.json"):
     if not os.path.exists(src_arg):
         json.dump([], open(out_path, "w", encoding="utf-8"))
         return []

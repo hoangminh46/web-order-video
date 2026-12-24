@@ -63,6 +63,14 @@ Form order có ô prompt: video nói về gì, ai đang nói, thứ tự clip, �
 
 Khi order đã chạy xong, ô **Feedback cho Claude** trong order cho phép gửi yêu cầu sửa. Claude chạy ngay khi bạn gửi, tiếp tục đúng phiên đã edit nên vẫn nhớ những gì đã làm, và sửa trực tiếp trên project, sản phẩm đã có thay vì tạo mới. Muốn bỏ hết và chạy lại theo yêu cầu ban đầu thì bấm **Làm lại từ đầu**.
 
+## Hàng chờ việc nặng
+
+Chép lời (Whisper) và render video xếp hàng chung cho cả máy, dù do cuộc trò chuyện, order hay nút **Xuất MP4** gọi. Máy từ 16 GB RAM trở xuống chạy một việc nặng mỗi lúc; máy nhiều RAM hơn chạy được một lượt chép lời và một lượt render cùng nhau. Render đi trước chép lời (dự án đang render là dự án gần xong), cùng loại thì dự án bắt đầu trước đi trước; việc đang chạy không bị ngắt. Khi phải đợi, web hiện `Đang chờ tới lượt…`; thời gian đợi không tính vào giới hạn thời gian của order. Muốn ép chế độ thì đặt `HEAVY_SHARED=1` (một việc mỗi lúc) hoặc `0` trong `app/.env`; số luồng render chỉnh bằng `RENDER_CONCURRENCY` (mặc định trên Mac: 3).
+
+## Log hỗ trợ của Trợ lý AI
+
+Mỗi cuộc trò chuyện với Trợ lý AI tự ghi log vào `data/chat-logs/thread-<id>.jsonl`: yêu cầu, prompt, từng lệnh AI chạy, kết quả, lỗi và cách lượt kết thúc. Bấm **Xuất log** trên khung chat để tải một file `.zip` gồm log, tin nhắn, file chữ trong thư mục làm việc (plan, kết quả soát), skill và draft CapCut. Video, ảnh, âm thanh không được đóng gói, chỉ liệt kê tên và dung lượng trong `thong-tin.json`. File chứa nội dung chat và đường dẫn trên máy, chỉ gửi cho người hỗ trợ. Xoá cuộc trò chuyện thì log được giữ thêm 30 ngày.
+
 ## Duyệt kịch bản
 
 Tick **Duyệt kịch bản trước khi dựng** khi tạo order thì Claude dừng sau bước lên kịch bản. Mỗi nhịp có B-roll kèm tối đa 2 cảnh dự phòng: bấm vào một cảnh để đổi, rồi bấm **Duyệt** (có thể đổi nhiều nhịp cùng lúc). Server tự ghi cảnh đã đổi vào `storyboard.json` trước khi Claude dựng, nên đổi cảnh không tốn thêm một lượt Claude viết lại kịch bản.

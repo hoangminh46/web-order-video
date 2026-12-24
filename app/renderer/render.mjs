@@ -5,7 +5,8 @@
 // --draft: the agent's demo, same full-size settings as the export, plus contact sheets
 // demo_qa_*.jpg of the moments worth checking, written to the order's work/ folder.
 // Media referenced by the plan is served from a local HTTP server bound to 127.0.0.1, only those files.
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -13,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundle } from '@remotion/bundler';
 import { renderMedia, selectComposition } from '@remotion/renderer';
+import { withHeavySlot } from '../scripts/heavy-queue.mjs';
 import { buildProps, MIME, mixAudio, planWarnings, prepareTracks, readTpl, runJobs } from './plan-props.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -26,11 +28,15 @@ if (!planPath || !outPath) {
   process.exit(2);
 }
 const draft = Boolean(flag('draft'));
+// Half the cores: the server also runs other work. An M4 has only 4 fast cores, and CapCut needs some of them.
+const halfCores = Math.max(1, Math.floor(os.cpus().length / 2));
+const defaultConcurrency = process.platform === 'darwin' ? Math.min(3, halfCores) : halfCores;
 
-const t0 = Date.now();
+let t0 = Date.now();
 const lap = (label) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${label}`);
 
-const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
+const planBytes = fs.readFileSync(planPath);
+const plan = JSON.parse(planBytes.toString('utf8'));
 const tpl = readTpl(plan);
 for (const line of planWarnings(plan)) console.log(`[WARN] ${line}`);
 
@@ -63,7 +69,8 @@ const urlOf = (file) => {
 };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-render-'));
-try {
+const render = async () => {
+  t0 = Date.now();
   let wav = null;
   if (!flag('no-audio')) {
     wav = path.join(tmp, 'mix.wav');
@@ -92,8 +99,7 @@ try {
     videoBitrate: '12M',
     audioBitrate: '192k',
     outputLocation: part,
-    // Half the cores by default: the server also runs other orders and the bltk project.
-    concurrency: Number(flag('concurrency') ?? process.env.RENDER_CONCURRENCY) || Math.max(1, Math.floor(os.cpus().length / 2)),
+    concurrency: Number(flag('concurrency') ?? process.env.RENDER_CONCURRENCY) || defaultConcurrency,
     frameRange: typeof frames === 'string' ? frames.split('-').map(Number) : null,
     muted: !wav,
     onProgress: ({ progress }) => {
@@ -112,12 +118,19 @@ try {
     const workDir = path.basename(planDir) === 'capcut' ? path.join(path.dirname(planDir), 'work') : path.dirname(path.resolve(outPath));
     const python = path.join(APP, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
     const fallbackPy = process.platform === 'win32' ? 'python' : 'python3';
-    const r = spawnSync(fs.existsSync(python) ? python : fallbackPy, [path.join(APP, 'scripts', 'preprocess', 'qa_frames.py'), path.resolve(planPath), path.resolve(outPath)], {
-      cwd: workDir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' }, windowsHide: true,
+    // Not spawnSync: the queue ticket must keep being touched meanwhile.
+    const report = await new Promise((ok, fail) => {
+      execFile(fs.existsSync(python) ? python : fallbackPy, [path.join(APP, 'scripts', 'preprocess', 'qa_frames.py'), path.resolve(planPath), path.resolve(outPath)], {
+        cwd: workDir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' }, windowsHide: true, maxBuffer: 16 << 20,
+      }, (err, stdout, stderr) => (err ? fail(new Error(`Tạo ảnh kiểm duyệt lỗi: ${stderr.slice(-500) || err.message}`)) : ok(stdout)));
     });
-    if (r.status !== 0) throw new Error(`Tạo ảnh kiểm duyệt lỗi: ${r.stderr?.slice(-500)}`);
-    process.stdout.write(r.stdout);
+    process.stdout.write(report);
+    // Which plan this demo shows: the server compares it to spot edits made after the last render (demoIsStale).
+    if (!frames) fs.writeFileSync(path.join(workDir, 'demo_plan.sha256'), createHash('sha256').update(planBytes).digest('hex'));
   }
+};
+try {
+  await withHeavySlot('render', render);
 } finally {
   server.close();
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -5,7 +5,10 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { capcutRunning, sha256File } from './capcut.js';
 import { changeList, checkDraft, findDraftFile, footageSegments, isEncryptedDraft, mainTrackWarnings, syncCopies } from './capcut-draft.js';
-import { formatRunnerInput, MOTION_GUIDE, normalizeRunner, quoteShellArgs, resolveRunnerBin, SKILLKIT_DIR, webMediaRule } from './claude.js';
+import { buildSupportZip, createChatLog, isPartial, systemInfo } from './chat-log.js';
+import { formatRunnerInput, HEAVY_RULE, MOTION_GUIDE, normalizeRunner, quoteShellArgs, resolveRunnerBin, SKILLKIT_DIR, webMediaRule } from './claude.js';
+import { demoIsStale, planHash } from './render-queue.js';
+import { heavyEnv, lowPriority, watchHeavy } from '../scripts/heavy-queue.mjs';
 import { BASIC_STYLE, basicStyle, COMMON_RULES, loadSkills, skillFile } from './skills.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,6 +26,8 @@ const RENDER_TOOL = path.join(APP_ROOT, 'renderer', 'render.mjs');
 const MAX_FIX_ROUNDS = 2;
 const AUDIT_TIMEOUT_MS = 180_000;
 const AUDIT_NOTE_MAX = 12;
+const PLAN_AUDIT_TOOL = path.join(SKILLKIT_DIR, 'audit.py');
+export const STALE_DEMO_NOTE = '⚠️ Bản dựng còn thay đổi sau lần render kiểm tra cuối, nên phần sửa sau cùng chưa được soát trên video. Hãy xem kỹ một lượt trước khi giao.';
 const TRANSCRIBE_TOOL = path.join(SCRIPTS, 'preprocess', 'transcribe_media.py');
 const CATALOG_TOOL = path.join(SCRIPTS, 'preprocess', 'catalog_media.py');
 const SKILL_TOOL = path.join(SCRIPTS, 'skill.mjs');
@@ -214,6 +219,11 @@ function skillsList(config) {
   return [...skills, basicStyle()].map((s) => `- \`${s.id}\`: ${s.adminLabel}. ${s.hint} (đọc \`${s.skillMdPath}\`)`).join('\n');
 }
 
+const RECHECK_REQUEST = `[Hệ thống kiểm tra, không phải lời editor] Bạn đã đổi \`plan.json\` của bản dựng sau lần render demo cuối, nên bản giao chưa được soát trên video. Trước khi kết thúc:
+1. Render lại demo từ plan hiện tại bằng \`render.mjs ... --draft\` (bước 6 trong QUY_TRINH_DUNG.md), đọc hết \`demo_qa_*.jpg\`, dòng \`Âm thanh:\` và các \`[WARN]\`.
+2. Chỉ sửa lỗi thật nhìn thấy; có sửa thì cập nhật project (\`apply --replace\` nếu editor chưa tự chỉnh) rồi render và đọc lại. Không thêm thay đổi nào sau lần render cuối.
+3. Trả lại TOÀN BỘ báo cáo cuối cho editor (thay cho báo cáo vừa rồi), đã cập nhật theo lần soát này.`;
+
 // Facts that can change between turns, so they are restated on every turn, resumed or not.
 function turnNotes({ capcutOpen, editedByHand, restored = false, unchanged = false, learnFrom, projectPath, resumed = false, built = false }) {
   const notes = [];
@@ -248,11 +258,11 @@ Không tự ghép timeline bằng clone/add/split hay tự viết script ghép: 
 1. Chọn vai trò clip: \`assets\` liệt kê bảng Media; xem nội dung bằng ảnh lưới (Công cụ media). Ghi \`${path.join(workDir, 'roles.json')}\`: \`{"a": [clip người nói trước camera], "v": [file giọng đọc rời], "b": [B-roll]}\` (tên file như trong \`assets\`; bỏ \`"b"\` = mọi video còn lại). Chọn skill theo khách (tên project, nội dung) trong danh sách:
 ${skillsList(config)}
 Không skill nào đúng khách hoặc đúng ngành thì dùng \`${BASIC_STYLE}\`, đừng ép vào skill không hợp. Editor đã đưa skill riêng vào cuộc trò chuyện và bảo làm theo thì cũng dùng \`--skill ${BASIC_STYLE}\` ở bước 2 (lệnh chỉ nhận mã skill có sẵn), rồi viết \`style.json\` và \`plan.py\` theo skill đó.
-2. Tiền xử lý như order (Whisper kèm onset, dò vấp/lặp take, quét độ nét/rung B-roll, ảnh lưới, plan.py mẫu của skill): \`${NODE} "${DRAFT_TOOL}" prep "${thread.project_path}" --work "${workDir}" --roles "${path.join(workDir, 'roles.json')}" --skill <id>\` (thêm \`--glossary "tên, mã, giá đúng"\` nếu biết). Chạy vài phút: đặt thời gian chờ lệnh tối đa (10 phút); nếu bị ngắt thì chạy lại cùng lệnh, các bước đã xong được giữ. Đổi vai trò clip thì thêm \`--fresh\`.
+2. Tiền xử lý như order (Whisper kèm onset, dò vấp/lặp take, quét độ nét/rung B-roll, ảnh lưới, plan.py mẫu của skill): \`${NODE} "${DRAFT_TOOL}" prep "${thread.project_path}" --work "${workDir}" --roles "${path.join(workDir, 'roles.json')}" --skill <id>\` (thêm \`--glossary "tên, mã, giá đúng"\` nếu biết). Chạy vài phút, lâu hơn khi phải xếp hàng: đặt \`timeout\` 7200000; nếu bị ngắt thì chạy lại cùng lệnh, các bước đã xong được giữ. Đổi vai trò clip thì thêm \`--fresh\`.
 3. Từ đây làm trong \`${work}\` y như order: đọc \`prep_summary.md\`, \`${PIPELINE_GUIDE}\`, \`SKILL.md\` của skill, \`chung.md\` và file hướng dẫn thư viện bố cục mà \`plan.py\` import (\`${path.join(SKILLKIT_DIR, 'layouts')}\`, file \`.md\` cùng tên). \`style.json\` giữ màu và thông số ở phần đầu của skill. Trước khi viết plan.py BẮT BUỘC: xem LẦN LƯỢT từng ảnh \`broll/grids/clip_NNN.jpg\` và ghi \`broll_index.json\` (mỗi clip: summary + các đoạn \`{s, e, desc, ok}\`, \`ok: false\` cho đoạn rung, mờ, bẩn/xước, lộ thứ không nên lên hình); viết \`storyboard.json\` (message, audience, các nhịp hook → … → cta với \`line\` đúng transcript, \`intent\`, \`on_screen\`, \`shots\` lấy từ đoạn \`ok\`); chạy \`${py} "${STORYBOARD_TOOL}"\` trong \`${work}\` tới khi in \`STORYBOARD OK\`. Khi dựng bám đúng storyboard.
 4. Viết/sửa \`plan.py\` và chạy tới khi hết \`[WARN]\` (PAUSE, OFF-BEAT, PICTURE GAP, SAFE_ZONE, COLLISION, LOW_CONTRAST, PERSON_OVERLAP, FOREIGN VOICE, …) trừ cảnh báo mà skill hoặc hướng dẫn bố cục cho bỏ qua. Cắt giọng theo \`onset_s\`/\`onset_e\` và \`onset.py\`, không tính tay.
 5. Đối chứng style (nếu có): skill có \`references/style_profile.json\` thì dùng nó; nếu editor có project mẫu cùng series (project khác, hoặc phần mẫu phía sau timeline) thì đo mẫu: \`${py} "${STYLE_TOOL}" learn --project "<thư mục project mẫu>[@giây_đầu-giây_cuối]" --out "${path.join(work, 'mau_profile.json')}"\`. Chấm: \`${py} "${STYLE_TOOL}" check --profile <profile> --plan "${plan}" --work "${work}"\`, sửa các \`[LỆCH]\` hợp lý (tối đa ${MAX_FIX_ROUNDS} vòng), ghi \`Đối chứng style: NN/100\` vào báo cáo.
-6. Tự duyệt như order: trong \`${work}\` chạy \`${py} "${path.join(SKILLKIT_DIR, 'preview.py')}" ../capcut/plan.json\` rồi đọc \`preview_*.jpg\`; render demo \`${NODE} "${RENDER_TOOL}" "${plan}" "${path.join(build, 'output', 'demo.mp4')}" --draft\`, đọc hết \`demo_qa_*.jpg\`, dòng \`Âm thanh:\` và \`[WARN]\`; có lỗi thì sửa plan.py rồi làm lại bước 4–6 (tối đa ${MAX_FIX_ROUNDS} vòng).
+6. Tự duyệt như order: trong \`${work}\` chạy \`${py} "${path.join(SKILLKIT_DIR, 'preview.py')}" ../capcut/plan.json\` rồi đọc \`preview_*.jpg\`; render demo \`${NODE} "${RENDER_TOOL}" "${plan}" "${path.join(build, 'output', 'demo.mp4')}" --draft\`, đọc hết \`demo_qa_*.jpg\`, dòng \`Âm thanh:\` và \`[WARN]\`; có lỗi thì sửa plan.py rồi làm lại bước 4–6 (tối đa ${MAX_FIX_ROUNDS} vòng). Đổi bất cứ gì trong plan sau lần render cuối, kể cả sau bước 7, thì phải render và đọc lại.
 7. Dựng vào project của editor (1 lần sau khi QA đạt; KHÔNG dùng \`capcut.mjs build\`): \`${NODE} "${DRAFT_TOOL}" apply "${thread.project_path}" "${plan}"\`. Lệnh tự đổi khung theo plan, giữ màu/hiệu ứng của skill và chép file máy tạo vào project. Lượt sau editor xin sửa mà chưa tự chỉnh project trong CapCut (hệ thống không báo "đã thay đổi từ lượt trước") thì sửa plan.py rồi \`apply ... --replace\`; editor đã tự chỉnh thì KHÔNG replace mà sửa bằng các lệnh sửa lẻ để giữ phần editor đã chỉnh.
 8. Chạy \`audit\` (quy tắc 8) rồi báo cáo: độ dài, mạch nhịp, các chữ/giá/tên phải đoán, điểm đối chứng style, cảnh báo còn lại.`;
 }
@@ -267,7 +277,7 @@ function inProjectBlock({ thread, config, workDir }) {
 QUY TRÌNH DỰNG TRONG PROJECT ĐÃ CÓ PHẦN EDITOR LÀM SẴN (chuẩn kiểm tra như order video). Dùng khi editor nhờ dựng/edit video từ nguồn trong project; chỉ sửa lẻ vài chỗ thì không cần bước 2–4.
 Không xoá thứ editor đã đặt (quy tắc 6); dựng xong thì ẨN toàn bộ phần editor làm sẵn (bước 7). Không dùng plan.py/apply ở đây: phong cách lấy từ phần editor làm sẵn bằng clone, preset, transition, animation.
 1. Đọc \`timeline\` và xác định: bản ráp thô (nếu có, thường ở 0 s: đoạn có hình = người dẫn nói, đoạn chỉ có tiếng = lời đọc cần phủ B-roll), phần mẫu (video cùng series đã hoàn thiện, thường phía sau; có thể ở project khác), và khoảng sẽ dựng (từ 0 s tới hết bản mới).
-2. Tiền xử lý như order: ghi \`${roles}\` (\`{"a": [clip người nói, gồm cả clip trong bản ráp thô], "v": [file giọng đọc rời], "b": [B-roll]}\`, tên file như trong \`assets\`) rồi \`${NODE} "${DRAFT_TOOL}" prep "${thread.project_path}" --work "${workDir}" --roles "${roles}"\` (không cần --skill; đặt thời gian chờ lệnh tối đa, bị ngắt thì chạy lại cùng lệnh). Đọc \`${path.join(work, 'prep_summary.md')}\`.
+2. Tiền xử lý như order: ghi \`${roles}\` (\`{"a": [clip người nói, gồm cả clip trong bản ráp thô], "v": [file giọng đọc rời], "b": [B-roll]}\`, tên file như trong \`assets\`) rồi \`${NODE} "${DRAFT_TOOL}" prep "${thread.project_path}" --work "${workDir}" --roles "${roles}"\` (không cần --skill; đặt \`timeout\` 7200000, bị ngắt thì chạy lại cùng lệnh). Đọc \`${path.join(work, 'prep_summary.md')}\`.
 3. Hiểu nội dung trước khi dựng (bắt buộc như order): xem LẦN LƯỢT từng ảnh \`broll/grids/clip_NNN.jpg\`, ghi \`broll_index.json\` (mỗi clip: summary + các đoạn \`{s, e, desc, ok}\`, \`ok: false\` cho đoạn rung, mờ, bẩn/xước, lộ thứ không nên lên hình); viết \`storyboard.json\` (message, audience, các nhịp hook → … → cta với \`line\` đúng transcript, \`intent\`, \`on_screen\`, \`shots\` lấy từ đoạn \`ok\`) rồi chạy \`${py} "${STORYBOARD_TOOL}"\` trong \`${work}\` tới khi in \`STORYBOARD OK\`. Có bản ráp thô thì kịch bản bám đúng take và thứ tự editor đã chọn, chỉ bỏ khoảng lặng và chỗ vấp.
 4. Đo phong cách của phần mẫu (lượt sau đã có \`mau_profile.json\` thì dùng lại, vì phần mẫu đã bị ẩn): \`${py} "${STYLE_TOOL}" learn --project "${thread.project_path}@<giây đầu mẫu>-<giây cuối mẫu>" --out "${path.join(work, 'mau_profile.json')}"\` (mẫu ở project khác thì trỏ tới project đó). Các luật "Cố định" in ra là chuẩn bản mới phải theo (nhịp cắt, số SFX, cỡ/vị trí/màu chữ, transition, nhạc), kể cả khi skill của khách nói khác; skill chỉ dùng cho điểm phần mẫu không thể hiện (riêng skill editor đưa vào cuộc trò chuyện và bảo làm theo thì đứng trên phần mẫu). Báo cáo cuối nêu các điểm mẫu khác skill.
 5. Dựng vào khoảng trống từ 0 s bằng các lệnh của project, gom nhiều thao tác vào \`batch\`: cắt giọng theo \`onset_s\`/\`onset_e\` và \`onset.py\` trong \`${work}\` (không ước lượng); B-roll lấy đúng đoạn \`ok\` theo kịch bản, dùng đường dẫn trong \`broll/catalog.json\` (file gốc: không nén, chống rung hay tạo bản sao thay thế) qua \`add\`; chữ, SFX, nhạc, chuyển cảnh, Adjust, làm đẹp da clone từ phần mẫu. File lấy từ thư mục làm việc được tự chép vào thư mục ai_media của project.
@@ -342,6 +352,7 @@ ${projectBlock}
 Công cụ media (python: ${py}; mọi file tạm ghi vào \`${workDir}\`):
 - Nghe lời thoại → chữ có mốc thời gian: \`${py} "${TRANSCRIBE_TOOL}" "<file video/audio>" --out "${path.join(workDir, 'transcript.json')}"\` → danh sách câu \`{s, e, onset_s, onset_e: giây, t: chữ, w: từng từ}\`. Khi cắt giọng/lời thoại, LUÔN bám \`onset_s\` / \`onset_e\` (đã căn theo sóng âm -35 dB kèm đệm đuôi) thay vì \`s\` / \`e\` thô của Whisper (thường lệch hoặc kết thúc sớm hơn âm cuối thật); câu có \`foreign_voice\`, \`noise\` hoặc \`suspect_retake\` thì trước khi dùng phải chạy \`${py} "${path.join(SKILLKIT_DIR, 'onset.py')}" <giây_đầu> <giây_cuối> --wav "<file đã chép lời>"\` (in \`giây:dB/Hz\`) quanh điểm đầu và cuối để chắc không dính giọng người khác (ví dụ người quay hô "quay"); nếu cắt giữa câu, kiểm tra lại mức dB sóng âm quanh điểm cắt để chắc chắn rơi vào khoảng lặng. Dùng khi editor cần cắt giọng, làm/soát phụ đề, tìm chỗ nói câu nào đó, khớp chữ với lời, tóm tắt nội dung nói. Chạy mất từ vài chục giây đến vài phút, nên chỉ chạy khi thật cần lời thoại, dùng lại transcript.json đã có thay vì chạy lại, và chạy trực tiếp (hoặc kiểm tra tiến độ ngắn, không dùng \`sleep\` cứng hàng trăm giây).
 - Xem nhanh nội dung video: \`cd "${workDir}" && ${py} "${CATALOG_TOOL}" "<file hoặc thư mục video>" && ${py} "${CATALOG_TOOL}" --grids\` → \`grids/clip_NNN.jpg\`, mỗi ảnh 8 khung có ghi số giây. Đọc các ảnh này để biết video có gì; dùng khi editor hỏi về hình ảnh, chọn B-roll, hay gửi video mẫu. Khi cần cho editor duyệt ảnh lưới hoặc khung hình trong câu trả lời, chèn ảnh bằng đường dẫn tương đối trong \`${workDir}\`: \`![Mô tả](grids/clip_001.jpg)\` (chỉ ảnh nằm trong thư mục làm việc mới hiển thị được trên web).
+${HEAVY_RULE}
 - Thông số file: \`ffprobe\`; cắt/ghép/chuyển định dạng nhanh: \`ffmpeg\`.
 - Tạo đoạn motion graphics (HyperFrames): khi editor yêu cầu làm đoạn hoạt họa / đồ hoạ chuyển động (kín màn hình hoặc nền trong suốt), đọc chuẩn thiết kế & kỹ thuật tại \`${MOTION_GUIDE}\`, tạo \`index.html\` trong \`${path.join(workDir, 'motion', '<ten>')}\` dùng GSAP timeline (kể cả Canvas/WebGL nhẹ nếu cần 3D), rồi xuất bằng \`${NODE} "${HYPERFRAMES_RENDER}" "<thu_muc_project>" "<file_xuat>" --mode=full|transparent --fps=30\`. Khi gắn clip nền trong suốt trực tiếp vào CapCut Desktop, đổi \`.webm\` sang ProRes 4444 \`.mov\` theo hướng dẫn trong \`MOTION.md\` và kiểm tra bằng \`ffprobe\` trước khi \`add\`.
 
@@ -380,9 +391,18 @@ ${userMessage || '(Xem các file đính kèm bên dưới)'}${formatAttachmentPr
 // The order's checks on the project as the turn left it; only what the turn added, so the sample at the back and
 // issues the editor already accepted are not repeated. Resolves to the issue list, or null when the check could not run.
 export function runDraftAudit({ projectPath, beforeFile, outFile }) {
+  return runAudit(process.execPath, [DRAFT_TOOL, 'audit', projectPath, '--since', beforeFile, '--json', outFile], outFile);
+}
+
+/** The same checks on an order's plan.json: everything still open in the edit. */
+export function runPlanAudit({ pythonBin, planFile, outFile }) {
+  return runAudit(pythonBin || (process.platform === 'win32' ? 'python' : 'python3'), [PLAN_AUDIT_TOOL, planFile, '--json', outFile], outFile);
+}
+
+function runAudit(bin, args, outFile) {
   // A report left by an earlier turn must not pass for this one if the check fails to write.
   fs.rmSync(outFile, { force: true });
-  const child = spawn(process.execPath, [DRAFT_TOOL, 'audit', projectPath, '--since', beforeFile, '--json', outFile], {
+  const child = spawn(bin, args, {
     windowsHide: true,
     env: childEnv(),
     stdio: 'ignore',
@@ -403,11 +423,11 @@ export function runDraftAudit({ projectPath, beforeFile, outFile }) {
   return { child, done };
 }
 
-export function formatAuditNote(issues) {
+export function formatAuditNote(issues, scope = 'cảnh báo mới sau lượt này') {
   if (!Array.isArray(issues) || !issues.length) return '';
   const lines = issues.slice(0, AUDIT_NOTE_MAX).map((i) => `- ${Number(i.at).toFixed(2)}s: ${i.detail}`);
   const more = issues.length > AUDIT_NOTE_MAX ? `\n- … và ${issues.length - AUDIT_NOTE_MAX} cảnh báo khác` : '';
-  return `🔎 Hệ thống tự soát bản dựng (bộ kiểm tra của order) còn ${issues.length} cảnh báo mới sau lượt này:\n${lines.join('\n')}${more}\nNhắn "sửa các cảnh báo" để AI xử lý, hoặc bỏ qua nếu đó là chủ ý.`;
+  return `🔎 Hệ thống tự soát bản dựng (bộ kiểm tra của order) còn ${issues.length} ${scope}:\n${lines.join('\n')}${more}\nNhắn "sửa các cảnh báo" để AI xử lý, hoặc bỏ qua nếu đó là chủ ý.`;
 }
 
 // The turn's real changes, read from the two drafts and not from the assistant's own account of them.
@@ -503,6 +523,8 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
   const workRoot = path.join(config.dataDir, 'chat-work');
   const uploadsRoot = path.join(config.dataDir, 'chat-uploads');
 
+  const log = createChatLog(config.dataDir, db.prepare('SELECT id FROM chat_threads').all().map((t) => t.id));
+
   const uploadsDirFor = (threadId) => path.join(uploadsRoot, `thread-${Number(threadId)}`);
   const workDirFor = (threadId) => path.join(workRoot, `thread-${Number(threadId)}`);
   // Written while a turn may touch the project: the server can be killed hard (taskkill /F, power loss) mid-edit.
@@ -528,6 +550,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       text += ` Không tự khôi phục được project (${err.message}): hãy mở CapCut kiểm tra.`;
     }
     db.prepare("INSERT INTO chat_messages (thread_id, role, text) VALUES (?, 'assistant', ?)").run(thread.id, text);
+    log.write(thread.id, 'interrupted', { reply: text });
   }
 
   // Two chats writing one project would undo each other's turns on restore.
@@ -762,6 +785,8 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     fs.rmSync(path.join(backupsRoot, `thread-${existing.id}`), rmOpts);
     fs.rmSync(path.join(workRoot, `thread-${existing.id}`), rmOpts);
     fs.rmSync(uploadsDirFor(existing.id), rmOpts);
+    // The log outlives the chat for a while: a chat that went wrong is often deleted.
+    log.write(existing.id, 'deleted', { title: existing.title });
   }
 
   function cancel(id) {
@@ -885,12 +910,17 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     spawnTurn(updatedThread, text, cleanAttachments, { allowRetryWithoutSession: Boolean(updatedThread.session_id) });
   }
 
-  function spawnTurn(thread, userMessage, attachments = [], { allowRetryWithoutSession = false, forceFresh = false, reuseSnap = null } = {}) {
+  function spawnTurn(thread, userMessage, attachments = [], { allowRetryWithoutSession = false, forceFresh = false, reuseSnap = null, recheck = null, startedAt = Date.now() } = {}) {
     const runner = normalizeRunner(thread.runner, config.runner || 'claude');
     const bin = resolveRunnerBin(config, runner);
     const workDir = path.join(workRoot, `thread-${thread.id}`);
     const uploadsDir = uploadsDirFor(thread.id);
     fs.mkdirSync(workDir, { recursive: true });
+
+    // Laid out like an order folder; a turn that edits its plan must end on a render of that plan.
+    const buildDir = path.join(workDir, 'build');
+    const buildPlan = path.join(buildDir, 'capcut', 'plan.json');
+    const planBefore = recheck ? recheck.planBefore : planHash(buildPlan);
 
     const useSession = !forceFresh && thread.session_id ? thread.session_id : null;
     const recentHistory = !useSession
@@ -908,7 +938,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       learnFrom: handEdited && fs.existsSync(path.join(base, 'draft_content.json')) ? base : null,
       projectPath: thread.project_path,
       resumed: Boolean(useSession),
-      built: fs.existsSync(path.join(workDir, 'build', 'capcut', 'plan.json')),
+      built: fs.existsSync(buildPlan),
     });
     if (thread.draft_restored) db.prepare('UPDATE chat_threads SET draft_restored = 0 WHERE id = ?').run(thread.id);
     const prompt = useSession
@@ -921,20 +951,41 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       workDir,
       uploadsDir,
     });
+    log.write(thread.id, 'turn_start', {
+      message: userMessage,
+      attachments,
+      runner,
+      bin,
+      args,
+      project_path: thread.project_path,
+      session_id: useSession,
+      recheck: Boolean(recheck),
+      hand_edited: handEdited,
+      draft_backup: snap ? path.basename(snap.backupFile) : null,
+      prompt,
+    });
     const isScript = bin.endsWith('.js');
     const isBatch = !isScript && process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
 
+    // One name per turn: a stopped turn closing late must not take the next turn's place in the queue.
+    // The start time in it ranks the turn there, so a re-check keeps the turn's place.
+    const heavyOwner = `chat-${thread.id}-${startedAt}`;
     let child;
     try {
       child = spawn(isScript ? process.execPath : bin, isScript ? [bin, ...args] : isBatch ? quoteShellArgs(args) : args, {
         cwd: thread.project_path && fs.existsSync(thread.project_path) ? thread.project_path : workDir,
-        env: childEnv([workDir, uploadsDir, SHARED_ASSETS], [workDir, uploadsDir], config.skillsDir, snap?.backupFile),
+        env: { ...childEnv([workDir, uploadsDir, SHARED_ASSETS], [workDir, uploadsDir], config.skillsDir, snap?.backupFile), ...heavyEnv(heavyOwner) },
         windowsHide: true,
         detached: process.platform !== 'win32',
         ...(isBatch ? { shell: true } : {}),
       });
     } catch (err) {
       // Some spawn failures throw instead of emitting 'error'; without this the thread stays "running" forever.
+      log.write(thread.id, 'exit', { error: err.message });
+      if (recheck) {
+        recheck.conclude(STALE_DEMO_NOTE);
+        return;
+      }
       if (snap && !reuseSnap) {
         fs.rmSync(snap.backupFile, { force: true });
         fs.rmSync(inflightFile(thread.id), { force: true });
@@ -945,9 +996,11 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       return;
     }
 
-    const runState = { child, cancelled: false, liveText: '', statusLabel: 'Đang khởi động AI…', steps: [] };
+    lowPriority(child);
+
+    const runState = { child, cancelled: false, liveText: '', statusLabel: recheck ? 'Đang render lại và soát bản cuối…' : 'Đang khởi động AI…', steps: recheck?.steps ?? [] };
     activeRuns.set(thread.id, runState);
-    emit(thread.id, 'state', { status: 'running', status_label: runState.statusLabel, live_text: '', steps: [] });
+    emit(thread.id, 'state', { status: 'running', status_label: runState.statusLabel, live_text: '', steps: [...runState.steps] });
 
     let sessionId = thread.session_id;
     let resultText = '';
@@ -977,12 +1030,26 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       emit(thread.id, 'steps', { steps: [...runState.steps] });
     };
 
-    const setStatusLabel = (label) => {
+    const showStatus = (label) => {
       if (!label || stopped || runState.cancelled || finished || runState.statusLabel === label) return;
       runState.statusLabel = label;
       db.prepare('UPDATE chat_threads SET status_label = ? WHERE id = ?').run(label, thread.id);
       emit(thread.id, 'status', { status_label: label });
     };
+    // While its heavy work waits in line, that is what the editor needs to see, whatever else the AI does.
+    let waitLabel = null;
+    let ownLabel = runState.statusLabel;
+    const setStatusLabel = (label) => {
+      ownLabel = label || ownLabel;
+      showStatus(waitLabel ?? label);
+    };
+    const queueWatch = watchHeavy(heavyOwner, {
+      onChange: (label) => {
+        waitLabel = label && `${label}…`;
+        log.write(thread.id, 'queue', { waiting: label });
+        showStatus(waitLabel ?? ownLabel);
+      },
+    });
 
     const appendDelta = (chunk) => {
       if (!chunk || stopped || runState.cancelled || finished) return;
@@ -1032,13 +1099,27 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
 
     // Stop: settled right away by cancel(), not when the killed process closes, which may be after a new turn began.
     runState.abort = () => {
+      // The edit itself was already finished: stopping its re-check keeps it.
+      if (recheck) {
+        recheck.conclude(STALE_DEMO_NOTE, { editorStopped: true });
+        return;
+      }
       const { note } = settleDraft(false);
+      log.write(thread.id, 'turn_end', { status: 'stopped', note });
       if (note) db.prepare("INSERT INTO chat_messages (thread_id, role, text) VALUES (?, 'assistant', ?)").run(thread.id, `Đã dừng. ${note}`);
     };
 
     const finish = (spawnErr, code) => {
       if (finished) return;
       finished = true;
+      queueWatch.stop();
+      log.write(thread.id, 'exit', {
+        code,
+        error: spawnErr?.message || errorText || null,
+        stopped_by: stopped ? 'server' : runState.cancelled ? 'editor' : null,
+        live_text: runState.liveText,
+        steps: runState.steps,
+      });
       // A turn started after Stop owns the slot now.
       if (activeRuns.get(thread.id) === runState) activeRuns.delete(thread.id);
       // Server stopping: the marker stays and the next start restores the project.
@@ -1048,29 +1129,51 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       // The retry keeps the first snapshot: the failed run may already have touched the draft.
       if (allowRetryWithoutSession && !forceFresh && code !== 0 && /no conversation found/i.test(`${errorText}\n${stderrTail}`)) {
         db.prepare('UPDATE chat_threads SET session_id = NULL, status_label = ? WHERE id = ?').run('Đang nối lại ngữ cảnh…', thread.id);
-        spawnTurn({ ...thread, session_id: null }, userMessage, attachments, { allowRetryWithoutSession: false, forceFresh: true, reuseSnap: snap });
+        spawnTurn({ ...thread, session_id: null }, userMessage, attachments, { allowRetryWithoutSession: false, forceFresh: true, reuseSnap: snap, startedAt });
         return;
       }
 
       const failed = Boolean(spawnErr || code !== 0);
-      const { backup: backupToKeep, note } = settleDraft(!failed);
-
+      if (recheck && (failed || errorText || !resultText)) {
+        recheck.conclude(STALE_DEMO_NOTE);
+        return;
+      }
       if (failed) {
+        const { note } = settleDraft(false);
         const msg = [spawnErr?.message || errorText || stderrTail.trim() || `AI kết thúc với mã lỗi ${code}.`, note].filter(Boolean).join('\n\n');
         db.prepare(`
           UPDATE chat_threads
           SET status = 'error', status_label = NULL, error = ?, session_id = ?, updated_at = datetime('now')
           WHERE id = ?
         `).run(msg, sessionId, thread.id);
+        log.write(thread.id, 'turn_end', { status: 'error', error: msg });
         emit(thread.id, 'done', { status: 'error', error: msg });
         return;
       }
 
+      const stale = Boolean(snap) && demoIsStale(buildDir, planBefore);
+      if (stale && !recheck && sessionId) {
+        const label = 'Đang render lại và soát bản cuối…';
+        db.prepare('UPDATE chat_threads SET status_label = ? WHERE id = ?').run(label, thread.id);
+        // draft_hash is dropped so the assistant's own edits are not taken for the editor's.
+        spawnTurn({ ...thread, session_id: sessionId, draft_hash: null, draft_restored: 0 }, RECHECK_REQUEST, [], {
+          reuseSnap: snap,
+          startedAt,
+          recheck: { planBefore, conclude, steps: runState.steps },
+        });
+        return;
+      }
+      conclude(stale ? STALE_DEMO_NOTE : '');
+    };
+
+    // Hands a finished turn back. A re-check that fails or is stopped calls the first turn's, so its work and report are kept.
+    const conclude = (staleNote, { editorStopped = false } = {}) => {
+      const { backup: backupToKeep, note } = settleDraft(true);
       // Read now: the editor may open CapCut and change the project while the audit runs.
       const changeNote = backupToKeep && !note && thread.project_path ? formatChangeNote(backupToKeep, thread.project_path) : '';
       const complete = (auditNote = '') => {
         if (stopped) return;
-        const reply = [(resultText || runState.liveText || lastAssistantText || 'Đã hoàn thành yêu cầu.').trim(), note && `⚠️ ${note}`, changeNote, auditNote]
+        const reply = [(resultText || runState.liveText || lastAssistantText || 'Đã hoàn thành yêu cầu.').trim(), note && `⚠️ ${note}`, staleNote, changeNote, auditNote]
           .filter(Boolean).join('\n\n');
         db.prepare(`
           INSERT INTO chat_messages (thread_id, role, text, backup_path, cost_usd, runner, steps)
@@ -1081,12 +1184,13 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
           SET status = 'idle', status_label = NULL, error = NULL, session_id = ?, updated_at = datetime('now')
           WHERE id = ?
         `).run(sessionId, thread.id);
+        log.write(thread.id, 'turn_end', { status: 'done', reply, cost_usd: costUsd, draft_changed: Boolean(backupToKeep) });
         emit(thread.id, 'done', { status: 'idle' });
-        runQueue(thread.id);
+        if (!editorStopped) runQueue(thread.id);
       };
 
       // A kept backup means the turn changed the project: check it like an order before handing it back.
-      if (!backupToKeep || !thread.project_path) {
+      if (editorStopped || !backupToKeep || !thread.project_path) {
         complete();
         return;
       }
@@ -1113,13 +1217,18 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     child.on('close', (code) => finish(null, code));
     child.stderr.on('data', (chunk) => {
       stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1500);
+      log.write(thread.id, 'stderr', { text: chunk.toString('utf8') });
     });
     child.stdin.on('error', () => {});
     child.stdin.end(formatRunnerInput(prompt, config, runner));
 
     readline.createInterface({ input: child.stdout }).on('line', (line) => {
       let ev;
-      try { ev = JSON.parse(line); } catch { return; }
+      try { ev = JSON.parse(line); } catch {
+        if (line.trim()) log.write(thread.id, 'stdout', { text: line });
+        return;
+      }
+      if (!isPartial(ev)) log.write(thread.id, 'ai', { event: ev });
 
       if (runner === 'gemini') {
         if (ev.conversation_id) sessionId = ev.conversation_id;
@@ -1239,6 +1348,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
       if (isCapcutRunning()) throw new ChatError(409, 'CapCut đang mở. Câu trả lời trước đã sửa project, hãy đóng CapCut để hệ thống hoàn tác trước khi làm lại.');
       restoreBackup(thread, backup, 'redo');
     }
+    log.write(thread.id, 'redo', { draft_restored: Boolean(backup), message_edited: text !== lastUser.text });
     for (const m of later) if (m.backup_path) fs.rmSync(m.backup_path, { force: true });
     db.prepare('DELETE FROM chat_messages WHERE thread_id = ? AND id > ? AND queued = 0').run(thread.id, lastUser.id);
     db.prepare('UPDATE chat_messages SET text = ? WHERE id = ?').run(text, lastUser.id);
@@ -1269,9 +1379,30 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     restoreBackup(thread, msg.backup_path, 'undo');
 
     db.prepare("UPDATE chat_messages SET restored_at = datetime('now') WHERE id = ?").run(msg.id);
+    log.write(thread.id, 'undo', { message_id: msg.id, reply: msg.text });
     // The session is kept (no full prompt and history resent); the next turn is told to re-read the draft.
     db.prepare("UPDATE chat_threads SET draft_restored = 1, updated_at = datetime('now') WHERE id = ?").run(thread.id);
     return getThread(thread.id);
+  }
+
+  // Everything needed to look into a chat on another machine, without the footage.
+  function supportZip(id) {
+    const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(id);
+    if (!thread) throw new ChatError(404, 'Không tìm thấy cuộc trò chuyện.');
+    const messages = db.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY id').all(thread.id)
+      .map((m) => ({ ...m, steps: parseJsonArray(m.steps), attachments: parseAttachments(m.attachments) }));
+    const draftFile = thread.project_path && fs.existsSync(thread.project_path) ? findDraftFile(thread.project_path) : null;
+    const zip = buildSupportZip({
+      info: { exported_at: new Date().toISOString(), system: systemInfo(), capcut_running: isCapcutRunning(), thread, messages },
+      logFile: log.fileFor(thread.id),
+      roots: {
+        'chat-work': workDirFor(thread.id),
+        'chat-backups': path.join(backupsRoot, `thread-${thread.id}`),
+        ...(config.skillsDir ? { skills: config.skillsDir } : {}),
+      },
+      extraFiles: draftFile && !isEncryptedDraft(draftFile) ? { 'project/draft_content.json': draftFile } : {},
+    });
+    return { name: `log-chat-${thread.id}-${new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-')}.zip`, zip };
   }
 
   function stop() {
@@ -1305,6 +1436,7 @@ export function createChatService(db, config, { isCapcutRunning = capcutRunning,
     retryLast,
     cancel,
     undoMessage,
+    supportZip,
     stop,
   };
 }

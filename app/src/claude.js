@@ -170,6 +170,8 @@ ${REPORT_SEPARATOR}
 
 const PROGRESS_RULE = '- Báo tiến độ: mỗi khi bắt đầu một bước lớn, có thể viết một dòng đúng dạng `[TIEN_DO 40% | Ghép video]` **NHƯNG BẮT BUỘC gọi tool ngay trong cùng lượt đó** (TUYỆT ĐỐI không bao giờ chỉ in dòng `[TIEN_DO ...]` mà không gọi tool, vì hệ thống sẽ hiểu là bạn đã dừng). Con số tăng dần, tối đa 95; nhãn dưới 40 ký tự, không chứa đường dẫn hay tên file; không đưa dòng này vào báo cáo cuối.';
 
+// The tools queue themselves (scripts/heavy-queue.mjs); an agent that takes the wait for a hang starts a second copy.
+export const HEAVY_RULE = '- Việc nặng (chép lời Whisper, `prep`, `render.mjs`, `hyperframes-render.mjs`) tự xếp hàng chung cho cả máy. Thấy `[Hàng chờ] Đang chờ tới lượt…` nghĩa là đang đợi cuộc trò chuyện hoặc order khác, KHÔNG phải bị treo: chờ tiếp, không dừng rồi chạy lại, không mở bản thứ hai, không chia luồng chạy song song, không tự đổi sang CPU. Khi gọi các lệnh này luôn đặt `timeout` 7200000 (2 giờ).';
 const RENDER_RULE = '- Nếu render bằng HyperFrames, luôn thêm `--workers 1` vào lệnh `hyperframes render`, vì render song song làm video nháy sáng tối.';
 
 // The order page shows only this demo, so it matches the export: full canvas size, 30 fps (users asked for 1080p over a light copy).
@@ -386,6 +388,7 @@ Quy tắc:
 - Ghi video demo vào thư mục: ${outputDir}
 ${capcutRule(order, outputDir, skill, enabledSkills)}${motionRule(order, outputDir)}
 ${RENDER_RULE}
+${HEAVY_RULE}
 ${PROGRESS_RULE}${tokenRule}${understandRule(order, outputDir, options)}${styleCheckRule(skill, outputDir, options)}${multimodalAuditRule(order, outputDir, options, { includeDemoAudit: !(options.stopAtStoryboard ?? Boolean(order.storyboard_review)) })}
 ${reportRule(false)}`;
 }
@@ -419,6 +422,7 @@ ${capcutRule(order, outputDir, skill, enabledSkills)}${motionRule(order, outputD
 - Không dừng lại chờ trả lời trong lúc chạy. Nếu còn phân vân, hãy tự chọn phương án hợp lý rồi nêu câu hỏi ở mục **Câu hỏi:** của báo cáo; người dùng sẽ trả lời ở tin nhắn sau.
 - Vẫn không sửa hay xoá file video nguồn và B-roll.${order.session_id ? webRule(skill, options) : ''}
 ${RENDER_RULE}
+${HEAVY_RULE}
 ${PROGRESS_RULE}${multimodalAuditRule(order, outputDir, options, { includeInputAudio: false })}
 ${reportRule(true)}`;
   if (order.session_id) return revision;
@@ -446,6 +450,7 @@ Quy tắc cho lượt này:
 - Ghi video demo vào thư mục: ${outputDir}
 ${capcutRule(order, outputDir, skill, enabledSkills)}${motionRule(order, outputDir)}
 ${RENDER_RULE}
+${HEAVY_RULE}
 ${PROGRESS_RULE}${multimodalAuditRule(order, outputDir, options)}
 ${reportRule(false)}`
     : `Người dùng góp ý kịch bản dựng:

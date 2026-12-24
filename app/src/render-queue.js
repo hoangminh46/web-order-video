@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { heavyEnv, heavyWait, lowPriority } from '../scripts/heavy-queue.mjs';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDER_SCRIPT = path.join(APP_ROOT, 'renderer', 'render.mjs');
@@ -12,9 +13,21 @@ export const FINAL_NAME = 'demo.mp4';
 const LEGACY_FINAL = 'final.mp4';
 const ACTIVE = ['queued', 'running'];
 
+const heavyOwner = (jobId) => `export-${jobId}`;
 const orderDir = (config, id) => path.join(config.dataDir, 'orders', String(id));
 export const planPathOf = (config, id) => path.join(orderDir(config, id), 'capcut', 'plan.json');
 export const planHash = (file) => (fs.existsSync(file) ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null);
+
+/** True when a run changed the plan (from `hashBefore`) after its last demo render, so nobody checked that edit on video. */
+export function demoIsStale(dir, hashBefore) {
+  const plan = path.join(dir, 'capcut', 'plan.json');
+  const demo = path.join(dir, 'output', FINAL_NAME);
+  const hash = planHash(plan);
+  if (!hash || hash === hashBefore || !fs.existsSync(demo)) return false;
+  const rendered = path.join(dir, 'work', 'demo_plan.sha256'); // written by render.mjs --draft
+  if (fs.existsSync(rendered)) return fs.readFileSync(rendered, 'utf8').trim() !== hash;
+  return fs.statSync(plan).mtimeMs > fs.statSync(demo).mtimeMs;
+}
 
 /** Opens the folder holding `file` in Explorer / Finder (file selected where supported). Never throws. */
 export function revealFile(file) {
@@ -110,7 +123,10 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
     db.prepare(`UPDATE renders SET status = 'running', started_at = datetime('now'), progress = 0 WHERE id = ?`).run(job.id);
 
     // RENDER_CONCURRENCY in the environment reaches render.mjs as is.
-    const child = spawn(process.execPath, [script, plan, tmp], { cwd: path.dirname(script), windowsHide: true, detached: process.platform !== 'win32' });
+    const child = spawn(process.execPath, [script, plan, tmp], {
+      cwd: path.dirname(script), env: { ...process.env, ...heavyEnv(heavyOwner(job.id)) }, windowsHide: true, detached: process.platform !== 'win32',
+    });
+    lowPriority(child);
     const state = { child, cancelled: false, log: '' };
     running.set(job.id, state);
     const onData = (chunk) => {
@@ -191,7 +207,7 @@ export function createRenderQueue(db, config, { script = RENDER_SCRIPT } = {}) {
       const hasFinal = fs.existsSync(final);
       return {
         available: fs.existsSync(plan),
-        job: job && { id: job.id, status: job.status, progress: job.progress, error: job.error, active: ACTIVE.includes(job.status) },
+        job: job && { id: job.id, status: job.status, progress: job.progress, error: job.error, active: ACTIVE.includes(job.status), waiting: job.status === 'running' ? heavyWait(heavyOwner(job.id)) : null },
         // By date, since the agent also writes demo.mp4 after its plan; plan_hash stays in the table for history only.
         final: hasFinal ? { path: FINAL_NAME, size: fs.statSync(final).size, stale: fs.existsSync(plan) && fs.statSync(plan).mtimeMs > fs.statSync(final).mtimeMs } : null,
       };

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatRunnerInput, MOTION_GUIDE, normalizeRunner, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
 import { SHARED_ASSETS } from './editor.js';
+import { heavyEnv, lowPriority, watchHeavy } from '../scripts/heavy-queue.mjs';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HYPERFRAMES_RENDER_SCRIPT = path.join(APP_ROOT, 'scripts', 'hyperframes-render.mjs');
@@ -172,25 +173,29 @@ export function createMotionQueue(db, config, { runJob = null, renderScript = HY
     `UPDATE motion_clips SET status = ?, error = ?, finished_at = datetime('now') WHERE id = ? AND status IN ('queued', 'running')`,
   ).run(status, error, id);
 
-  /** Runs a child as the clip's active process, so cancel and stop reach it, and kills it after `timeoutMs`. */
+  /** Runs a child as the clip's active process, so cancel and stop reach it, and kills it after `timeoutMs`, time in the queue not counted. */
   function runChild(state, bin, args, { cwd, timeoutMs, input = '' }) {
-    const child = spawn(bin, args, { cwd, env: childEnv(), windowsHide: true, detached: process.platform !== 'win32' });
+    const owner = `motion-${Date.now()}`;
+    const child = spawn(bin, args, { cwd, env: { ...childEnv(), ...heavyEnv(owner) }, windowsHide: true, detached: process.platform !== 'win32' });
+    lowPriority(child);
     state.child = child;
     let log = '';
     let timedOut = false;
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      killTree(child);
-    }, timeoutMs);
-    timeout.unref();
+    const watch = watchHeavy(owner, {
+      timeoutMs,
+      onTimeout: () => {
+        timedOut = true;
+        killTree(child);
+      },
+    });
     const onData = (chunk) => { log = (log + chunk).slice(-8000); };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
     child.stdin.on('error', () => { /* child exited before reading its input; 'close' reports it */ });
     child.stdin.end(input);
     return new Promise((resolve) => {
-      child.on('error', (err) => { clearTimeout(timeout); resolve({ spawnError: err, log }); });
-      child.on('close', (code) => { clearTimeout(timeout); resolve({ code, timedOut, log }); });
+      child.on('error', (err) => { watch.stop(); resolve({ spawnError: err, log }); });
+      child.on('close', (code) => { watch.stop(); resolve({ code, timedOut, log }); });
     });
   }
 
