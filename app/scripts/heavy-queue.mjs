@@ -24,6 +24,11 @@ const queueDir = () => process.env.HEAVY_QUEUE_DIR || path.join(APP_ROOT, 'data'
 const oneAtATime = () => (process.env.HEAVY_SHARED ? process.env.HEAVY_SHARED === '1' : os.totalmem() <= 20 * 1024 ** 3);
 const sleep = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 
+// Windows refuses to delete a file something is looking at; a ticket left behind goes stale by itself.
+function dropTicket(name) {
+  for (const end of ['', '.run']) try { fs.rmSync(path.join(queueDir(), name + end), { force: true }); } catch { /* see above */ }
+}
+
 function parseTicket(name) {
   const m = /^(\d+)-\d+-([a-z]+)-(.*)(?<!\.run)$/.exec(name);
   // Owners end in the time their project's run started; others count from when they queued.
@@ -65,7 +70,7 @@ export async function withHeavySlot(kind, job) {
     return job();
   }
   const timer = setInterval(beat, BEAT_MS);
-  const leave = () => { for (const f of [file, `${file}.run`]) fs.rmSync(f, { force: true }); };
+  const leave = () => dropTicket(name);
   process.once('exit', leave);
   try {
     await sleep(SETTLE_MS);
@@ -132,7 +137,7 @@ export function watchHeavy(owner, { onChange, timeoutMs, onTimeout } = {}) {
       clearInterval(poll);
       clearTimeout(timer);
       // Its processes are gone, perhaps killed before they could leave the queue.
-      for (const t of liveTickets()) if (t.owner === owner) for (const end of ['', '.run']) fs.rmSync(path.join(queueDir(), t.name + end), { force: true });
+      for (const t of liveTickets()) if (t.owner === owner) dropTicket(t.name);
     },
   };
 }

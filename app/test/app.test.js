@@ -892,7 +892,11 @@ test('progress follows what Claude reports, never moves back, and starts over fo
   await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
   const deadline = Date.now() + 10_000;
   let current = {};
-  while (current.progress_label !== 'Lùi lại' && Date.now() < deadline) current = (await call(`/api/orders/${order.id}`)).data;
+  while (current.progress_label !== 'Lùi lại' && Date.now() < deadline) {
+    current = (await call(`/api/orders/${order.id}`)).data;
+    // The agent runs below normal priority: a busy loop here starves it on a small machine.
+    await new Promise((r) => setTimeout(r, 50));
+  }
   // A later step with a lower percent still shows its label, but the bar stays at 40.
   assert.equal(current.progress, 40);
   assert.equal(current.progress_label, 'Lùi lại');
