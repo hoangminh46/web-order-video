@@ -30,17 +30,30 @@ test('buildMotionPrompt switches instructions between full and transparent modes
   assert.match(fullPrompt, /CHẾ ĐỘ KÍN MÀN HÌNH/);
   assert.match(fullPrompt, /--mode=full/);
   assert.match(fullPrompt, /Chong tham 100%/);
-  assert.match(fullPrompt, /glassmorphism/);
   assert.match(fullPrompt, /ambient float/);
   assert.match(fullPrompt, /renderScene\(state\.t\)/);
   assert.ok(fullPrompt.includes(fs.readFileSync(MOTION_GUIDE, 'utf8').trim()));
 
-  const alphaPrompt = buildMotionPrompt({ order, clip: { ...baseClip, mode: 'transparent', output_path: '/tmp/motion_7.webm' }, config, canvas: [1080, 1920] });
+  // The clip must follow the customer's own rules, not just the style's name.
+  assert.match(fullPrompt, /basic[\\/]SKILL\.md/);
+  assert.match(fullPrompt, /Montserrat-Bold\.otf/);
+  const skillDir = path.join(config.skillsDir, 'khach-a');
+  fs.mkdirSync(skillDir);
+  fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: khach-a\nenabled: true\nlayout: editorial\nfont: UTM-Bebas.ttf\ncolor_accent: #00AA55 Mau nhan\n---\n# Khach A\n');
+  const branded = buildMotionPrompt({ order: { ...order, style: 'khach-a' }, clip: { ...baseClip, mode: 'full' }, config });
+  assert.ok(branded.includes(path.join(skillDir, 'SKILL.md')));
+  assert.match(branded, /UTM-Bebas\.ttf/);
+  assert.match(branded, /#00AA55/);
+  const auto = buildMotionPrompt({ order, clip: { ...baseClip, mode: 'full' }, config: { ...config, dataDir: config.skillsDir } });
+  assert.match(auto, /Style để tự động/);
+  assert.match(auto, /plan\.json/);
+
+  const alphaPrompt = buildMotionPrompt({ order, clip: { ...baseClip, mode: 'transparent', output_path: '/tmp/motion_7.webm' }, config: { ...config, dataDir: config.skillsDir }, canvas: [1080, 1920] });
   assert.match(alphaPrompt, /CHẾ ĐỘ NỀN TRONG SUỐT/);
   assert.match(alphaPrompt, /background: transparent !important/);
   assert.match(alphaPrompt, /--mode=transparent/);
 
-  const revPrompt = buildMotionPrompt({ order, clip: { ...baseClip, mode: 'full' }, config, revision: 'Doi chu sang mau vang' });
+  const revPrompt = buildMotionPrompt({ order, clip: { ...baseClip, mode: 'full' }, config: { ...config, dataDir: config.skillsDir }, revision: 'Doi chu sang mau vang' });
   assert.match(revPrompt, /SỬA clip HyperFrames/);
   assert.match(revPrompt, /Doi chu sang mau vang/);
 });

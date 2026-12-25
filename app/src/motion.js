@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatRunnerInput, MOTION_GUIDE, normalizeRunner, resolveRunnerBin, resolveSkillForOrder } from './claude.js';
 import { SHARED_ASSETS } from './editor.js';
+import { COMMON_RULES, skillFile } from './skills.js';
 import { heavyEnv, lowPriority, watchHeavy } from '../scripts/heavy-queue.mjs';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -78,12 +79,19 @@ export function buildMotionPrompt({
 }) {
   const [w, h] = canvas;
   const transparent = clip.mode === 'transparent';
-  const { skill } = resolveSkillForOrder(order, { skillsDir: config.skillsDir });
+  const { skill, skillsDir } = resolveSkillForOrder(order, { skillsDir: config.skillsDir });
   const styleHint = skill ? `${skill.id} (${skill.hint || skill.adminLabel})` : (order.style || 'tự do hiện đại');
   const picked = typeof order.text_colors === 'string' ? JSON.parse(order.text_colors || '{}') : (order.text_colors ?? {});
   const colorHints = (skill?.colors ?? []).map((c) => `${c.label}: ${picked[c.key] || c.default}`);
   const contextLine = nearbyText.length ? `\n- Lời thoại / chữ quanh mốc này trong video: "${nearbyText.join(' / ')}"` : '';
   const colorLine = colorHints.length ? `\n- Bảng màu của style: ${colorHints.join(', ')}` : '';
+  const fontLine = skill?.previewFont ? `\n- Font tiêu đề của style: \`${skill.previewFont}\`` : '';
+  const commonFile = skillFile(skillsDir, COMMON_RULES);
+  const commonLine = fs.existsSync(commonFile) ? ` và quy tắc chung \`${commonFile}\`` : '';
+  // "auto" leaves no skill on the order: the look already chosen is in the plan.
+  const skillLine = skill
+    ? `\n- Đọc trước khi thiết kế: skill của khách \`${skill.skillMdPath}\`${commonLine}. Màu, font, viết hoa, kiểu hộp chữ, cách chữ hiện và điều cấm phải theo đó.`
+    : `\n- Style để tự động: xem chữ, font, màu đang dùng trong \`${path.join(orderDir(config, order.id), 'capcut', 'plan.json')}\`, chọn skill khớp trong \`${skillsDir}\` (mỗi thư mục có \`SKILL.md\`) rồi theo skill đó${commonLine}. Không khớp skill nào thì theo đúng chữ và màu trong plan.`;
   const fontsDir = path.join(SHARED_ASSETS, 'fonts');
 
   const modeRules = transparent
@@ -101,7 +109,7 @@ export function buildMotionPrompt({
 
 Thông số bắt buộc:
 - Khung hình: ${w}x${h}, 30 fps, thời lượng đúng ${clip.duration} giây.
-- Style video đang dựng: ${styleHint}.${colorLine}${contextLine}
+- Style video đang dựng: ${styleHint}.${colorLine}${fontLine}${skillLine}${contextLine}
 - Kho font dùng chung (\`assets/shared/fonts\`): \`${fontsDir}\`.
 ${modeRules}
 
