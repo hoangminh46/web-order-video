@@ -108,6 +108,44 @@ assert reds == [True, True, True, False, False], reds  # 0s 2s 4s | 6s 8s
   }
 });
 
+test('quality_media suggests sharp spans, reports hard cuts and action, and pairs clips of the same scene', { timeout: 120000 }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-quality-'));
+  try {
+    const make = (name, graph) => {
+      const res = spawnSync('ffmpeg', ['-v', 'error', '-y', '-filter_complex', graph, '-map', '[v]', '-pix_fmt', 'yuv420p', path.join(dir, name)], { encoding: 'utf8', windowsHide: true });
+      assert.equal(res.status, 0, res.stderr);
+    };
+    const still = (d, src = 'testsrc') => `${src}=s=360x640:r=30:d=${d},select='eq(n,0)',loop=-1:1,trim=duration=${d},setpts=N/30/TB`;
+    make('a_blur.mp4', `${still(8)},gblur=sigma=12:enable='lt(t,4)'[v]`); // out of focus until 4 s
+    make('b_cut.mp4', `${still(3)}[x];${still(3, 'rgbtestsrc')}[y];[x][y]concat=n=2[v]`); // edited footage: a cut at 3 s
+    make('c_hand.mp4', `${still(8)}[bg];color=black:s=150x560:r=30:d=8[h];[bg][h]overlay=x='if(between(t,4,6),(t-4)*300-150,-200)':y=40[v]`);
+    make('d_short.mp4', `${still(1, 'smptebars')}[v]`);
+    fs.writeFileSync(path.join(dir, 'e_bad.mp4'), 'not a video');
+    runPy(`
+import os
+os.chdir(${JSON.stringify(dir)})
+import quality_media as q
+r = {os.path.basename(x["f"])[0]: x for x in q.analyze_quality(["."])}
+assert sorted(r) == ["a", "b", "c", "d"], sorted(r)
+assert r["a"]["best"] and all(s >= 3.9 for s, _ in r["a"]["best"]) and not r["a"]["cuts"], r["a"]
+assert len(r["b"]["cuts"]) == 1 and abs(r["b"]["cuts"][0] - 3) < 0.1, r["b"]
+assert r["b"]["best"] and all(b <= 3.05 or a >= 2.95 for a, b in r["b"]["best"]), r["b"]
+assert len(r["c"]["action"]) == 1 and 3.4 <= r["c"]["action"][0][0] <= 4.6 and 5 <= r["c"]["action"][0][1] <= 6.6, r["c"]
+assert not r["c"]["cuts"] and not r["a"]["action"], (r["c"], r["a"])
+assert r["d"]["best"] == [] and "same" not in r["d"], r["d"]
+assert sum("same" in r[k] for k in "abc") == 2, r  # three takes of one picture: two point at the sharpest
+
+# Long footage is read in pieces and still gives spans that stay inside one piece.
+q.FULL_READ, q.PIECES, q.PIECE = 5, 2, 3.0
+dur, s, _ = q.read_samples("c_hand.mp4")
+assert abs(dur - 8) < 0.1 and s[0]["t"] < 0.1 and s[-1]["t"] > 6 and not [x for x in s if 3.1 < x["t"] < 4.3], [x["t"] for x in s]
+assert all(b - a <= 2.6 for a, b in q.best_spans(s, dur))
+`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('footage_scan reads each clip once, skips silence, keeps clip time and survives an unreadable clip', { timeout: 120000 }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-scan-'));
   try {

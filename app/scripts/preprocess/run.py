@@ -288,6 +288,10 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
         qual = {q["f"].replace("\\", "/"): q for q in json.load(open(qual_file, encoding="utf-8"))} if os.path.exists(qual_file) else {}
         lines += ["", "## 3. Danh sách B-roll & Chỉ số tham khảo (`broll/catalog.json` + `quality.json`)"]
         lines.append("_Lưu ý: Nhãn `[SHAKY]` / `[SOFT]` chỉ là gợi ý (cảnh xoá phông bokeh hoặc quay tối tự nhiên có sharp thấp vẫn dùng được nếu mắt nhìn `sheet`/`strip` đạt)._")
+        lines.append("_`đẹp` = đoạn nét và chắc máy nhất của clip, tốt nhất đứng đầu; `có chuyển động` = lúc tay, người hoặc vật động trong khung (cần cảnh dùng sản phẩm thì xem đoạn này trước, dù `đẹp` chỉ chỗ khác; đôi khi chỉ là máy lia, lùi nhanh); "
+                     "`cắt sẵn tại` = clip đã dựng, hình nhảy sang cảnh khác ở các giây đó: đừng lấy đoạn vắt qua; "
+                     "`cùng cảnh #N` = quay cùng góc với clip #N nét hơn: đừng đặt hai clip này cạnh nhau, trừ khi hành động khác nhau. Máy chỉ đo hình, không hiểu nội dung: vẫn chọn theo lời đang nói._")
+        number = {c["path"]: c["i"] for c in cat}
         for c in cat:
             q = qual.get(c["path"], {})
             sharp = q.get("sharp", "?")
@@ -297,7 +301,10 @@ def write_summary(work_dir, order_dir, broll_dir, skill_id, skill_dir, capcut_to
                 flag = "SHAKY"
             elif isinstance(sharp, (int, float)) and sharp < 800:
                 flag = "SOFT"
-            lines.append(f"- `#{c['i']}` `{c['path']}` | {c['dur']}s | {c['dw']}x{c['dh']} | sharp={sharp}, shake={shake}, jitter={q.get('jitter', '?')} [{flag}]")
+            lines.append(f"- `#{c['i']}` `{c['path']}` | {c['dur']}s | {c['dw']}x{c['dh']} | sharp={sharp}, shake={shake}, jitter={q.get('jitter', '?')} [{flag}]"
+                         + "".join(f" | {label}: {', '.join(f'{a:g}-{b:g}s' for a, b in q[key])}" for key, label in (("best", "đẹp"), ("action", "có chuyển động")) if q.get(key))
+                         + (f" | cắt sẵn tại: {', '.join(f'{t:g}s' for t in q['cuts'][:12])}{' …' if len(q['cuts']) > 12 else ''}" if q.get("cuts") else "")
+                         + (f" | cùng cảnh #{number[q['same']]}" if q.get("same") in number else ""))
 
     has_grids = os.path.isdir(os.path.join(broll_dir, "grids"))
     lines += [

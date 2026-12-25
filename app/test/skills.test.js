@@ -616,6 +616,49 @@ test('syncSkillsToHomes prunes removed or disabled managed skills while preservi
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+test('audit flags a transition no one sees and text left hanging over one, not deliberate or partial layers', () => {
+  const code = `import sys
+sys.path.insert(0, ${JSON.stringify(path.join(APP_ROOT, 'scripts', 'skillkit'))})
+sys.path.insert(0, ${JSON.stringify(path.join(APP_ROOT, 'scripts'))})
+from audit import audit_plan
+tr = {"name": "Glare II", "dur": 0.4}
+def run(over=(), texts=(), trans=tr, name="Chữ", last=False):
+    base = [dict(file="a.mp4", at=0, dur=3, transition=trans)] + ([] if last else [dict(file="b.mp4", at=3, dur=3)])
+    plan = {"canvas": [1080, 1920], "tracks": [{"type": "video", "name": "A-roll", "items": base}]}
+    if over: plan["tracks"].append({"type": "video", "name": "B-roll", "items": list(over)})
+    plan["tracks"].append({"type": "text", "name": name, "items": [dict(text="GIA TOT", x=540, y=900, size=60, at=a, dur=b - a) for a, b in texts]})
+    return [i["kind"] for i in audit_plan(plan, check_frames=False, check_audio=False) if i["kind"] in ("hidden-transition", "text-over-cut")]
+cover = dict(file="c.mp4", at=2, dur=2)
+assert run() == []
+assert run([cover]) == ["hidden-transition"]
+assert run([dict(cover, dur=1), dict(cover, at=3, dur=1)]) == ["hidden-transition"]  # two clips meeting at the cut
+assert run([dict(cover, scale=0.4)]) == [] and run([dict(cover, partial=True)]) == [] and run([dict(cover, keyframes={"opacity": [[0, 0.5]]})]) == []
+assert run([dict(cover, at=3)]) == []  # the upper clip starts at the cut: the transition leads into it
+assert run(texts=[(1, 3.4)]) == ["text-over-cut"] and run(texts=[(2.6, 5)]) == ["text-over-cut"]
+assert run(texts=[(1, 3.4), (1.5, 3.4)]) == ["text-over-cut"]  # one warning a cut
+assert run(texts=[(1, 5)]) == [] and run(texts=[(1, 3)]) == [] and run(texts=[(1, 3.1)]) == []
+assert run(texts=[(1, 3.4)], name="Phụ đề") == [] and run(texts=[(1, 3.4)], last=True) == []
+assert run(texts=[(1, 3.4)], trans="Glare II") == ["text-over-cut"]  # a bare name has a length too
+assert run([cover], texts=[(1, 3.4)]) == ["hidden-transition"]  # no visible transition, nothing to hang over
+
+import draft_audit as da
+def seg(mat, at, dur, refs=(), scale=1.0, alpha=1.0):
+    return {"material_id": mat, "target_timerange": {"start": int(at * 1e6), "duration": int(dur * 1e6)}, "extra_material_refs": list(refs),
+            "clip": {"scale": {"x": scale, "y": scale}, "alpha": alpha}}
+def draft(up):
+    vid = [dict(id=i, type="video", path=i + ".mp4", width=w, height=h) for i, w, h in (("p", 1080, 1920), ("wide", 1920, 1080))]
+    return {"canvas_config": {"width": 1080, "height": 1920}, "duration": 6000000,
+            "materials": {"videos": vid, "transitions": [{"id": "t", "name": "Glare II", "duration": 400000}]},
+            "tracks": [{"type": "video", "segments": [seg("p", 0, 3, ["t"]), seg("p", 3, 3)]}, {"type": "video", "segments": [up]}]}
+def kinds(up):
+    return [i["kind"] for i in audit_plan(da.to_plan(draft(up), ".")[0], check_frames=False, check_audio=False) if i["kind"] == "hidden-transition"]
+assert kinds(seg("p", 2, 2)) == ["hidden-transition"]
+assert kinds(seg("wide", 2, 2)) == [] and kinds(seg("wide", 2, 2, scale=3.2)) == ["hidden-transition"]
+assert kinds(seg("p", 2, 2, scale=0.4)) == [] and kinds(seg("p", 2, 2, alpha=0.5)) == []`;
+  const res = spawnSync(PYTHON_BIN, ['-c', code], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
+  assert.equal(res.status, 0, res.stderr);
+});
+
 test('shared skillkit/audit.py catches Safe-Zone, collisions, gaps, SFX stack and low contrast across any plan.json', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-test-'));
   const brightVid = path.join(tmp, 'bright.mp4');

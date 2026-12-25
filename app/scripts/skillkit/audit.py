@@ -79,6 +79,26 @@ def _visible_video_at(v_tracks, t):
     return None, 0.0
 
 
+def _fills_frame(it):
+    """False for a picture that lets the one below show: scaled down, faded, or marked partial (draft_audit.py)."""
+    return not it.get("partial") and float(it.get("scale") or 1.0) >= 0.98 and "opacity" not in (it.get("keyframes") or {})
+
+
+def _transition(it, plan):
+    """(name, seconds) of the transition at the end of a clip, or None."""
+    spec = it.get("transition")
+    if not spec:
+        return None
+    if isinstance(spec, dict) and spec.get("dur"):
+        return spec.get("name"), float(spec["dur"])
+    name = spec.get("name") if isinstance(spec, dict) else spec
+    try:
+        with open(plan["template"], encoding="utf-8") as f:
+            return name, json.load(f)["trans"][name]["duration"] / 1e6
+    except (KeyError, TypeError, OSError, ValueError):
+        return name, 0.5
+
+
 def _covered_by_hidden_video(hidden_v_tracks, t):
     for tr in hidden_v_tracks:
         for it in tr.get("items", []):
@@ -249,6 +269,7 @@ def audit_plan(plan, check_frames=True, skip_cover=True, check_audio=True):
                 "box": box,
                 "backdrop": False,
                 "cover": cov,
+                "caption": str(tr.get("name") or "").lower().startswith("phụ đề") or bool(it.get("sub")),  # follows the speech, not the cuts
                 "item": it,
             }
             entries.append(entry)
@@ -331,7 +352,32 @@ def audit_plan(plan, check_frames=True, skip_cover=True, check_audio=True):
             add("sfx-stack", q, f"Hai SFX chồng sát nhau tại {q:.2f}s",
                 f"SFX STACK at {q:.2f}s — two sounds overlap; drop one.")
 
-    # 6. Another person's voice at the edge of a speech piece
+    # 6. Transitions nobody sees, and text that hangs over a visible one
+    for idx, (_, track_items) in enumerate(track_sorted):
+        above = [it for _, its in track_sorted[idx + 1:] for it in its if _fills_frame(it)]
+        for it in track_items:
+            trans = _transition(it, plan)
+            if not trans:
+                continue
+            name, dur = trans
+            cut = float(it.get("at", 0.0)) + float(it.get("dur", 0.0))
+            covered = [any(float(o.get("at", 0.0)) <= t < float(o.get("at", 0.0)) + float(o.get("dur", 0.0)) for o in above)
+                       for t in (cut - 0.04, cut + 0.04)]
+            if all(covered):
+                add("hidden-transition", cut, f"Chuyển cảnh '{name}' tại {cut:.2f}s bị clip ở lớp trên che kín: bỏ chuyển cảnh này (tiếng đi kèm chỉ giữ khi lớp trên cũng chuyển cảnh lúc đó), hoặc dời clip che",
+                    f"HIDDEN TRANSITION '{name}' at {cut:.2f}s — a clip on an upper track covers it; drop it (keep its sound only if the upper track also cuts with a transition there), or move that clip.")
+                continue
+            if not any(a <= cut + 0.04 < b for a, b in vspans):
+                continue  # end of the video
+            # Text held well past the cut on both sides spans two shots on purpose; a short leftover is a mistake.
+            hanging = [e["label"] for e in text_entries if not e["cover"] and not e["caption"]
+                       and dur / 2 + 0.03 < min(cut - e["a"], e["b"] - cut) < 0.59]
+            if hanging:
+                names = ", ".join(f'"{h[:24]}"' for h in hanging[:3])
+                add("text-over-cut", cut, f"Chữ {names} lấn qua chuyển cảnh '{name}' tại {cut:.2f}s một đoạn ngắn: cho chữ vào/ra ngay tại {cut:.2f}s",
+                    f"TEXT OVER CUT at {cut:.2f}s ('{name}'): {names} hangs briefly on the other shot — start or end it at the cut.")
+
+    # 7. Another person's voice at the edge of a speech piece
     if check_audio:
         voice = [it for tr in a_tracks if not tr.get("music") and str(tr.get("name") or "").lower().startswith(("giọng", "voice"))
                  for it in tr.get("items", [])]

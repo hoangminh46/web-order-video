@@ -5,7 +5,7 @@
 
 The draft is read into plan.json form (draft_events from style_profile.py) so the checks are the order's, not a copy:
 picture gaps and overlaps, text off the safe zone or too wide, too short or too fast to read, layers colliding,
-low contrast, text over the speaker, stacked SFX. Pauses are measured on the timeline's own speech, mixed with ffmpeg.
+low contrast, text over the speaker, stacked SFX, transitions hidden under B-roll, text hanging over a transition. Pauses are measured on the timeline's own speech, mixed with ffmpeg.
 --since keeps only the issues the older draft did not already have (the server uses it after a chat turn).
 Exit code 0 always: the report is advice, not a failure.
 """
@@ -57,6 +57,9 @@ def video_tracks(d, project_dir):
     """One plan track per draft video track, bottom first, so the top picture at a time is the one audit samples.
     The first track that has clips is the main one: CapCut can leave its own main track empty and put the A-roll above."""
     mats = {m["id"]: m for m in (d.get("materials") or {}).get("videos", []) if isinstance(m, dict)}
+    trans = {m["id"]: m for m in (d.get("materials") or {}).get("transitions", []) if isinstance(m, dict)}
+    canvas = d.get("canvas_config") or {}
+    cw, ch = float(canvas.get("width") or 1080), float(canvas.get("height") or 1920)
     out = []
     for t in d.get("tracks") or []:
         if t.get("type") != "video":
@@ -72,6 +75,14 @@ def video_tracks(d, project_dir):
                 continue
             items.append({"at": tr.get("start", 0) / 1e6, "dur": tr["duration"] / 1e6, "file": media(mat.get("path"), project_dir),
                           "from": sr.get("start", 0) / 1e6, "speed": float(s.get("speed") or 1.0), "volume": float(s.get("volume", 1.0))})
+            # CapCut fits the clip inside the canvas at scale 1; smaller than the canvas or see-through, the lower track still shows.
+            clip, w, h = s.get("clip") or {}, float(mat.get("width") or cw), float(mat.get("height") or ch)
+            scale = float((clip.get("scale") or {}).get("x", 1.0)) * min(cw / w, ch / h)
+            if min(w * scale / cw, h * scale / ch) < 0.95 or float(clip.get("alpha", 1.0)) < 0.95:
+                items[-1]["partial"] = True
+            cut = next((trans[r] for r in s.get("extra_material_refs") or [] if r in trans), None)
+            if cut:
+                items[-1]["transition"] = {"name": cut.get("name") or "", "dur": (cut.get("duration") or 5e5) / 1e6}
         if items:
             out.append({"type": "video", "name": "Video chính" if not out else f"B-roll {len(out)}", "items": sorted(items, key=lambda i: i["at"])})
     return out
@@ -89,7 +100,7 @@ def to_plan(d, project_dir):
             size = e["size"] / (capcut_font_scale(font) if font else 1.0)
             # A stroke keeps text readable on any background the way a box does, so audit skips its contrast check too.
             texts.append({"at": e["at"], "dur": e["dur"], "text": e["text"], "x": e["x"], "y": e["y"], "size": size,
-                          "font": font, "color": e["color"], "align": e.get("align", "center"),
+                          "font": font, "color": e["color"], "align": e.get("align", "center"), "sub": e.get("sub", False),
                           **({"bg": {"color": e["bg_color"] or "#000000"}} if e["bg"] or e["stroke"] else {})})
         elif k in ("sfx", "music", "voice"):
             {"sfx": sfx, "music": music, "voice": voice}[k].append({"at": e["at"], "dur": e["dur"], "file": media(e["file"], project_dir),
