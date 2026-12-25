@@ -320,6 +320,8 @@ before(async () => {
   });
   close = created.close;
   await new Promise((resolve) => { server = created.app.listen(0, '127.0.0.1', resolve); });
+  // spawnSync can block this process past the 5 s idle limit; the next fetch would then reuse a connection being closed.
+  server.keepAliveTimeout = 0;
   base = `http://127.0.0.1:${server.address().port}`;
   const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'x-app-request': '1', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'x' }) });
   cookie = login.headers.getSetCookie()[0].split(';')[0];
