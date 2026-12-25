@@ -140,6 +140,9 @@ if (prompt.includes('sau lần render demo cuối')) {
   fs.rmSync(other);
   await new Promise((r) => setTimeout(r, 2500));
   emit({ type: 'result', is_error: false, session_id: sid, result: 'limit ' + process.env.BASH_MAX_TIMEOUT_MS });
+} else if (prompt.includes('LATE_RESULT')) {
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Báo cáo thật: dài 53 giây.' });
+  emit({ type: 'result', is_error: false, session_id: sid, result: 'Lệnh chạy nền vừa kết thúc.' });
 } else if (prompt.includes('ECHO_PROMPT')) {
   emit({ type: 'result', is_error: false, session_id: sid, result: prompt });
 } else if (prompt.includes('STREAM_TEST')) {
@@ -898,13 +901,20 @@ function withPipeline(prompt) {
   return `${prompt}\n${fs.readFileSync(file, 'utf8')}`;
 }
 
+test('a late background result is added to the report instead of replacing it', async () => {
+  const id = (await call('/api/chats', { method: 'POST', body: {} })).data.id;
+  await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'LATE_RESULT' } });
+  assert.equal((await waitIdle(id)).messages.at(-1).text, 'Báo cáo thật: dài 53 giây.\n\nLệnh chạy nền vừa kết thúc.');
+  await call(`/api/chats/${id}`, { method: 'DELETE' });
+});
+
 test('an empty project gets the order pipeline: prep, storyboard check, skill plan, style check, demo QA, apply', async () => {
   const projDir = path.join(capcutDrafts, 'EmptyProject');
   const id = (await call('/api/chats', { method: 'POST', body: { projectPath: projDir } })).data.id;
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT edit video cho dự án này' } });
   const t1 = withPipeline((await waitIdle(id)).messages.at(-1).text);
   assert.ok(t1.includes('QUY TRÌNH DỰNG MỚI'), 'an empty timeline is a new edit');
-  for (const piece of [` prep "${projDir}"`, 'storyboard.py', 'broll_index.json', 'style_profile.py', 'render.mjs', ` apply "${projDir}"`, path.join('bltk-01', 'SKILL.md'), path.join('basic', 'SKILL.md')]) {
+  for (const piece of [` footage "${projDir}"`, ` prep "${projDir}"`, 'storyboard.py', 'broll_index.json', 'style_profile.py', 'render.mjs', ` apply "${projDir}"`, path.join('bltk-01', 'SKILL.md'), path.join('basic', 'SKILL.md')]) {
     assert.ok(t1.includes(piece), `the pipeline names ${piece}`);
   }
   assert.ok(t1.includes(` audit "${projDir}"`), 'every edit ends with the audit');
@@ -919,6 +929,8 @@ test('a project with the editor\'s sample follows the sample over notes and revi
   assert.ok(t1.includes('ĐÃ CÓ PHẦN EDITOR LÀM SẴN'), 'footage on the timeline is built from the sample');
   const order = ['lời editor ở lượt này', 'phần mẫu editor làm sẵn trên timeline', 'skill của khách', '`chung.md` → mặc định'].map((p) => t1.indexOf(p));
   assert.ok(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1])), 'editor turn → sample → skill → chung.md → layout defaults');
+  const build = t1.slice(t1.indexOf('ĐÃ CÓ PHẦN EDITOR LÀM SẴN (chuẩn'));
+  assert.ok(build.includes(` footage "${projDir}"`) && build.indexOf(` footage "${projDir}"`) < build.indexOf(` prep "${projDir}"`), 'clips are chosen before prep');
   assert.ok(t1.includes('kể cả khi skill của khách nói khác'), 'the sample\'s fixed rules beat the skill');
   assert.ok(t1.includes(`preview "${projDir}"`) && t1.includes('--qa') && t1.includes('qa_sheet_'), 'the finished edit gets the demo-style review');
   await call(`/api/chats/${id}`, { method: 'DELETE' });
@@ -952,7 +964,7 @@ test('a project with the editor rough cut or sample is built from that sample wi
   await call(`/api/chats/${id}/messages`, { method: 'POST', body: { text: 'ECHO_PROMPT dựng video từ bản ráp thô' } });
   const t1 = withPipeline((await waitIdle(id)).messages.at(-1).text);
   assert.ok(t1.includes('PHẦN EDITOR LÀM SẴN'));
-  for (const piece of [` prep "${projDir}"`, 'storyboard.py', `learn --project "${projDir}@`, `--draft "${projDir}@0-`, '--to <giây hết bản mới>']) {
+  for (const piece of [` footage "${projDir}"`, ` prep "${projDir}"`, 'storyboard.py', `learn --project "${projDir}@`, `--draft "${projDir}@0-`, '--to <giây hết bản mới>']) {
     assert.ok(t1.includes(piece), `the in-project pipeline names ${piece}`);
   }
   assert.ok(!t1.includes(' --skill <id>') && !t1.includes(' apply "'), 'the look comes from the sample, not a skill plan');

@@ -63,6 +63,10 @@ Form order có ô prompt: video nói về gì, ai đang nói, thứ tự clip, �
 
 Khi order đã chạy xong, ô **Feedback cho Claude** trong order cho phép gửi yêu cầu sửa. Claude chạy ngay khi bạn gửi, tiếp tục đúng phiên đã edit nên vẫn nhớ những gì đã làm, và sửa trực tiếp trên project, sản phẩm đã có thay vì tạo mới. Muốn bỏ hết và chạy lại theo yêu cầu ban đầu thì bấm **Làm lại từ đầu**.
 
+## Đọc lướt footage
+
+Dự án có nhiều footage thì Trợ lý AI chép nháp lời nói của mọi clip trong bảng Media bằng model nhẹ trước, chọn đúng clip theo kịch bản, rồi mới tiền xử lý kỹ (Whisper `large-v3`, điểm cắt, ảnh lưới) các clip đó. Bản nháp chỉ dùng để chọn clip và được lưu trong `data/footage-cache` theo tên, dung lượng và ngày sửa của file, nên mọi dự án dùng chung và mỗi file chỉ đọc một lần. Chạy tay: `node scripts/capcut-draft.mjs footage "<thư mục project>" --work "<thư mục>"`.
+
 ## Hàng chờ việc nặng
 
 Chép lời (Whisper) và render video xếp hàng chung cho cả máy, dù do cuộc trò chuyện, order hay nút **Xuất MP4** gọi. Máy từ 16 GB RAM trở xuống chạy một việc nặng mỗi lúc; máy nhiều RAM hơn chạy được một lượt chép lời và một lượt render cùng nhau. Render đi trước chép lời (dự án đang render là dự án gần xong), cùng loại thì dự án bắt đầu trước đi trước; việc đang chạy không bị ngắt. Khi phải đợi, web hiện `Đang chờ tới lượt…`; thời gian đợi không tính vào giới hạn thời gian của order. Muốn ép chế độ thì đặt `HEAVY_SHARED=1` (một việc mỗi lúc) hoặc `0` trong `app/.env`; số luồng render chỉnh bằng `RENDER_CONCURRENCY` (mặc định trên Mac: 3).

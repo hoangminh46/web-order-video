@@ -338,6 +338,12 @@ test('permission denials are reported on the order', async () => {
   assert.deepEqual(finished.denials, [{ tool: 'Bash', input: 'rm -rf x' }]);
 });
 
+test('a late background result never replaces the order report', async () => {
+  const order = await createOrder('MODE_LATE_RESULT');
+  await call(`/api/orders/${order.id}/approve`, { method: 'POST' });
+  assert.equal((await waitForStatus(order.id, 'done')).result_text, 'Lệnh nền xong\n\nTóm tắt\n--- Chi tiết kỹ thuật ---\nchi tiết');
+});
+
 test('a running order can be cancelled but not deleted', async () => {
   const order = await createOrder('MODE_HANG');
   const queued = await createOrder('MODE_OK');

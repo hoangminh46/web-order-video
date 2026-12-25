@@ -13,6 +13,7 @@ const SHARED_ASSETS = path.join(APP_ROOT, 'assets', 'shared');
 const PREVIEW_SCRIPT = path.join(APP_ROOT, 'scripts', 'draft-preview.py');
 const AUDIT_SCRIPT = path.join(APP_ROOT, 'scripts', 'draft_audit.py');
 const PREP_SCRIPT = path.join(APP_ROOT, 'scripts', 'preprocess', 'run.py');
+const FOOTAGE_SCRIPT = path.join(APP_ROOT, 'scripts', 'preprocess', 'footage_scan.py');
 const CAPCUT_TOOL = path.join(APP_ROOT, 'scripts', 'capcut.mjs');
 const SKILLKIT_DIR = path.join(APP_ROOT, 'scripts', 'skillkit');
 const SKILLS_DIR = path.resolve(process.env.SKILLS_DIR || path.join(process.env.DATA_DIR || path.join(APP_ROOT, 'data'), 'skills'));
@@ -111,6 +112,9 @@ Thời gian tính bằng giây. <mã> là mã đoạn (8 ký tự đầu) lấy 
                                           có sẵn của project (chỉ khi editor nhờ soát cả project).
 
 Dựng mới từ nguồn trong project (quy trình của order):
+  footage <project> --work <thư mục> [--folder "<tên>"]
+                                          Đọc lướt lời nói trong mọi video/âm thanh của bảng Media, ghi <thư mục>/footage.md
+                                          để chọn clip trước khi prep. Mỗi file chỉ đọc một lần, mọi project dùng chung.
   prep <project> --work <thư mục> --roles <roles.json> [--skill <id>] [--glossary "..."] [--fresh]
                                           Tiền xử lý như order: Whisper kèm onset, đánh dấu vấp/lặp take, quét B-roll
                                           (độ nét, rung, ảnh lưới), plan.py mẫu của skill (--skill basic = phong cách cơ bản). roles.json:
@@ -212,6 +216,29 @@ function pickSources(sources, names = [], role) {
     throw new DraftError(hits.length
       ? `"${name}" (${role}) khớp ${hits.length} file trong project, ghi đủ đường dẫn: ${hits.map((h) => h.file).join(' | ')}`
       : `Không thấy "${name}" (${role}) trong bảng Media hay timeline của project. Xem lại bằng lệnh assets.`);
+  });
+}
+
+// A draft of what is said in each source, so prep runs only on the clips the video needs.
+function footage(dir, out) {
+  if (!out.work) throw new DraftError('footage cần --work <thư mục làm việc>.');
+  const data = readDraft(dir).data;
+  const plain = (s) => String(s ?? '').normalize('NFC').toLowerCase(); // macOS hands out decomposed accents
+  const inFolder = (m) => !out.folder || plain(m.folder).includes(plain(out.folder));
+  const panel = mediaPanel(dir, data).filter((m) => m.exists && inFolder(m)).map((m) => m.file);
+  // Sound used only on the timeline is music and effects, so just its footage is added to the Media panel.
+  const timeline = out.folder ? [] : footagePaths(data).map((p) => path.resolve(dir, p.replace(/^##_draftpath_placeholder_[^#]*_##[\\/]?/, '')));
+  const seen = new Map();
+  for (const f of [...panel, ...timeline]) {
+    if (/\.(mp4|mov|m4v|webm|mkv|avi|mp3|wav|m4a|aac|ogg)$/i.test(f) && fs.existsSync(f) && !seen.has(slash(f).toLowerCase())) seen.set(slash(f).toLowerCase(), f);
+  }
+  if (!seen.size) throw new DraftError(`Không thấy video hay âm thanh nào${out.folder ? ` trong thư mục "${out.folder}"` : ''} của bảng Media.`);
+  const work = path.resolve(out.work);
+  fs.mkdirSync(work, { recursive: true });
+  const list = path.join(work, 'footage_list.json');
+  fs.writeFileSync(list, JSON.stringify([...seen.values()]));
+  runPython([FOOTAGE_SCRIPT, list, '--out', path.join(work, 'footage.md')], {
+    env: process.env.DATA_DIR ? { FOOTAGE_CACHE_DIR: path.join(path.resolve(process.env.DATA_DIR), 'footage-cache') } : {},
   });
 }
 
@@ -355,7 +382,8 @@ try {
     for (const key of ['from', 'to', 'since', 'json']) if (out[key] !== undefined) pyArgs.push(`--${key}`, String(out[key]));
     if (out['no-frames']) pyArgs.push('--no-frames');
     runPython(pyArgs);
-  } else if (command === 'prep') prep(dir, out);
+  } else if (command === 'footage') footage(dir, out);
+  else if (command === 'prep') prep(dir, out);
   else if (command === 'apply') apply(dir, path.resolve(rest[0] ?? ''), out);
   else if (command === 'canvas') {
     edit(dir, (d) => {

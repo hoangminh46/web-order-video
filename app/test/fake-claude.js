@@ -79,6 +79,11 @@ if (prompt.includes('MODE_STORYBOARD') || prompt.includes('Người dùng góp �
 } else if (prompt.includes('MODE_CRASH')) {
   console.error('fake crash');
   process.exit(3);
+} else if (prompt.includes('MODE_LATE_RESULT')) {
+  fs.mkdirSync('output', { recursive: true });
+  fs.writeFileSync('output/demo.mp4', 'fake video');
+  emit({ type: 'result', is_error: false, result: 'Tóm tắt\n--- Chi tiết kỹ thuật ---\nchi tiết' });
+  emit({ type: 'result', is_error: false, result: 'Lệnh nền xong' });
 } else if (prompt.includes('MODE_DENIED')) {
   emit({
     type: 'result',

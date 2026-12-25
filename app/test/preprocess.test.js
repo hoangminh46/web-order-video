@@ -107,3 +107,67 @@ assert reds == [True, True, True, False, False], reds  # 0s 2s 4s | 6s 8s
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('footage_scan reads each clip once, skips silence, keeps clip time and survives an unreadable clip', { timeout: 120000 }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-scan-'));
+  try {
+    runPy(`
+import os, shutil
+base = ${JSON.stringify(dir)}
+os.environ["FOOTAGE_CACHE_DIR"] = os.path.join(base, "cache")
+os.environ["HEAVY_QUEUE_DIR"] = os.path.join(base, "queue")
+import numpy as np, soundfile as sf
+import footage_scan as f
+
+# Speech at 2-3 s and 5-6 s: 0.5 s into the joined speech is 2.5 s in the clip, 1.5 s is 5.5 s.
+chunks = [(2 * f.SR, 3 * f.SR), (5 * f.SR, 6 * f.SR)]
+assert [f.original_time(t, chunks) for t in (0.5, 1.5, 9)] == [2.5, 5.5, 6.0]
+
+talk, quiet, bad = (os.path.join(base, n) for n in ("talk.wav", "quiet.wav", "bad.mov"))
+sf.write(talk, np.random.default_rng(1).normal(0, 0.1, 7 * f.SR).astype("float32"), f.SR)
+sf.write(quiet, np.zeros(f.SR, "float32"), f.SR)
+open(bad, "w").write("not a video")
+real = f.speech_chunks
+f.speech_chunks = lambda audio: chunks if len(audio) == 7 * f.SR else real(audio)
+calls = []
+def read(audio):
+    calls.append(len(audio))
+    return [(0.0, 0.5, " câu một "), (1.2, 2.0, "câu hai")]
+
+first = f.scan([talk, quiet, bad], read)
+assert calls == [2 * f.SR], calls
+assert first[talk]["lines"] == [[2.0, 2.5, "câu một"], [5.2, 6.0, "câu hai"]], first[talk]
+assert first[quiet]["lines"] == [] and "error" in first[bad]
+text = f.report(first)
+assert "[2.0-2.5] câu một" in text and "Không nghe thấy lời (1 clip" in text and "Không đọc được (1 clip)" in text, text
+noise = f.report({"a.mov": {"dur": 3, "speech": 1, "lines": [[0, 1, "Cảm ơn các bạn đã theo dõi"]]}})
+assert "Có lời (0 clip)" in noise and "có thể máy bịa: Cảm ơn" in noise, noise
+assert f.scan([talk, quiet], read)[talk] == first[talk] and len(calls) == 1, "the second read comes from the cache"
+
+# A copy under another folder is the same clip; a changed file is not.
+copy = os.path.join(base, "other", "talk.wav")
+os.makedirs(os.path.dirname(copy))
+shutil.copy2(talk, copy)
+f.scan([copy], read)
+assert len(calls) == 1
+os.utime(copy, (1, 1))
+f.scan([copy], read)
+assert len(calls) == 2
+`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('footage_scan falls back when the light model cannot run', () => {
+  runPy(`
+import footage_scan as f
+f.QUICK, f.MAIN = "light", "main"
+def fake(backend, compute, model, threads):
+    if model == "light":
+        raise RuntimeError("no download")
+    return lambda audio: [(0, 1, model)]
+f.make_engine = fake
+assert f.Reader()([0])[0][2] == "main"
+`);
+});

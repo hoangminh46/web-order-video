@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { CAPCUT_TOOL, capcutRunning, freeProjectName, installStage, installedDraftFile, projectName, sha256File, stagedDraftFile } from './capcut.js';
-import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, learnedStyleOf, normalizeRunner, PROGRESS_MARK, quoteShellArgs, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, STYLE_TOOL, styleProfileOf, wantsCapcut } from './claude.js';
+import { buildArgs, buildPrompt, buildRevisionPrompt, buildStoryboardPrompt, formatRunnerInput, learnedStyleOf, normalizeRunner, PROGRESS_MARK, quoteShellArgs, REPORT_SEPARATOR, resolveRunnerBin, resolveSkillForOrder, SKILLKIT_DIR, STYLE_TOOL, styleProfileOf, wantsCapcut } from './claude.js';
 import { heavyEnv, lowPriority, watchHeavy } from '../scripts/heavy-queue.mjs';
 import { learnStyleForOrder } from './skill-learner.js';
 import { applySkill } from './skills.js';
@@ -623,7 +623,10 @@ export function createWorker(db, config, { renders } = {}) {
           }
         }
         if (event.type === 'result') {
-          state.resultText = event.result?.replace(PROGRESS_MARK, '').trim() ?? null;
+          const text = event.result?.replace(PROGRESS_MARK, '').trim() ?? null;
+          // A background command that ends late makes Claude answer again; that remark goes above the report, never in its place.
+          const reported = state.resultText?.includes(REPORT_SEPARATOR) && !text?.includes(REPORT_SEPARATOR);
+          state.resultText = reported ? [text, state.resultText].filter(Boolean).join('\n\n') : text;
           const usage = event.usage ?? {};
           state.tokens = (state.firstTokens ?? 0) + (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
             + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
